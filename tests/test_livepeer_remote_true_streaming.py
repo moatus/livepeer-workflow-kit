@@ -290,7 +290,9 @@ def test_livepeer_remote_fallback_transport_uses_http_chunking_after_ws_handshak
         sample_rate=16000,
         frame_duration_seconds=0.08,
     ) as session:
-        assert session.send_audio_frame(b"\x00\x00" * 1600) == []
+        # Keep the forced final chunk above the production 250 ms minimum;
+        # sub-frame tails are intentionally skipped without opening a paid job.
+        assert session.send_audio_frame(b"\x00\x00" * 4800) == []
         finished = session.finish()
 
     event_types = [event["event_type"] for event in session.events]

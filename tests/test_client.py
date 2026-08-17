@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from roboflow_livepeer_blocks.audio import AudioChunk
 from roboflow_livepeer_blocks.client import (
     ChunkTranscription,
@@ -174,6 +176,48 @@ def test_transcribe_chunk_uses_direct_handoff_flow(tmp_path):
     assert fake_http.calls[2][1]["json"] == {"actual_units": 7}
 
 
+def test_transcribe_audio_file_enforces_one_total_budget_across_chunks(
+    tmp_path,
+    monkeypatch,
+):
+    audio_file = tmp_path / "audio.wav"
+    audio_file.write_bytes(b"audio")
+    chunks = [
+        AudioChunk(
+            index=index,
+            path=audio_file,
+            start_seconds=float(index),
+            end_seconds=float(index + 1),
+            duration_seconds=1.0,
+            temporary=False,
+        )
+        for index in range(3)
+    ]
+    monkeypatch.setattr(
+        "roboflow_livepeer_blocks.client.materialize_audio_chunks",
+        lambda **kwargs: chunks,
+    )
+    fake_http = FakeHttpClient()
+    fake_http.broker_headers = {"X-Livepeer-Work-Units": "1"}
+    client = LivepeerOpenClearinghouseClient(
+        api_key="key",
+        base_url="https://loc.cloudspe.com",
+        http_client=fake_http,
+    )
+
+    result = client.transcribe_audio_file(
+        str(audio_file),
+        max_total_units=3,
+    )
+
+    assert result["actual_units"] == 3
+    assert [
+        kwargs["json"]["max_total_units"]
+        for url, kwargs in fake_http.calls
+        if url.endswith("/v1/jobs")
+    ] == [3, 2, 1]
+
+
 def test_nemo_diarized_client_defaults_to_openai_compatible_api_and_preserves_diarization(
     tmp_path,
     monkeypatch,
@@ -193,6 +237,7 @@ def test_nemo_diarized_client_defaults_to_openai_compatible_api_and_preserves_di
     )
 
     assert result["text"] == "speaker_0: hello"
+    assert result["status"] == "success"
     assert result["actual_units"] == 9
     assert result["api_endpoint"] == "/v1/audio/transcriptions"
     assert result["speaker_count"] == 1
@@ -207,6 +252,79 @@ def test_nemo_diarized_client_defaults_to_openai_compatible_api_and_preserves_di
     assert fake_http.calls[0][1]["data"]["timestamp_granularities[]"] == ["segment", "word"]
     assert fake_http.calls[0][1]["data"]["diarization"] == "true"
     assert "file" in fake_http.calls[0][1]["files"]
+
+
+@pytest.mark.parametrize("body_status", ["failed", "error"])
+def test_nemo_verbose_client_preserves_authoritative_2xx_failure_status(
+    tmp_path: Path,
+    body_status: str,
+) -> None:
+    audio_file = tmp_path / "audio.wav"
+    audio_file.write_bytes(b"audio")
+    fake_http = FakeNemoHttpClient()
+    fake_http.openai_body["status"] = body_status
+    client = NemoDiarizedTranscriptionClient(
+        base_url="http://nemo:8080",
+        http_client=fake_http,
+    )
+
+    result = client.openai_transcribe_audio_file(
+        str(audio_file),
+        response_format="verbose_json",
+    )
+
+    assert result["status"] == body_status
+    assert result["openai_response"]["status"] == body_status
+
+
+def test_nemo_verbose_client_rejects_invalid_authoritative_status(
+    tmp_path: Path,
+) -> None:
+    audio_file = tmp_path / "audio.wav"
+    audio_file.write_bytes(b"audio")
+    fake_http = FakeNemoHttpClient()
+    fake_http.openai_body["status"] = {}
+    client = NemoDiarizedTranscriptionClient(
+        base_url="http://nemo:8080",
+        http_client=fake_http,
+    )
+
+    with pytest.raises(RuntimeError, match="invalid status field"):
+        client.openai_transcribe_audio_file(
+            str(audio_file),
+            response_format="verbose_json",
+        )
+
+
+@pytest.mark.parametrize(
+    "nested",
+    [
+        {"x_livepeer": {"status": "failed"}},
+        {"x_livepeer": {"lifecycle": {"status": "error"}}},
+        {"lifecycle": {"status": "failed"}},
+        {"livepeer": {"execution": {"status": "error"}}},
+    ],
+)
+def test_nemo_verbose_client_never_allows_top_success_to_mask_nested_failure(
+    tmp_path: Path,
+    nested: dict,
+) -> None:
+    audio_file = tmp_path / "audio.wav"
+    audio_file.write_bytes(b"audio")
+    fake_http = FakeNemoHttpClient()
+    fake_http.openai_body["status"] = "success"
+    fake_http.openai_body.update(nested)
+    client = NemoDiarizedTranscriptionClient(
+        base_url="http://nemo:8080",
+        http_client=fake_http,
+    )
+
+    result = client.openai_transcribe_audio_file(
+        str(audio_file),
+        response_format="verbose_json",
+    )
+
+    assert result["status"] in {"failed", "error"}
 
 
 def test_nemo_diarized_client_uses_env_default_runner_url(tmp_path, monkeypatch):

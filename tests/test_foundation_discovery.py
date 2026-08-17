@@ -1,0 +1,681 @@
+"""Foundation discovery client and stable CLI integration contracts."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Dict
+
+import pytest
+
+from livepeer_roboflow import cli
+from livepeer_roboflow.capabilities import (
+    FOUNDATION_RESOLVE_SCHEMA_VERSION,
+    FOUNDATION_SEARCH_SCHEMA_VERSION,
+    OPEN_CLEARINGHOUSE_API_KEY_ENV,
+    OPEN_CLEARINGHOUSE_URL_ENV,
+    FoundationDiscoveryClient,
+    FoundationDiscoveryInvalidResponse,
+    FoundationDiscoveryUnavailable,
+    FoundationResolveResponse,
+    FoundationSearchResponse,
+    registry_from_foundation,
+)
+
+
+def _payload() -> Dict[str, Any]:
+    binding = {
+        "apiProfileId": "openai.audio-transcriptions.multipart@1",
+        "capabilityId": "openai:audio-transcriptions",
+        "offeringId": "whisper-large-v3",
+        "interactionMode": "http-multipart@v0",
+        "workUnit": {
+            "name": "audio_seconds",
+            "description": "decoded input audio duration",
+            "usageField": "usage.audio_seconds",
+        },
+        "pricePerUnitWei": "1000000",
+        "pricingStatus": "observed",
+        "constraints": {"maxDurationSeconds": 3600},
+        "extra": {"runner_app": "livepeer/whisper"},
+    }
+    provenance = {
+        "source": "foundation_catalog",
+        "reviewedAt": "2026-07-19T12:00:00Z",
+        "reviewStatus": "reviewed",
+    }
+    access_paths = [
+        {
+            "type": "endpoint",
+            "authentication": "bearer",
+            "paymentHandling": "managed_by_provider",
+            "configuration": {
+                "credentialEnv": "LIVEPEER_API_KEY"
+            },
+            "availability": {
+                "status": "recently_observed",
+                "observedAt": "2026-07-19T12:30:00Z",
+                "source": "open_clearinghouse",
+                "stale": False,
+                "routeCount": 1,
+            },
+            "pricing": [
+                {
+                    "status": "observed",
+                    "workUnit": "audio_seconds",
+                    "pricePerUnitWei": "1000000",
+                    "observedAt": "2026-07-19T12:30:00Z",
+                    "source": "open_clearinghouse",
+                }
+            ],
+        },
+        {
+            "type": "gateway_sdk",
+            "authentication": "remote_signer",
+            "paymentHandling": "managed_by_sdk",
+            "configuration": {
+                "signerUrlEnv": "LIVEPEER_GATEWAY_SIGNER_URL"
+            },
+            "availability": {
+                "status": "unknown",
+                "source": "store.registry_manifest",
+                "stale": False,
+                "routeCount": 0,
+            },
+            "pricing": [
+                {
+                    "status": "unknown",
+                    "source": "store.registry_manifest",
+                }
+            ],
+        },
+    ]
+    interface = {
+        "apiProfileId": "openai.audio-transcriptions.multipart@1",
+        "name": "File transcription",
+        "description": "OpenAI-compatible multipart transcription.",
+        "tasks": ["transcription"],
+        "features": ["word_timestamps"],
+        "transport": "http-multipart",
+        "sessionType": "request_response",
+        "operation": {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "contentType": "multipart/form-data",
+        },
+        "authentication": "access_path",
+        "errorBehavior": "OpenAI-compatible error object",
+        "usage": binding["workUnit"],
+        "guide": {
+            "url": "/v1/guides/file-transcription",
+            "sha256": "a" * 64,
+            "contentType": "text/markdown; charset=utf-8",
+        },
+        "resources": [
+            {
+                "name": "guide.md",
+                "kind": "markdown",
+                "url": (
+                    "/v1/interfaces/"
+                    "openai.audio-transcriptions.multipart@1/resources/guide.md"
+                ),
+                "sha256": "a" * 64,
+                "contentType": "text/markdown; charset=utf-8",
+            },
+            {
+                "name": "openapi.json",
+                "kind": "openapi",
+                "url": (
+                    "/v1/interfaces/"
+                    "openai.audio-transcriptions.multipart@1/resources/openapi.json"
+                ),
+                "sha256": "c" * 64,
+                "contentType": "application/json",
+            },
+            {
+                "name": "SKILL.md",
+                "kind": "agent_skill",
+                "url": (
+                    "/v1/interfaces/"
+                    "openai.audio-transcriptions.multipart@1/resources/SKILL.md"
+                ),
+                "sha256": "d" * 64,
+                "contentType": "text/markdown; charset=utf-8",
+            },
+            {
+                "name": "mcp-resource.json",
+                "kind": "mcp_resource",
+                "url": (
+                    "/v1/interfaces/"
+                    "openai.audio-transcriptions.multipart@1/resources/"
+                    "mcp-resource.json"
+                ),
+                "sha256": "e" * 64,
+                "contentType": "application/json",
+            },
+        ],
+        "provenance": provenance,
+    }
+    offering = {
+        "offeringId": "whisper-large-v3",
+        "name": "Whisper Large v3",
+        "model": "whisper-large-v3",
+        "tasks": ["transcription"],
+        "features": ["word_timestamps"],
+        "apiProfileIds": ["openai.audio-transcriptions.multipart@1"],
+        "networkBindings": [binding],
+        "accessPaths": access_paths,
+        "availability": {
+            "status": "recently_observed",
+            "observedAt": "2026-07-19T12:30:00Z",
+            "source": "open_clearinghouse",
+        },
+        "provenance": provenance,
+    }
+    return {
+        "schemaVersion": FOUNDATION_SEARCH_SCHEMA_VERSION,
+        "catalog": {
+            "version": "2026-07-19.1",
+            "updatedAt": "2026-07-19T12:00:00Z",
+            "sha256": "b" * 64,
+        },
+        "results": [
+            {
+                "name": "File transcription — Whisper Large v3",
+                "tasks": ["transcription"],
+                "features": ["word_timestamps"],
+                "interface": interface,
+                "offering": offering,
+                "networkBinding": binding,
+            }
+        ],
+    }
+
+
+class _Response:
+    def __init__(self, payload: Dict[str, Any], status_code: int = 200) -> None:
+        self.payload = payload
+        self.status_code = status_code
+
+    def json(self) -> Dict[str, Any]:
+        return self.payload
+
+
+class _HTTPClient:
+    def __init__(self, response: _Response) -> None:
+        self.response = response
+        self.calls: list[Dict[str, Any]] = []
+
+    def get(self, url: str, **kwargs: Any) -> _Response:
+        self.calls.append({"method": "GET", "url": url, **kwargs})
+        return self.response
+
+    def post(self, url: str, **kwargs: Any) -> _Response:
+        self.calls.append({"method": "POST", "url": url, **kwargs})
+        return self.response
+
+
+def test_foundation_client_uses_bounded_timeout_and_exact_search_filters() -> None:
+    http = _HTTPClient(_Response(_payload()))
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example/",
+        timeout_seconds=2.5,
+        client=http,
+    )
+
+    result = client.search(
+        task="transcription",
+        features=("word_timestamps", "speaker_diarization"),
+        transport="http-multipart",
+        access_path="gateway_sdk",
+        capability="openai:audio-transcriptions",
+        offering="whisper-large-v3",
+    )
+
+    assert result.schema_version == FOUNDATION_SEARCH_SCHEMA_VERSION
+    assert http.calls == [
+        {
+            "method": "GET",
+            "url": "https://discover.livepeer.example/v1/search",
+            "params": [
+                ("task", "transcription"),
+                ("transport", "http-multipart"),
+                ("access_path", "gateway_sdk"),
+                ("capability", "openai:audio-transcriptions"),
+                ("offering", "whisper-large-v3"),
+                ("feature", "word_timestamps"),
+                ("feature", "speaker_diarization"),
+            ],
+            "headers": {"Accept": "application/json"},
+            "timeout": 2.5,
+        }
+    ]
+
+
+def _resolve_payload(*, access_path: str = "endpoint") -> Dict[str, Any]:
+    search = _payload()
+    result = search["results"][0]
+    access = next(
+        item
+        for item in result["offering"]["accessPaths"]
+        if item["type"] == access_path
+    )
+    if access_path == "endpoint":
+        access["configuration"]["baseUrl"] = "https://loc.cloudspe.com"
+    return {
+        "schemaVersion": FOUNDATION_RESOLVE_SCHEMA_VERSION,
+        "catalog": search["catalog"],
+        "interface": result["interface"],
+        "offering": result["offering"],
+        "networkBinding": result["networkBinding"],
+        "access": access,
+        "constraints": {"maxDurationSeconds": 30},
+        "routing": "delegated_to_provider",
+        "availabilityNote": "availability is evidence, not capacity",
+    }
+
+
+def test_foundation_resolve_normalizes_endpoint_configuration_without_secrets() -> None:
+    http = _HTTPClient(_Response(_resolve_payload()))
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example",
+        timeout_seconds=3,
+        client=http,
+    )
+
+    result = client.resolve(
+        api_profile_id="openai.audio-transcriptions.multipart@1",
+        offering_id="whisper-large-v3",
+        access_path="endpoint",
+        constraints={"maxDurationSeconds": 30},
+    )
+
+    assert result.execution_configuration() == {
+        "base_url": "https://loc.cloudspe.com",
+        "base_url_env": OPEN_CLEARINGHOUSE_URL_ENV,
+        "credential_env": OPEN_CLEARINGHOUSE_API_KEY_ENV,
+    }
+    assert http.calls == [
+        {
+            "method": "POST",
+            "url": "https://discover.livepeer.example/v1/resolve",
+            "json": {
+                "apiProfileId": "openai.audio-transcriptions.multipart@1",
+                "offeringId": "whisper-large-v3",
+                "accessPath": "endpoint",
+                "constraints": {"maxDurationSeconds": 30},
+            },
+            "headers": {
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            "timeout": 3.0,
+        }
+    ]
+    assert "secret" not in json.dumps(result.execution_configuration()).lower()
+
+
+def test_foundation_resolve_rejects_selection_mismatch_and_credential_values() -> None:
+    mismatched = _resolve_payload()
+    mismatched["offering"]["offeringId"] = "other"
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example",
+        client=_HTTPClient(_Response(mismatched)),
+    )
+    with pytest.raises(FoundationDiscoveryInvalidResponse, match="does not match"):
+        client.resolve(
+            api_profile_id="openai.audio-transcriptions.multipart@1",
+            offering_id="whisper-large-v3",
+            access_path="endpoint",
+        )
+
+    unsafe = _resolve_payload()
+    unsafe["access"]["configuration"]["credentialEnv"] = "Bearer real-secret"
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example",
+        client=_HTTPClient(_Response(unsafe)),
+    )
+    with pytest.raises(FoundationDiscoveryInvalidResponse, match="environment variable"):
+        client.resolve(
+            api_profile_id="openai.audio-transcriptions.multipart@1",
+            offering_id="whisper-large-v3",
+            access_path="endpoint",
+        )
+
+
+def test_foundation_client_rejects_unknown_fields_and_schema_versions() -> None:
+    extra = _payload()
+    extra["surprise"] = True
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example",
+        client=_HTTPClient(_Response(extra)),
+    )
+    with pytest.raises(FoundationDiscoveryInvalidResponse):
+        client.search()
+
+    wrong_version = _payload()
+    wrong_version["schemaVersion"] = "livepeer.discovery.search.v999"
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example",
+        client=_HTTPClient(_Response(wrong_version)),
+    )
+    with pytest.raises(FoundationDiscoveryInvalidResponse):
+        client.search()
+
+
+def test_foundation_configuration_rejects_credential_urls_and_unbounded_timeout() -> None:
+    with pytest.raises(ValueError, match="must not contain credentials"):
+        FoundationDiscoveryClient(base_url="https://user:secret@discover.example")
+    with pytest.raises(ValueError, match="at most 30"):
+        FoundationDiscoveryClient(
+            base_url="https://discover.example",
+            timeout_seconds=31,
+        )
+
+
+def test_registry_preserves_profiles_access_paths_freshness_and_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import livepeer_roboflow.capabilities.gateway_sdk as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module,
+        "gateway_sdk_configured",
+        lambda *args, **kwargs: False,
+    )
+    response = FoundationSearchResponse.model_validate(_payload())
+    registry = registry_from_foundation(
+        response,
+        base_url="https://discover.livepeer.example",
+        environ={
+            "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY": "endpoint-secret",
+            "LIVEPEER_GATEWAY_SIGNER_URL": "https://signer.example",
+            "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": (
+                '{"Authorization":"Bearer signer-secret"}'
+            ),
+        },
+    )
+    entry = registry.entries[0]
+    serialized = json.dumps(registry.to_manifest())
+
+    assert entry.api_profile_id == "openai.audio-transcriptions.multipart@1"
+    assert entry.providers == ("endpoint", "gateway_sdk")
+    assert entry.provider_availability == {
+        "endpoint": True,
+        "gateway_sdk": False,
+    }
+    assert entry.availability == {
+        "status": "recently_observed",
+        "observed_at": "2026-07-19T12:30:00Z",
+        "source": "open_clearinghouse",
+    }
+    assert entry.guide["url"] == (
+        "https://discover.livepeer.example/v1/guides/file-transcription"
+    )
+    assert registry.discovery["catalog"]["updatedAt"] == "2026-07-19T12:00:00Z"
+    assert "endpoint-secret" not in serialized
+    assert "signer-secret" not in serialized
+    endpoint = next(
+        item for item in entry.access_paths if item["type"] == "endpoint"
+    )
+    assert endpoint["configuration"] == {
+        "base_url": "",
+        "base_url_env": OPEN_CLEARINGHOUSE_URL_ENV,
+        "required_envs": [OPEN_CLEARINGHOUSE_API_KEY_ENV],
+    }
+
+
+def test_legacy_foundation_endpoint_env_does_not_claim_execution_ready() -> None:
+    response = FoundationSearchResponse.model_validate(_payload())
+    registry = registry_from_foundation(
+        response,
+        base_url="https://discover.livepeer.example",
+        environ={"LIVEPEER_API_KEY": "catalog-only-alias"},
+    )
+
+    assert registry.entries[0].provider_availability["endpoint"] is False
+
+
+def test_registry_keeps_multiple_api_profiles_for_one_network_offering() -> None:
+    payload = _payload()
+    second = json.loads(json.dumps(payload["results"][0]))
+    second["name"] = "Streaming transcription — Whisper Large v3"
+    second["interface"]["apiProfileId"] = (
+        "livepeer.audio-transcriptions.websocket@1"
+    )
+    second["interface"]["transport"] = "websocket"
+    second["interface"]["sessionType"] = "streaming"
+    second["networkBinding"]["apiProfileId"] = (
+        "livepeer.audio-transcriptions.websocket@1"
+    )
+    second["offering"]["apiProfileIds"].append(
+        "livepeer.audio-transcriptions.websocket@1"
+    )
+    second["offering"]["networkBindings"].append(second["networkBinding"])
+    payload["results"].append(second)
+
+    response = FoundationSearchResponse.model_validate(payload)
+    registry = registry_from_foundation(
+        response,
+        base_url="https://discover.livepeer.example",
+        environ={},
+    )
+
+    assert len(registry.entries) == 2
+    assert {
+        entry.api_profile_id for entry in registry.entries
+    } == {
+        "openai.audio-transcriptions.multipart@1",
+        "livepeer.audio-transcriptions.websocket@1",
+    }
+
+
+class _Foundation:
+    base_url = "https://discover.livepeer.example"
+
+    def __init__(self, *, failure: bool = False) -> None:
+        self.failure = failure
+
+    def search(self, **kwargs: Any) -> FoundationSearchResponse:
+        if self.failure:
+            raise FoundationDiscoveryUnavailable("test outage")
+        return FoundationSearchResponse.model_validate(_payload())
+
+    def resolve(self, **_kwargs: Any) -> FoundationResolveResponse:
+        if self.failure:
+            raise FoundationDiscoveryUnavailable("test outage")
+        return FoundationResolveResponse.model_validate(_resolve_payload())
+
+
+def _output(capsys: pytest.CaptureFixture[str]) -> Dict[str, Any]:
+    return json.loads(capsys.readouterr().out)
+
+
+def test_cli_capabilities_prefers_foundation_and_keeps_stable_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: _Foundation(),
+    )
+    rc = cli.main(["capabilities", "--json"])
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["schema_version"] == "livepeer.cli.v1"
+    assert output["command"] == "capabilities"
+    assert output["manifest"]["discovery"]["source"] == "foundation"
+    assert output["manifest"]["source_counts"]["foundation"] == 1
+    assert any(
+        item["api_profile_id"] == "openai.audio-transcriptions.multipart@1"
+        for item in output["manifest"]["items"]
+    )
+    storyboard = next(
+        item
+        for item in output["manifest"]["items"]
+        if item["capability"] == "content.generate.storyboard"
+    )
+    assert storyboard["sources"] == ["local_manifest", "roboflow_blocks"]
+    assert storyboard["metadata"]["block_type"].endswith(
+        "livepeer_storyboard_content_generation@v1"
+    )
+
+
+def test_cli_search_exposes_local_storyboard_metadata_with_foundation_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: _Foundation(),
+    )
+
+    rc = cli.main(
+        [
+            "search",
+            "--task",
+            "content.generate.storyboard",
+            "--json",
+        ]
+    )
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["count"] == 1
+    assert output["items"][0]["api_profile_id"] == (
+        "livepeer.storyboard.creative-job.http@1"
+    )
+    assert output["items"][0]["sources"] == [
+        "local_manifest",
+        "roboflow_blocks",
+    ]
+
+
+def test_cli_search_can_resolve_exact_foundation_access_without_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: _Foundation(),
+    )
+
+    rc = cli.main(
+        [
+            "search",
+            "--provider",
+            "endpoint",
+            "--offering",
+            "whisper-large-v3",
+            "--resolve-access",
+            "--json",
+        ]
+    )
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["resolution"] == {
+        "schema_version": FOUNDATION_RESOLVE_SCHEMA_VERSION,
+        "api_profile_id": "openai.audio-transcriptions.multipart@1",
+        "offering_id": "whisper-large-v3",
+        "access_path": "endpoint",
+        "routing": "delegated_to_provider",
+        "availability_note": "availability is evidence, not capacity",
+            "execution_configuration": {
+                "base_url": "https://loc.cloudspe.com",
+                "base_url_env": OPEN_CLEARINGHOUSE_URL_ENV,
+                "required_envs": [OPEN_CLEARINGHOUSE_API_KEY_ENV],
+            },
+    }
+    assert "secret" not in json.dumps(output).lower()
+
+
+def test_cli_search_falls_back_safely_when_foundation_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: _Foundation(failure=True),
+    )
+
+    rc = cli.main(["search", "--task", "transcribe", "--json"])
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["schema_version"] == "livepeer.cli.v1"
+    assert output["discovery"] == {
+        "source": "runners.toml",
+        "requested_source": "foundation",
+        "fallback_used": True,
+        "fallback_reason": "foundation_unavailable",
+        "network_used": False,
+    }
+    assert output["count"] > 0
+
+
+@pytest.mark.parametrize("foundation_configured", [False, True])
+def test_cli_uses_loc_catalog_fallback_without_changing_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    foundation_configured: bool,
+) -> None:
+    client = _Foundation(failure=True) if foundation_configured else None
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: client,
+    )
+    monkeypatch.setattr(
+        cli,
+        "_load_catalog",
+        lambda *_args, **_kwargs: {
+            "items": [
+                {
+                    "name": "openai:vision",
+                    "offerings": [
+                        {
+                            "id": "florence-2-large",
+                            "extra": {
+                                "interaction_mode": "http-reqresp@v0"
+                            },
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+
+    rc = cli.main(
+        [
+            "search",
+            "--provider",
+            "endpoint",
+            "--offering",
+            "florence-2-large",
+            "--json",
+        ]
+    )
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["count"] >= 1
+    loc_item = next(
+        item
+        for item in output["items"]
+        if item["capability"] == "openai:vision"
+    )
+    assert loc_item["providers"] == ["endpoint"]
+    assert output["discovery"]["source"] == "loc"
+    assert output["discovery"]["requested_source"] == "foundation"
+    assert output["discovery"]["fallback_used"] is True
+    assert output["discovery"]["fallback_reason"] == (
+        "foundation_unavailable"
+        if foundation_configured
+        else "foundation_not_configured"
+    )

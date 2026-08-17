@@ -225,6 +225,35 @@ def test_http_chunking_session_fast_fails_non_silence_broker_errors():
             session.send_audio_frame(b"\x00\x00" * 1280)
 
 
+def test_http_chunking_session_skips_undecodable_final_tail_without_paid_job():
+    http_client = FakeChunkHttpClient()
+    client = LivepeerRemoteHttpChunkingClient(
+        api_key="key",
+        base_url="https://loc.cloudspe.com",
+        capability="openai:audio-transcriptions",
+        offering="nemo-meeting",
+        chunk_size_seconds=1.0,
+        http_client=http_client,
+    )
+
+    with client.connect_session(session_id="stream_tail") as session:
+        # 80 ms at 16 kHz: a normal frame-sized remainder, but too short to
+        # submit as a standalone model job.
+        assert session.send_audio_frame(b"\x00\x00" * 1280) == []
+        finished = session.finish()
+
+    skipped = [
+        event
+        for event in session.events
+        if event["event_type"] == "transcript.chunk.skipped"
+    ]
+    assert len(skipped) == 1
+    assert skipped[0]["skip_reason"] == "tail_too_short"
+    assert skipped[0]["duration_seconds"] == pytest.approx(0.08)
+    assert finished[-1]["event_type"] == "transcript.session.finished"
+    assert http_client.calls == []
+
+
 def test_fallback_transport_switches_to_http_chunking_when_ws_handshake_fails():
     realtime_http_client = FakeRealtimeHttpClient()
     chunk_http_client = FakeChunkHttpClient()

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from livepeer_roboflow.schemas import DescriptorEnvelope, PCM16Descriptor
 from roboflow_livepeer_blocks.block import (
     LivepeerAudioDiarizedTranscribeLocalV1,
     LivepeerAudioTranscribeV1,
@@ -7,6 +8,7 @@ from roboflow_livepeer_blocks.block import (
     LivepeerLocalAudioIngressLiveAudioSourceV1,
     LivepeerLocalAudioIngressTrueStreamingTranscriptionSessionV1,
     LivepeerPCM16AudioTransformV1,
+    LivepeerRTMPMediaSourceV1,
     LivepeerScreenSlideCaptureV1,
     LivepeerTranscriptOutputV1,
     LivepeerTrueStreamingTranscriptionSessionV1,
@@ -441,6 +443,7 @@ def test_vdo_media_source_block_returns_audio_and_video_descriptors():
         signaling_server="wss://localhost:9443",
         buffer_ms=250,
         video_frame_rate=0.5,
+        session_id="sess_block_contract",
     )
 
     media = result["media_descriptor"]
@@ -459,6 +462,10 @@ def test_vdo_media_source_block_returns_audio_and_video_descriptors():
     assert video["consumer"] == "future_frame_sampler"
     assert video["default_frame_rate"] == 0.5
     assert video["signaling_server"] == "wss://localhost:9443"
+    for descriptor in (media, audio, video):
+        envelope = DescriptorEnvelope.model_validate(descriptor["descriptor_envelope"])
+        assert envelope.session_id == "sess_block_contract"
+        assert envelope.descriptor_id == descriptor["descriptor_id"]
 
 
 def test_vdo_media_source_block_accepts_bridge_url_as_source(monkeypatch):
@@ -490,6 +497,34 @@ def test_vdo_media_source_block_accepts_bridge_url_as_source(monkeypatch):
     assert result["video_source_descriptor"]["password"] == "false"
 
 
+def test_rtmp_media_source_block_returns_audio_and_video_descriptors():
+    block = LivepeerRTMPMediaSourceV1()
+
+    result = block.run(
+        source="rtmp://livepeer-ingest:1935/live/obs-test",
+        session_id="sess_rtmp_contract",
+    )
+
+    media = result["media_descriptor"]
+    audio = result["audio_source_descriptor"]
+    video = result["video_source_descriptor"]
+    assert result["stream_id"] == "obs-test"
+    assert result["tracks"] == ["audio", "video"]
+    assert media["source_type"] == "rtmp"
+    assert media["transport"] == "rtmp"
+    assert audio["kind"] == "live_audio_source"
+    assert audio["source_type"] == "rtmp"
+    assert audio["publisher"] == "obs_custom_rtmp"
+    assert audio["decoder"] == "ffmpeg"
+    assert video["kind"] == "live_video_source"
+    assert video["consumer"] == "ffmpeg_frame_sampler"
+    assert video["default_frame_rate"] == 1.0
+    for descriptor in (media, audio, video):
+        assert DescriptorEnvelope.model_validate(
+            descriptor["descriptor_envelope"]
+        ).session_id == "sess_rtmp_contract"
+
+
 def test_pcm16_audio_transform_block_returns_descriptor():
     source_descriptor = {
         "kind": "live_audio_source",
@@ -506,6 +541,7 @@ def test_pcm16_audio_transform_block_returns_descriptor():
         source_descriptor=source_descriptor,
         sample_rate=16000,
         frame_duration_seconds=0.08,
+        session_id="sess_pcm_contract",
     )
 
     descriptor = result["pcm_descriptor"]
@@ -515,6 +551,10 @@ def test_pcm16_audio_transform_block_returns_descriptor():
     assert descriptor["sample_rate"] == 16000
     assert descriptor["channels"] == 1
     assert descriptor["resampler"] == "ffmpeg"
+    assert PCM16Descriptor.model_validate(descriptor).session_id == "sess_pcm_contract"
+    assert DescriptorEnvelope.model_validate(
+        descriptor["descriptor_envelope"]
+    ).descriptor_id == descriptor["descriptor_id"]
 
 
 def test_local_audio_ingest_source_block_returns_descriptor():
@@ -599,6 +639,70 @@ def test_true_streaming_transcription_session_block_runs_pcm_descriptor(monkeypa
     assert result["transcription_session"]["pcm_descriptor"] == pcm_descriptor
     assert result["source_mode"] == "vdo_ninja_fdsink_live_pcm"
     assert result["text"] == "hello composable stream"
+
+
+def test_true_streaming_transcription_session_block_runs_rtmp_pcm_descriptor(monkeypatch):
+    class FakeNetworkMediaRunner:
+        def run(self):
+            return {
+                "session_id": "stream_rtmp",
+                "stream_id": "obs-test",
+                "status": "closed",
+                "source_mode": "rtmp_ffmpeg_live_pcm",
+                "source": "rtmp://livepeer-ingest:1935/live/obs-test",
+                "sent_audio_seconds": 10.0,
+                "sent_frame_count": 125,
+                "text": "hello rtmp stream",
+                "speaker_count": 1,
+                "speakers": [{"id": "speaker_0", "talk_seconds": 1.0}],
+                "transcript_events": [{"event_type": "transcript.segment"}],
+                "transcript_event_count": 1,
+                "events": [{"event_type": "source.connected"}],
+                "events_jsonl_path": "/tmp/events.jsonl",
+                "result_json_path": "/tmp/result.json",
+                "transcript_text_path": "/tmp/transcript.txt",
+                "publisher_log_path": "",
+                "ffmpeg_log_path": "/tmp/ffmpeg.log",
+            }
+
+    captured = {}
+
+    def fake_build_runner(**kwargs):
+        captured.update(kwargs)
+        return FakeNetworkMediaRunner()
+
+    monkeypatch.setattr(
+        "roboflow_livepeer_blocks.block.build_network_media_true_streaming_runner",
+        fake_build_runner,
+    )
+    pcm_descriptor = {
+        "kind": "pcm16_audio_stream",
+        "source_descriptor": {
+            "kind": "live_audio_source",
+            "source_type": "rtmp",
+            "source": "rtmp://livepeer-ingest:1935/live/obs-test",
+            "stream_id": "obs-test",
+            "sample_rate": 48000,
+            "channels": 2,
+        },
+        "sample_rate": 16000,
+        "frame_duration_seconds": 0.08,
+    }
+    block = LivepeerTrueStreamingTranscriptionSessionV1(runner_url="http://runner:8080")
+
+    result = block.run(
+        pcm_descriptor=pcm_descriptor,
+        duration_seconds=10,
+        session_id="stream_rtmp",
+    )
+
+    assert captured["source_type"] == "rtmp"
+    assert captured["source"] == "rtmp://livepeer-ingest:1935/live/obs-test"
+    assert captured["input_sample_rate"] == 48000
+    assert captured["input_channels"] == 2
+    assert result["source_mode"] == "rtmp_ffmpeg_live_pcm"
+    assert result["vdo_ingest_mode"] == ""
+    assert result["text"] == "hello rtmp stream"
 
 
 def test_true_streaming_transcription_session_block_can_use_segmented_vdo_ingest(
@@ -977,6 +1081,7 @@ def test_screen_slide_capture_block_returns_visual_capture_descriptor():
         min_slide_gap_seconds=4.0,
         max_frames=12,
         output_dir="/tmp/visual-capture",
+        session_id="sess_capture_contract",
     )
 
     descriptor = result["capture_descriptor"]
@@ -990,6 +1095,9 @@ def test_screen_slide_capture_block_returns_visual_capture_descriptor():
     assert descriptor["analysis_model"]["model_id"] == "florence-2-large"
     assert descriptor["execution"]["capture_owned_by_consumer_block"] is True
     assert result["stream_id"] == "stream_123"
+    envelope = DescriptorEnvelope.model_validate(descriptor["descriptor_envelope"])
+    assert envelope.session_id == "sess_capture_contract"
+    assert envelope.descriptor_id == descriptor["descriptor_id"]
 
 
 def test_florence2_screen_slide_analysis_block_captures_frames_and_emits_slide_artifacts(
@@ -1086,6 +1194,71 @@ def test_florence2_screen_slide_analysis_block_captures_frames_and_emits_slide_a
     assert Path(result["result_json_path"]).exists()
 
 
+def test_florence2_screen_slide_analysis_routes_rtmp_video_to_network_recorder(
+    monkeypatch,
+    tmp_path,
+):
+    capture_descriptor = {
+        "schema_version": "livepeer.screen_slide_capture.v1",
+        "kind": "screen_slide_capture",
+        "video_source_descriptor": {
+            "kind": "live_video_source",
+            "source_type": "rtmp",
+            "source": "rtmp://livepeer-ingest:1935/live/obs-test",
+            "stream_id": "obs-test",
+        },
+        "source_type": "rtmp",
+        "source": "rtmp://livepeer-ingest:1935/live/obs-test",
+        "stream_id": "obs-test",
+        "duration_seconds": 10.0,
+        "startup_seconds": 2.0,
+        "frame_interval_seconds": 5.0,
+        "max_frames": 1,
+        "min_slide_gap_seconds": 4.0,
+        "slide_change_threshold": 0.72,
+    }
+
+    class FakeSegment:
+        recording_path = tmp_path / "recording.mp4"
+        audio_path = tmp_path / "recording.transcribe.wav"
+        log_path = tmp_path / "ffmpeg.log"
+
+    captured_record_kwargs = {}
+
+    def fake_record_network_media_segment(**kwargs):
+        captured_record_kwargs.update(kwargs)
+        FakeSegment.recording_path.write_bytes(b"mp4")
+        FakeSegment.audio_path.write_bytes(b"wav")
+        FakeSegment.log_path.write_text("ok", encoding="utf-8")
+        return FakeSegment()
+
+    def fake_extract_video_frames(**kwargs):
+        frame = tmp_path / "frame_000001.jpg"
+        frame.write_bytes(b"a")
+        return [{"index": 0, "timestamp_seconds": 0.0, "image_path": str(frame)}]
+
+    monkeypatch.setattr(
+        "roboflow_livepeer_blocks.block.record_network_media_segment",
+        fake_record_network_media_segment,
+    )
+    monkeypatch.setattr("roboflow_livepeer_blocks.block.extract_video_frames", fake_extract_video_frames)
+    block = LivepeerFlorence2ScreenSlideAnalysisV1(
+        vision_backend="local",
+        analyzer_cls=FakeFlorenceAnalyzer,
+    )
+
+    result = block.run(
+        capture_descriptor=capture_descriptor,
+        output_dir=str(tmp_path / "visual-analysis"),
+    )
+
+    assert captured_record_kwargs["source"] == "rtmp://livepeer-ingest:1935/live/obs-test"
+    assert captured_record_kwargs["duration_seconds"] == 10.0
+    assert captured_record_kwargs["startup_seconds"] == 2.0
+    assert result["stream_id"] == "obs-test"
+    assert result["status"] == "completed"
+
+
 def test_livepeer_plugin_loader_registers_visual_blocks():
     from roboflow_livepeer_blocks import load_blocks
 
@@ -1153,13 +1326,14 @@ def test_florence2_screen_slide_analysis_can_route_to_remote_runner(
         return FakeSegment()
 
     def fake_extract_video_frames(**_kwargs):
+        from PIL import Image
+
         frame_path = tmp_path / "frame_000001.jpg"
-        frame_path.write_bytes(b"a")
+        Image.new("RGB", (16, 16), "white").save(frame_path, format="JPEG")
         return [{"index": 0, "timestamp_seconds": 0.0, "image_path": str(frame_path)}]
 
     monkeypatch.setattr("roboflow_livepeer_blocks.block.record_vdo_segment", fake_record_vdo_segment)
     monkeypatch.setattr("roboflow_livepeer_blocks.block.extract_video_frames", fake_extract_video_frames)
-
     block = LivepeerFlorence2ScreenSlideAnalysisV1(
         analyzer_cls=CapturingAnalyzer,
         vision_backend="remote",
@@ -1218,7 +1392,8 @@ def test_florence2_screen_slide_analysis_can_route_to_livepeer_gateway(
         def __init__(self, **kwargs):
             type(self).captured = kwargs
 
-        def analyze_image(self, image_path, meeting_context_prompt=""):
+        def analyze_image(self, image_path, meeting_context_prompt="", tasks=None):
+            assert tasks is not None
             return {
                 "caption": "Remote slide",
                 "detailed_caption": "Remote slide with bullet points",
@@ -1239,11 +1414,24 @@ def test_florence2_screen_slide_analysis_can_route_to_livepeer_gateway(
 
     def fake_extract_video_frames(**_kwargs):
         frame_path = tmp_path / "frame_000001.jpg"
-        frame_path.write_bytes(b"a")
+        from PIL import Image
+
+        Image.new("RGB", (16, 16), "white").save(frame_path, format="JPEG")
         return [{"index": 0, "timestamp_seconds": 0.0, "image_path": str(frame_path)}]
 
     monkeypatch.setattr("roboflow_livepeer_blocks.block.record_vdo_segment", fake_record_vdo_segment)
     monkeypatch.setattr("roboflow_livepeer_blocks.block.extract_video_frames", fake_extract_video_frames)
+    monkeypatch.setattr(
+        "roboflow_livepeer_blocks.block.LivepeerModulesProvider.choose_image_understanding",
+        lambda self, **kwargs: type(
+            "SelectedVisionOffering",
+            (),
+            {
+                "capability": "vision:image-understanding",
+                "offering": "vlm-test",
+            },
+        )(),
+    )
 
     block = LivepeerFlorence2ScreenSlideAnalysisV1(
         analyzer_cls=CapturingAnalyzer,
@@ -1251,8 +1439,8 @@ def test_florence2_screen_slide_analysis_can_route_to_livepeer_gateway(
         florence2_runner_url="https://vision.example",
         livepeer_api_key="lp-key",
         livepeer_base_url="https://loc.example",
-        vision_capability="openai:vision",
-        vision_offering="florence-2-large",
+        vision_capability="vision:image-understanding",
+        vision_offering="vlm-test",
     )
 
     result = block.run(
@@ -1260,19 +1448,23 @@ def test_florence2_screen_slide_analysis_can_route_to_livepeer_gateway(
         output_dir=str(tmp_path / "visual-analysis"),
         vision_backend="livepeer_remote",
         florence2_runner_url="https://vision.example",
-        livepeer_capability="openai:vision",
-        livepeer_offering="florence-2-large",
+        livepeer_capability="vision:image-understanding",
+        livepeer_offering="vlm-test",
     )
 
     assert CapturingAnalyzer.captured["livepeer_api_key"] == "lp-key"
     assert CapturingAnalyzer.captured["livepeer_base_url"] == "https://loc.example"
-    assert CapturingAnalyzer.captured["livepeer_capability"] == "openai:vision"
-    assert CapturingAnalyzer.captured["livepeer_offering"] == "florence-2-large"
+    assert CapturingAnalyzer.captured["livepeer_capability"] == "vision:image-understanding"
+    assert CapturingAnalyzer.captured["livepeer_offering"] == "vlm-test"
+    assert CapturingAnalyzer.captured["model_id"] == "vlm-test"
     assert result["analysis_session"]["remote_transport"] == "livepeer_clearinghouse"
     assert result["analysis_session"]["florence2_runner_url"] == ""
-    assert result["analysis_session"]["livepeer_capability"] == "openai:vision"
+    assert (
+        result["analysis_session"]["livepeer_capability"]
+        == "vision:image-understanding"
+    )
     assert result["analysis_session"]["remote_primary_endpoint"] == "/v1/chat/completions"
-    assert result["analysis_session"]["livepeer_offering"] == "florence-2-large"
+    assert result["analysis_session"]["livepeer_offering"] == "vlm-test"
 
 
 def test_vdo_direct_true_streaming_session_block_uses_live_pipe_runner(monkeypatch):

@@ -1,0 +1,254 @@
+{
+  "fixture": {
+    "source": "GET https://loc.cloudspe.com/v1/capabilities",
+    "recorded_at": "2026-07-19",
+    "sanitization": "credential-like keys recursively redacted; auth request headers omitted",
+    "capability_count": 9,
+    "offering_count": 16
+  },
+  "items": [
+    {
+      "name": "openai:audio-speech",
+      "work_unit": "characters",
+      "offerings": [
+        {
+          "id": "kokoro",
+          "work_unit": "characters",
+          "price_per_work_unit_wei": "252000000000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "openai-tts-runner",
+            "backend_model": "hexgrad/Kokoro-82M",
+            "audio": {
+              "task": "speech",
+              "formats": {
+                "output": ["aac", "flac", "mp3", "opus", "pcm", "wav"]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "openai:audio-transcriptions",
+      "work_unit": "seconds",
+      "offerings": [
+        {
+          "id": "whisper-large-v3",
+          "work_unit": "seconds",
+          "price_per_work_unit_wei": "45000000000",
+          "extra": {
+            "interaction_mode": "http-multipart@v0",
+            "provider": "openai-audio-runner",
+            "backend_model": "openai/whisper-large-v3",
+            "audio": {"task": "transcription"}
+          }
+        },
+        {
+          "id": "nemo-meeting",
+          "work_unit": "audio_seconds",
+          "price_per_work_unit_wei": "1000000000000",
+          "extra": {
+            "interaction_mode": "http-multipart@v0",
+            "provider": "nemo",
+            "audio": {"task": "transcription"}
+          }
+        },
+        {
+          "id": "nemo-meeting-stream",
+          "work_unit": "seconds",
+          "price_per_work_unit_wei": "1000000000000",
+          "extra": {
+            "interaction_mode": "ws-realtime@v0",
+            "provider": "nemo",
+            "audio": {"task": "transcription"},
+            "streaming": {
+              "transport": "websocket",
+              "encoding": "pcm_s16le",
+              "sample_rate": 16000,
+              "max_session_seconds": 3600
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "openai:vision",
+      "work_unit": "images",
+      "offerings": [
+        {
+          "id": "florence-2-large",
+          "work_unit": "images",
+          "price_per_work_unit_wei": "25000000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "florence-2-runner",
+            "backend_model": "microsoft/Florence-2-large",
+            "vision": {"task": "analyze"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "openai:chat-completions",
+      "work_unit": "tokens",
+      "offerings": [
+        {
+          "id": "vllm-qwen3.6-27b-default",
+          "work_unit": "tokens",
+          "price_per_work_unit_wei": "830000000000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "vllm",
+            "backend_model": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+            "features": {"streaming": true}
+          }
+        },
+        {
+          "id": "vllm-qwen3.6-27b-stream",
+          "work_unit": "tokens",
+          "price_per_work_unit_wei": "830000000000",
+          "extra": {
+            "interaction_mode": "http-stream@v0",
+            "provider": "vllm",
+            "backend_model": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+            "features": {"streaming": true}
+          }
+        },
+        {
+          "id": "vllm-qwen3-coder-30b-default",
+          "work_unit": "tokens",
+          "price_per_work_unit_wei": "830000000000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "vllm",
+            "backend_model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+            "features": {"streaming": true}
+          }
+        },
+        {
+          "id": "vllm-qwen3-coder-30b-stream",
+          "work_unit": "tokens",
+          "price_per_work_unit_wei": "830000000000",
+          "extra": {
+            "interaction_mode": "http-stream@v0",
+            "provider": "vllm",
+            "backend_model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+            "features": {"streaming": true}
+          }
+        }
+      ]
+    },
+    {
+      "name": "video:transcode.abr",
+      "work_unit": "jobs",
+      "offerings": [
+        {
+          "id": "default",
+          "work_unit": "jobs",
+          "price_per_work_unit_wei": "4800000000000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "abr-runner",
+            "video": {
+              "task": "abr-transcode",
+              "codecs": ["h264", "hevc"],
+              "packaging": ["hls"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "video:transcode.live",
+      "work_unit": "output_seconds",
+      "offerings": [
+        {
+          "id": "gateway-ingest",
+          "work_unit": "output_seconds",
+          "price_per_work_unit_wei": "1000000000000",
+          "extra": {
+            "interaction_mode": "live-session-gateway-ingest@v0",
+            "provider": "live-runner",
+            "video": {"task": "live-gateway-ingest"}
+          }
+        }
+      ]
+    },
+    {
+      "name": "video:transcode.vod",
+      "work_unit": "jobs",
+      "offerings": [
+        {
+          "id": "default",
+          "work_unit": "jobs",
+          "price_per_work_unit_wei": "4800000000000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "transcode-runner",
+            "video": {
+              "task": "transcode",
+              "codecs": ["h264", "hevc"],
+              "packaging": ["mp4"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "openai:images-generations",
+      "work_unit": "images",
+      "offerings": [
+        {
+          "id": "black-forest-labs/FLUX.1-dev",
+          "work_unit": "images",
+          "price_per_work_unit_wei": "12177000000000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "openai-image-generation-runner",
+            "backend_model": "black-forest-labs/FLUX.1-dev"
+          }
+        }
+      ]
+    },
+    {
+      "name": "openai:embeddings",
+      "work_unit": "tokens",
+      "offerings": [
+        {
+          "id": "nomic-embed-text-v2-moe:latest",
+          "work_unit": "tokens",
+          "price_per_work_unit_wei": "100000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "ollama",
+            "backend_model": "nomic-embed-text-v2-moe:latest",
+            "features": {"embeddings": true}
+          }
+        },
+        {
+          "id": "nomic-embed-text:latest",
+          "work_unit": "tokens",
+          "price_per_work_unit_wei": "100000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "ollama",
+            "backend_model": "nomic-embed-text:latest",
+            "features": {"embeddings": true}
+          }
+        },
+        {
+          "id": "qwen3-embedding:latest",
+          "work_unit": "tokens",
+          "price_per_work_unit_wei": "100000",
+          "extra": {
+            "interaction_mode": "http-reqresp@v0",
+            "provider": "ollama",
+            "backend_model": "qwen3-embedding:latest",
+            "features": {"embeddings": true}
+          }
+        }
+      ]
+    }
+  ]
+}
