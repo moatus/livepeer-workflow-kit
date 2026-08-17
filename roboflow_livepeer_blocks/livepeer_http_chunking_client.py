@@ -11,6 +11,8 @@ from typing import Any, Dict, List, Optional
 from .audio import AudioChunk, materialize_audio_chunks
 from .client import LivepeerOpenClearinghouseClient
 
+MIN_HTTP_CHUNK_SECONDS = 0.25
+
 
 def fallback_offering_for_streaming(offering: str) -> str:
     resolved = str(offering or "").strip()
@@ -228,6 +230,29 @@ class _LivepeerRemoteHttpChunkingSession:
         duration_seconds = len(payload) / 2 / self.sample_rate
         if duration_seconds <= 0:
             return []
+        # ffmpeg and frame-sized producers commonly leave a few milliseconds
+        # after an exact chunk boundary.  Opening a paid inference job for that
+        # undecodable tail both wastes a reservation and causes real diarized
+        # runners to fail.  Preserve the timebase and make the drop observable.
+        if force and duration_seconds < MIN_HTTP_CHUNK_SECONDS:
+            start_seconds = self._consumed_audio_seconds
+            self._consumed_audio_seconds += duration_seconds
+            event = {
+                "event_type": "transcript.chunk.skipped",
+                "session_id": self.session_id,
+                "skip_reason": "tail_too_short",
+                "text_status": "insufficient_audio",
+                "start": start_seconds,
+                "end": self._consumed_audio_seconds,
+                "duration_seconds": duration_seconds,
+                "is_final": True,
+                "actual_units": 0,
+                "transport": "livepeer_remote_http_chunking",
+            }
+            if source_event:
+                event["source_event"] = source_event
+            self.events.append(event)
+            return [event]
         chunk = self._write_pcm_chunk(
             pcm_bytes=payload,
             duration_seconds=duration_seconds,

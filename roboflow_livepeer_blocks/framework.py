@@ -32,8 +32,8 @@ DEFAULT_AUDIO_TRANSCRIPTION_PROFILE = CapabilityProfile(
 DEFAULT_VISION_ANALYSIS_PROFILE = CapabilityProfile(
     role="vision.screen_slide_analysis",
     backend="livepeer_remote",
-    capability="openai:vision",
-    offering="florence-2-large",
+    capability="",
+    offering="",
 )
 
 
@@ -84,7 +84,7 @@ class AudioTranscriptionConfig:
 
 @dataclass(frozen=True)
 class VisionAnalysisConfig:
-    """Screen capture and Florence-style visual analysis role."""
+    """Screen capture and model-agnostic visual analysis role."""
 
     capture_output_dir: PathLike
     analysis_output_dir: PathLike
@@ -94,7 +94,7 @@ class VisionAnalysisConfig:
     max_frames: int = 7
     min_slide_gap_seconds: float = 4.0
     slide_change_threshold: float = 0.72
-    model_id: str = "florence-2-large"
+    model_id: str = ""
     runner_url: str = ""
 
 

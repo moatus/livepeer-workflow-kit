@@ -8,7 +8,7 @@ import shutil
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from PIL import Image
 
@@ -20,7 +20,11 @@ from .config import (
     init_vision_capability,
     init_vision_offering,
 )
-from .florence_client import Florence2VisionRunnerClient, normalize_vision_backend
+from .florence_client import (
+    DEFAULT_FLORENCE2_TASKS,
+    LivepeerImageUnderstandingClient,
+    normalize_vision_backend,
+)
 from .ingest import _run_checked
 
 DEFAULT_FLORENCE2_MODEL_ID = "florence-2-large"
@@ -501,7 +505,10 @@ class Florence2InferenceAnalyzer:
         livepeer_base_url: Optional[str] = None,
         livepeer_capability: Optional[str] = None,
         livepeer_offering: Optional[str] = None,
-        remote_client_cls: Any = Florence2VisionRunnerClient,
+        max_total_units: int = 3,
+        job_open_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        remote_client_cls: Any = LivepeerImageUnderstandingClient,
+        selected_livepeer_offering: Any = None,
     ) -> None:
         self._model_id = model_id
         self._api_key = api_key
@@ -528,21 +535,37 @@ class Florence2InferenceAnalyzer:
             if livepeer_offering is not None
             else init_vision_offering()
         )
+        self._max_total_units = int(max_total_units)
+        self._job_open_callback = job_open_callback
         self._remote_client_cls = remote_client_cls
+        self._selected_livepeer_offering = selected_livepeer_offering
         self._remote_client: Any = None
         self._rf_model: Any = None
         self._hf_bundle: Any = None
 
-    def analyze_image(self, image_path: str, meeting_context_prompt: str = "") -> Dict[str, Any]:
+    def analyze_image(
+        self,
+        image_path: str,
+        meeting_context_prompt: str = "",
+        tasks: Iterable[str] = DEFAULT_FLORENCE2_TASKS,
+    ) -> Dict[str, Any]:
+        requested_tasks = tuple(tasks)
+        if not requested_tasks:
+            raise ValueError("at least one Florence analysis task is required")
         if self._vision_backend in {"remote", "livepeer_remote"}:
             return self._analyze_image_via_remote_runner(
                 image_path=image_path,
                 meeting_context_prompt=meeting_context_prompt,
+                tasks=requested_tasks,
             )
 
-        caption = self._run_prompt(image_path=image_path, prompt="<CAPTION>")
-        detailed_caption = self._run_prompt(image_path=image_path, prompt="<DETAILED_CAPTION>")
-        ocr_text = self._run_prompt(image_path=image_path, prompt="<OCR>")
+        values = {
+            task: self._run_prompt(image_path=image_path, prompt=task)
+            for task in requested_tasks
+        }
+        caption = values.get("<CAPTION>", "")
+        detailed_caption = values.get("<DETAILED_CAPTION>", "")
+        ocr_text = values.get("<OCR>", "")
         meeting_context: Dict[str, Any] = {
             "supported": False,
             "prompt": meeting_context_prompt,
@@ -570,28 +593,43 @@ class Florence2InferenceAnalyzer:
         *,
         image_path: str,
         meeting_context_prompt: str,
+        tasks: Iterable[str],
     ) -> Dict[str, Any]:
         client = self._ensure_remote_client()
         return client.analyze_image(
             image_path=image_path,
             model_id=self._model_id,
             meeting_context_prompt=meeting_context_prompt,
+            tasks=tasks,
         )
 
     def _ensure_remote_client(self) -> Any:
         if self._remote_client is None:
             try:
-                self._remote_client = self._remote_client_cls(
-                    base_url=self._runner_url,
-                    livepeer_api_key=self._livepeer_api_key,
-                    livepeer_base_url=self._livepeer_base_url,
-                    capability=self._livepeer_capability,
-                    offering=self._livepeer_offering,
-                    use_livepeer_gateway=self._vision_backend == "livepeer_remote",
-                )
+                client_kwargs = {
+                    "base_url": self._runner_url,
+                    "livepeer_api_key": self._livepeer_api_key,
+                    "livepeer_base_url": self._livepeer_base_url,
+                    "capability": self._livepeer_capability,
+                    "offering": self._livepeer_offering,
+                    "use_livepeer_gateway": (
+                        self._vision_backend == "livepeer_remote"
+                    ),
+                    "max_total_units": self._max_total_units,
+                    "job_open_callback": self._job_open_callback,
+                }
+                if self._selected_livepeer_offering is not None:
+                    client_kwargs["selected_offering"] = self._selected_livepeer_offering
+                self._remote_client = self._remote_client_cls(**client_kwargs)
             except TypeError:
                 self._remote_client = self._remote_client_cls(base_url=self._runner_url)
         return self._remote_client
+
+    def close(self) -> None:
+        if self._remote_client is not None:
+            close = getattr(self._remote_client, "close", None)
+            if callable(close):
+                close()
 
     def _run_prompt(self, *, image_path: str, prompt: str) -> str:
         if self._api_key or self._api_url:

@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import math
-import json
 import tempfile
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from typing import Any, Dict, List, Mapping, Optional
 
 from .audio import AudioChunk, materialize_audio_chunks
 from .config import DEFAULT_OPEN_CLEARINGHOUSE_URL
+from .loc_jobs import execute_paid_job
 
 try:
     import httpx
@@ -23,10 +21,6 @@ except ImportError:  # pragma: no cover - exercised only in minimal environments
 DEFAULT_CAPABILITY = "openai:audio-transcriptions"
 DEFAULT_OFFERING = "whisper-large-v3"
 DEFAULT_RESPONSE_FORMAT = "json"
-SDK_IDENTITY = "roboflow-livepeer-blocks-poc/0.1.0"
-WORK_UNITS_HEADERS = ("Livepeer-Work-Units", "X-Livepeer-Work-Units")
-
-
 @dataclass(frozen=True)
 class ChunkTranscription:
     chunk: AudioChunk
@@ -35,28 +29,8 @@ class ChunkTranscription:
     job_id: Optional[str]
     work_id: Optional[str]
     raw_responses: Dict[str, Any]
-
-
-def _json_or_text(response: Any) -> Any:
-    try:
-        return response.json()
-    except Exception:
-        return response.text
-
-
-def _response_snapshot(response: Any) -> Dict[str, Any]:
-    return {
-        "status_code": response.status_code,
-        "headers": dict(response.headers),
-        "body": _json_or_text(response),
-    }
-
-
-def _coerce_int(value: Any) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise RuntimeError(f"Invalid work units header value: {value!r}")
+    segments: tuple[Dict[str, Any], ...] = ()
+    words: tuple[Dict[str, Any], ...] = ()
 
 
 def _extract_text(payload: Any) -> str:
@@ -71,32 +45,110 @@ def _extract_text(payload: Any) -> str:
     return ""
 
 
-def _get_header(headers: Any, names: tuple[str, ...]) -> Optional[str]:
-    for name in names:
-        value = headers.get(name)
-        if value is not None:
-            return value
-        value = headers.get(name.lower())
-        if value is not None:
-            return value
-    return None
+def _transcription_body(payload: Any) -> Mapping[str, Any]:
+    if not isinstance(payload, Mapping):
+        return {}
+    body = payload
+    for key in ("data", "result", "transcription"):
+        nested = body.get(key)
+        if isinstance(nested, Mapping):
+            body = nested
+            break
+    return body
 
 
-def _extract_actual_units(response: Any) -> int:
-    actual_units = _get_header(response.headers, WORK_UNITS_HEADERS)
-    if not actual_units:
-        trailing_headers = getattr(response, "trailing_headers", None)
-        if trailing_headers is not None:
-            actual_units = _get_header(trailing_headers, WORK_UNITS_HEADERS)
-    if actual_units is None:
-        raise RuntimeError("Broker response missing Livepeer-Work-Units header")
-    return _coerce_int(actual_units)
+def _finite_timestamp(value: Any, *, label: str) -> float:
+    if isinstance(value, bool):
+        raise RuntimeError(f"transcription {label} must be a finite number")
+    try:
+        timestamp = float(value)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(
+            f"transcription {label} must be a finite number"
+        ) from exc
+    if not math.isfinite(timestamp):
+        raise RuntimeError(f"transcription {label} must be a finite number")
+    return timestamp
 
 
-def _append_path(base_url: str, path_or_url: str) -> str:
-    if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
-        return path_or_url
-    return urljoin(f"{base_url.rstrip('/')}/", path_or_url.lstrip("/"))
+def _timestamped_items(
+    payload: Any,
+    *,
+    key: str,
+    duration_seconds: float,
+) -> tuple[Dict[str, Any], ...]:
+    body = _transcription_body(payload)
+    raw_items = body.get(key)
+    if raw_items is None:
+        diarization = body.get("diarization")
+        if isinstance(diarization, Mapping):
+            raw_items = diarization.get(key)
+    if raw_items is None:
+        return ()
+    if not isinstance(raw_items, list):
+        raise RuntimeError(f"transcription {key} must be an array")
+
+    normalized: List[Dict[str, Any]] = []
+    previous_start = -1.0
+    previous_end = -1.0
+    content_key = "word" if key == "words" else "text"
+    for index, raw in enumerate(raw_items):
+        if not isinstance(raw, Mapping):
+            raise RuntimeError(f"transcription {key}[{index}] must be an object")
+        start = _finite_timestamp(raw.get("start"), label=f"{key}[{index}].start")
+        end = _finite_timestamp(raw.get("end"), label=f"{key}[{index}].end")
+        if start < 0 or end < start or end > duration_seconds + 1e-6:
+            raise RuntimeError(
+                f"transcription {key}[{index}] timestamps are outside the chunk"
+            )
+        if start < previous_start or end < previous_end:
+            raise RuntimeError(f"transcription {key} timestamps are not monotonic")
+        content = raw.get(content_key)
+        if key == "words" and not isinstance(content, str):
+            content = raw.get("text")
+        if not isinstance(content, str):
+            raise RuntimeError(
+                f"transcription {key}[{index}].{content_key} must be a string"
+            )
+        item = dict(raw)
+        item["start"] = start
+        item["end"] = end
+        item[content_key] = content
+        normalized.append(item)
+        previous_start = start
+        previous_end = end
+    return tuple(normalized)
+
+
+def _offset_items(
+    items: tuple[Dict[str, Any], ...],
+    *,
+    chunk: AudioChunk,
+) -> List[Dict[str, Any]]:
+    return [
+        {
+            **item,
+            "start": chunk.start_seconds + float(item["start"]),
+            "end": chunk.start_seconds + float(item["end"]),
+            "chunk_start": float(item["start"]),
+            "chunk_end": float(item["end"]),
+            "chunk_index": chunk.index,
+            "timestamp_source": "model",
+        }
+        for item in items
+    ]
+
+
+def _assert_global_monotonic(items: List[Dict[str, Any]], *, key: str) -> None:
+    previous_start = -1.0
+    previous_end = -1.0
+    for item in items:
+        start = float(item["start"])
+        end = float(item["end"])
+        if start < previous_start or end < previous_end:
+            raise RuntimeError(f"aggregated transcription {key} are not monotonic")
+        previous_start = start
+        previous_end = end
 
 
 class LivepeerOpenClearinghouseClient:
@@ -139,87 +191,59 @@ class LivepeerOpenClearinghouseClient:
         max_total_units: Optional[int] = None,
     ) -> ChunkTranscription:
         estimated_units = max(1, math.ceil(chunk.duration_seconds))
-        open_payload = {
-            "capability": capability,
-            "offering": offering,
-            "estimated_units": estimated_units,
-            "max_total_units": max_total_units or max(estimated_units, estimated_units + 10),
-        }
-        open_response = self._client.post(
-            f"{self.base_url}/v1/jobs",
-            headers={
-                "X-API-Key": self.api_key,
-                "Livepeer-Open-Clearinghouse-SDK": SDK_IDENTITY,
-            },
-            json=open_payload,
-        )
-        open_response.raise_for_status()
-        open_body = open_response.json()
+        cap = max_total_units or estimated_units + 10
 
-        broker_url = open_body["broker_url"].rstrip("/")
-        payment_envelope = open_body["payment_envelope"]
-        payment_header = (
-            json.dumps(payment_envelope)
-            if isinstance(payment_envelope, (dict, list))
-            else str(payment_envelope)
-        )
-        mode = str(open_body.get("mode", ""))
-        request_id = str(uuid.uuid4())
-        broker_headers = {
-            "Livepeer-Capability": capability,
-            "Livepeer-Offering": offering,
-            "Livepeer-Payment": payment_header,
-            "Livepeer-Mode": mode,
-            "Livepeer-Spec-Version": "0.1",
-            "Livepeer-Request-Id": request_id,
-        }
-        with Path(chunk.path).open("rb") as audio_file:
-            broker_response = self._client.post(
-                f"{broker_url}/v1/cap",
-                headers=broker_headers,
-                data={"model": offering, "response_format": response_format},
-                files={"file": (Path(chunk.path).name, audio_file, "application/octet-stream")},
-            )
-        broker_body = _json_or_text(broker_response)
-        settle_actual_units = 0
-        settle_error: Optional[Exception] = None
-        try:
-            settle_actual_units = _extract_actual_units(broker_response)
-        except RuntimeError as error:
-            settle_error = error
-            if broker_response.status_code < 400:
-                # Successful transcriptions must report billable work units.
-                settle_actual_units = 0
+        def _call_broker(broker_url: str, broker_headers: Dict[str, str]) -> Any:
+            form: Dict[str, Any] = {
+                "model": offering,
+                "response_format": response_format,
+            }
+            if response_format == "verbose_json":
+                form["timestamp_granularities[]"] = ["segment", "word"]
+            with Path(chunk.path).open("rb") as audio_file:
+                return self._client.post(
+                    f"{broker_url}/v1/cap",
+                    headers=broker_headers,
+                    data=form,
+                    files={
+                        "file": (
+                            Path(chunk.path).name,
+                            audio_file,
+                            "application/octet-stream",
+                        )
+                    },
+                )
 
-        settle_endpoint = open_body["settle_endpoint"]
-        settle_response = self._client.post(
-            _append_path(self.base_url, settle_endpoint),
-            headers={
-                "X-API-Key": self.api_key,
-                "Livepeer-Open-Clearinghouse-SDK": SDK_IDENTITY,
-            },
-            json={"actual_units": settle_actual_units},
+        paid = execute_paid_job(
+            http_client=self._client,
+            base_url=self.base_url,
+            api_key=self.api_key,
+            capability=capability,
+            offering=offering,
+            estimated_units=estimated_units,
+            max_total_units=cap,
+            broker_call=_call_broker,
         )
-        settle_response.raise_for_status()
-        if broker_response.status_code >= 400:
-            raise RuntimeError(
-                f"Broker request failed with status {broker_response.status_code}: {broker_body}"
-            )
-        if settle_error is not None:
-            raise settle_error
+        segments = _timestamped_items(
+            paid.body,
+            key="segments",
+            duration_seconds=chunk.duration_seconds,
+        )
+        words = _timestamped_items(
+            paid.body,
+            key="words",
+            duration_seconds=chunk.duration_seconds,
+        )
 
         return ChunkTranscription(
             chunk=chunk,
-            text=_extract_text(broker_body),
-            actual_units=settle_actual_units,
-            job_id=open_body.get("job_id") or open_body.get("id"),
-            work_id=open_body.get("work_id"),
-            raw_responses={
-                "open_job": _response_snapshot(open_response),
-                "broker": _response_snapshot(broker_response),
-                "settle": _response_snapshot(settle_response),
-                "request_id": request_id,
-            },
+            text=_extract_text(_transcription_body(paid.body)),
+            actual_units=paid.actual_units,
+            job_id=paid.job_id,
+            work_id=paid.work_id,
+            raw_responses=paid.raw_responses,
+            segments=segments,
+            words=words,
         )
 
     def transcribe_audio_file(
@@ -230,23 +254,50 @@ class LivepeerOpenClearinghouseClient:
         offering: str = DEFAULT_OFFERING,
         response_format: str = DEFAULT_RESPONSE_FORMAT,
         max_total_units_per_chunk: Optional[int] = None,
+        max_total_units: Optional[int] = None,
     ) -> Dict[str, Any]:
+        if max_total_units is not None and max_total_units <= 0:
+            raise ValueError("max_total_units must be greater than zero")
+        if (
+            max_total_units_per_chunk is not None
+            and max_total_units_per_chunk <= 0
+        ):
+            raise ValueError("max_total_units_per_chunk must be greater than zero")
+        remaining_units = max_total_units
         with tempfile.TemporaryDirectory(prefix="livepeer-audio-chunks-") as chunk_dir:
             chunks = materialize_audio_chunks(
                 audio_path=audio_path,
                 output_dir=chunk_dir,
                 chunk_size_seconds=chunk_size_seconds,
             )
-            chunk_results = [
-                self.transcribe_chunk(
+            chunk_results: List[ChunkTranscription] = []
+            for chunk in chunks:
+                if remaining_units is not None and remaining_units <= 0:
+                    raise RuntimeError(
+                        "transcription stopped before opening another job: "
+                        "max_total_units exhausted"
+                    )
+                chunk_cap = max_total_units_per_chunk
+                if remaining_units is not None:
+                    chunk_cap = (
+                        remaining_units
+                        if chunk_cap is None
+                        else min(chunk_cap, remaining_units)
+                    )
+                result = self.transcribe_chunk(
                     chunk=chunk,
                     capability=capability,
                     offering=offering,
                     response_format=response_format,
-                    max_total_units=max_total_units_per_chunk,
+                    max_total_units=chunk_cap,
                 )
-                for chunk in chunks
-            ]
+                chunk_results.append(result)
+                if remaining_units is not None:
+                    remaining_units -= result.actual_units
+                    if remaining_units < 0:
+                        raise RuntimeError(
+                            "transcription provider exceeded max_total_units"
+                        )
         return aggregate_transcriptions(
             results=chunk_results,
             source_audio_path=str(Path(audio_path)),
@@ -258,8 +309,23 @@ def aggregate_transcriptions(
     source_audio_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     ordered = sorted(results, key=lambda result: result.chunk.index)
+    segments = [
+        item
+        for result in ordered
+        for item in _offset_items(result.segments, chunk=result.chunk)
+    ]
+    words = [
+        item
+        for result in ordered
+        for item in _offset_items(result.words, chunk=result.chunk)
+    ]
+    _assert_global_monotonic(segments, key="segments")
+    _assert_global_monotonic(words, key="words")
     return {
         "text": " ".join(result.text.strip() for result in ordered if result.text.strip()),
+        "segments": segments,
+        "words": words,
+        "word_timestamps_available": bool(words),
         "chunks": [
             {
                 "index": result.chunk.index,
@@ -272,6 +338,9 @@ def aggregate_transcriptions(
                     None if result.chunk.temporary else str(result.chunk.path)
                 ),
                 "text": result.text,
+                "segments": _offset_items(result.segments, chunk=result.chunk),
+                "words": _offset_items(result.words, chunk=result.chunk),
+                "word_timestamps_available": bool(result.words),
                 "actual_units": result.actual_units,
                 "job_id": result.job_id,
                 "work_id": result.work_id,

@@ -14,6 +14,10 @@ except ImportError:  # pragma: no cover - exercised only in minimal environments
 
 
 WORK_UNITS_HEADERS = ("X-Livepeer-Work-Units", "Livepeer-Work-Units")
+_STATUS_ENVELOPE_KEYS = frozenset(
+    {"execution", "lifecycle", "livepeer", "result", "x_livepeer"}
+)
+_SUCCESS_BODY_STATUSES = frozenset({"completed", "success"})
 
 
 class NemoDiarizedTranscriptionClient:
@@ -253,9 +257,10 @@ def _normalize_openai_verbose_response(body: Any) -> Dict[str, Any]:
     words = diarization.get("words") if isinstance(diarization.get("words"), list) else []
     speakers = diarization.get("speakers") if isinstance(diarization.get("speakers"), list) else []
     artifacts = livepeer.get("artifacts") if isinstance(livepeer.get("artifacts"), dict) else {}
+    status = _authoritative_response_status(body)
     return {
         "id": livepeer.get("id"),
-        "status": "success",
+        "status": status,
         "capability": livepeer.get("capability"),
         "mode": livepeer.get("mode"),
         "models": livepeer.get("models") if isinstance(livepeer.get("models"), dict) else {},
@@ -270,6 +275,40 @@ def _normalize_openai_verbose_response(body: Any) -> Dict[str, Any]:
         "usage": usage,
         "openai_response": body,
     }
+
+
+def _authoritative_response_status(
+    body: Dict[str, Any],
+) -> str:
+    """Aggregate explicit lifecycle statuses; any non-success status wins."""
+
+    statuses: List[str] = []
+
+    def collect(envelope: Dict[str, Any]) -> None:
+        if "status" in envelope and envelope["status"] is not None:
+            explicit = envelope["status"]
+            if not isinstance(explicit, str) or not explicit.strip():
+                raise RuntimeError(
+                    "Audio diarized runner verbose response has an invalid status field"
+                )
+            statuses.append(explicit.strip())
+        for key in _STATUS_ENVELOPE_KEYS:
+            nested = envelope.get(key)
+            if isinstance(nested, dict):
+                collect(nested)
+
+    collect(body)
+    if not statuses:
+        return "success"
+    failures = [
+        status
+        for status in statuses
+        if status.lower() not in _SUCCESS_BODY_STATUSES
+    ]
+    if failures:
+        errors = [status for status in failures if status.lower() == "error"]
+        return errors[0] if errors else failures[0]
+    return statuses[0]
 
 
 def _checked_json(response: Any, action: str) -> Dict[str, Any]:

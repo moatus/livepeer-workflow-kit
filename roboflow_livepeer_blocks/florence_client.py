@@ -1,13 +1,12 @@
-"""Thin HTTP client for Florence-compatible vision runners."""
+"""Image-first Livepeer client with legacy Florence runner compatibility."""
 
 from __future__ import annotations
 
 import base64
 import json
 import re
-import uuid
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 from .config import (
     DEFAULT_OPEN_CLEARINGHOUSE_URL,
@@ -15,6 +14,7 @@ from .config import (
     DEFAULT_VISION_OFFERING,
     init_florence2_runner_url,
 )
+from .loc_jobs import execute_paid_job, response_snapshot_sha256
 
 try:
     import httpx
@@ -26,9 +26,15 @@ PRIMARY_VISION_ANALYZE_ENDPOINT = "/v1/vision/analyze"
 LIVEPEER_CHAT_COMPLETIONS_ENDPOINT = "/v1/chat/completions"
 COMPAT_LMM_INFER_ENDPOINT = "/infer/lmm"
 DEFAULT_FLORENCE2_TASKS = ("<CAPTION>", "<DETAILED_CAPTION>", "<OCR>")
+DEFAULT_IMAGE_UNDERSTANDING_PROMPT = (
+    "Describe the important visible content in this image, including concise "
+    "text transcription when text is present."
+)
+DEFAULT_IMAGE_UNDERSTANDING_TASKS = (DEFAULT_IMAGE_UNDERSTANDING_PROMPT,)
 COMPATIBILITY_STATUS_CODES = {404, 405}
-SDK_IDENTITY = "roboflow-livepeer-blocks-poc/0.1.0"
 WORK_UNITS_HEADERS = ("Livepeer-Work-Units", "X-Livepeer-Work-Units")
+MAX_PAID_IMAGE_SIDE_PIXELS = 512
+MAX_PAID_IMAGE_BYTES = 1024 * 1024
 
 
 class _BrokeredResponse:
@@ -44,11 +50,13 @@ class _BrokeredResponse:
         return self._body
 
 
-class Florence2VisionRunnerClient:
-    """Client for the runner-facing Florence vision endpoint.
+class LivepeerImageUnderstandingClient:
+    """Image-first client for compatible Livepeer understanding offerings.
 
-    The primary contract is `POST /v1/vision/analyze`. `/infer/lmm` is tried
-    only when the primary endpoint is unavailable on an older runner.
+    The paid path dynamically validates the selected catalog offering before
+    opening a job and sends one image in a multimodal request. The legacy
+    runner endpoints remain available only for explicitly selected local
+    compatibility backends.
     """
 
     def __init__(
@@ -61,28 +69,53 @@ class Florence2VisionRunnerClient:
         capability: str = DEFAULT_VISION_CAPABILITY,
         offering: str = DEFAULT_VISION_OFFERING,
         use_livepeer_gateway: bool = False,
+        max_total_units: int = 1,
+        job_open_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+        modules_provider: Any = None,
+        selected_offering: Any = None,
     ) -> None:
+        if max_total_units <= 0:
+            raise ValueError("max_total_units must be greater than zero")
         self.base_url = (base_url or init_florence2_runner_url()).rstrip("/")
         self.livepeer_api_key = livepeer_api_key
         self.livepeer_base_url = (livepeer_base_url or DEFAULT_OPEN_CLEARINGHOUSE_URL).rstrip("/")
         self.capability = capability or DEFAULT_VISION_CAPABILITY
         self.offering = offering or DEFAULT_VISION_OFFERING
-        self.use_livepeer_gateway = use_livepeer_gateway or bool(livepeer_api_key)
+        self.use_livepeer_gateway = bool(use_livepeer_gateway)
+        if self.use_livepeer_gateway and int(max_total_units) != 1:
+            raise ValueError(
+                "paid image understanding requires max_total_units exactly 1"
+            )
+        self.max_total_units = int(max_total_units)
+        self.job_open_callback = job_open_callback
+        self._modules_provider = modules_provider
+        self._offering_validated = False
+        self._remaining_units = self.max_total_units
+        self._total_actual_units = 0
+        self._jobs_opened = 0
+        self._job_ids: list[str] = []
+        self._work_ids: list[str] = []
+        self._paid_operations_opened = 0
+        self._model_input_metadata: Dict[str, Any] = {}
+        self._catalog_selection_metadata: Dict[str, Any] = {}
+        if selected_offering is not None:
+            self._record_selected_offering(selected_offering)
         if http_client is not None:
             self._client = http_client
             self._owns_client = False
         else:
             if httpx is None:
-                raise RuntimeError("httpx is required to call the Florence vision runner")
+                raise RuntimeError("httpx is required to call the image-understanding runner")
             self._client = httpx.Client(timeout=timeout_seconds)
             self._owns_client = True
         self.last_endpoint = ""
+        self.last_usage: Dict[str, Any] = {}
 
     def close(self) -> None:
         if self._owns_client and hasattr(self._client, "close"):
             self._client.close()
 
-    def __enter__(self) -> "Florence2VisionRunnerClient":
+    def __enter__(self) -> "LivepeerImageUnderstandingClient":
         return self
 
     def __exit__(self, *_: Any) -> None:
@@ -92,10 +125,48 @@ class Florence2VisionRunnerClient:
         self,
         *,
         image_path: str,
-        model_id: str,
+        model_id: str = "",
         meeting_context_prompt: str = "",
-        tasks: Iterable[str] = DEFAULT_FLORENCE2_TASKS,
+        tasks: Iterable[str] = DEFAULT_IMAGE_UNDERSTANDING_TASKS,
     ) -> Dict[str, Any]:
+        image = Path(image_path)
+        if not image.is_file():
+            raise ValueError(f"image-understanding input is not a file: {image}")
+        if self.use_livepeer_gateway and not self.livepeer_api_key:
+            raise ValueError(
+                "image-understanding endpoint execution requires "
+                "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
+            )
+        requested_tasks = tuple(tasks)
+        if not requested_tasks:
+            raise ValueError("image understanding requires exactly one operation")
+        requested_operations = len(requested_tasks) + (
+            1 if meeting_context_prompt and not self.use_livepeer_gateway else 0
+        )
+        if requested_operations > self.max_total_units:
+            raise ValueError(
+                "image-understanding operation count exceeds max_total_units "
+                f"({requested_operations} > {self.max_total_units})"
+            )
+        if self.use_livepeer_gateway:
+            if self._paid_operations_opened:
+                raise RuntimeError(
+                    "paid image understanding refuses more than one operation/job "
+                    "per client lifecycle"
+                )
+            if len(requested_tasks) != 1:
+                raise ValueError(
+                    "paid image understanding requires exactly one operation"
+                )
+            self._model_input_metadata = _validate_paid_image(image)
+            self._ensure_compatible_livepeer_offering()
+            model_id = model_id or self.offering
+        self.last_usage = {}
+        self._remaining_units = self.max_total_units
+        self._total_actual_units = 0
+        self._jobs_opened = 0
+        self._job_ids = []
+        self._work_ids = []
         normalized: Dict[str, Any] = {
             "caption": "",
             "detailed_caption": "",
@@ -107,11 +178,16 @@ class Florence2VisionRunnerClient:
                 "error": "",
             },
         }
-        for task_prompt in tasks:
+        for task_prompt in requested_tasks:
+            prompt = (
+                meeting_context_prompt
+                if self.use_livepeer_gateway and meeting_context_prompt
+                else task_prompt
+            )
             response = self._post_primary(
                 image_path=image_path,
                 model_id=model_id,
-                task_prompt=task_prompt,
+                task_prompt=prompt,
             )
             if not self.use_livepeer_gateway and response.status_code in COMPATIBILITY_STATUS_CODES:
                 response = self._post_compat(
@@ -122,11 +198,23 @@ class Florence2VisionRunnerClient:
             body = _json_or_text(response)
             if response.status_code >= 400:
                 raise RuntimeError(
-                    f"Florence vision runner failed with status {response.status_code}: {body}"
+                    "image-understanding runner failed with status "
+                    f"{response.status_code}: {body}"
                 )
-            _merge_partial_analysis(normalized, _normalize_response_for_task(body, task_prompt))
+            if not self.use_livepeer_gateway:
+                self._record_self_hosted_usage(response, body)
+            partial = _normalize_response_for_task(body, task_prompt)
+            _merge_partial_analysis(normalized, partial)
+            if self.use_livepeer_gateway and meeting_context_prompt:
+                context_text = _best_text_from_partial(partial)
+                normalized["meeting_context"] = {
+                    "supported": bool(context_text),
+                    "prompt": meeting_context_prompt,
+                    "text": context_text,
+                    "error": "",
+                }
 
-        if meeting_context_prompt:
+        if meeting_context_prompt and not self.use_livepeer_gateway:
             response = self._post_primary(
                 image_path=image_path,
                 model_id=model_id,
@@ -149,7 +237,94 @@ class Florence2VisionRunnerClient:
                 }
 
         normalized["api_endpoint"] = self.last_endpoint
+        normalized["model_input_kind"] = "image"
+        normalized["video_uploaded_to_model"] = False
+        normalized.update(self._model_input_metadata)
+        if self.last_usage:
+            normalized["usage"] = dict(self.last_usage)
         return normalized
+
+    def _record_self_hosted_usage(self, response: Any, body: Any) -> None:
+        """Preserve runner-reported work units for auditable direct execution."""
+
+        headers = getattr(response, "headers", {}) or {}
+        header_units: Any = None
+        for name in WORK_UNITS_HEADERS:
+            value = headers.get(name)
+            if value not in (None, ""):
+                header_units = value
+                break
+        body_usage = (
+            body.get("usage")
+            if isinstance(body, dict) and isinstance(body.get("usage"), dict)
+            else {}
+        )
+        raw_units = header_units if header_units is not None else body_usage.get("work_units")
+        raw_images = body_usage.get("images")
+        try:
+            units = int(raw_units)
+        except (TypeError, ValueError):
+            units = 0
+        try:
+            images = int(raw_images)
+        except (TypeError, ValueError):
+            images = 0
+        if units < 1 and images < 1:
+            return
+        self.last_usage = {
+            "provider": "self_hosted_runner",
+            "images": int(self.last_usage.get("images") or 0) + max(0, images),
+            "work_units": int(self.last_usage.get("work_units") or 0) + max(0, units),
+            "operations": int(self.last_usage.get("operations") or 0) + 1,
+        }
+
+    def _ensure_compatible_livepeer_offering(self) -> None:
+        if self._offering_validated:
+            return
+        if not self.livepeer_api_key:
+            raise ValueError(
+                "image-understanding endpoint execution requires "
+                "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
+            )
+        if self._modules_provider is None:
+            from .providers import LivepeerModulesProvider
+
+            self._modules_provider = LivepeerModulesProvider(
+                base_url=self.livepeer_base_url,
+                api_key=self.livepeer_api_key,
+            )
+        selected = self._modules_provider.choose_image_understanding(
+            capability=self.capability or None,
+            offering=self.offering or None,
+        )
+        self._record_selected_offering(selected)
+
+    def _record_selected_offering(self, selected: Any) -> None:
+        from .providers import (
+            ProviderDiscoveryError,
+            image_understanding_selection_metadata,
+        )
+
+        selection_metadata = image_understanding_selection_metadata(selected)
+        if not selection_metadata["catalog_compatibility_verified"]:
+            raise ProviderDiscoveryError(
+                "selected Livepeer offering failed image-understanding "
+                "compatibility verification"
+            )
+        selected_capability = str(selected.capability)
+        selected_offering = str(selected.offering)
+        if self.capability and self.capability != selected_capability:
+            raise ProviderDiscoveryError(
+                "catalog-selected image capability differs from the requested capability"
+            )
+        if self.offering and self.offering != selected_offering:
+            raise ProviderDiscoveryError(
+                "catalog-selected image offering differs from the requested offering"
+            )
+        self.capability = selected_capability
+        self.offering = selected_offering
+        self._catalog_selection_metadata = selection_metadata
+        self._offering_validated = True
 
     def _post_primary(
         self,
@@ -208,64 +383,174 @@ class Florence2VisionRunnerClient:
                 "vision_backend=livepeer_remote requires LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY "
                 "or an explicit livepeer_api_key block initializer"
             )
-        open_response = self._client.post(
-            f"{self.livepeer_base_url}/v1/jobs",
-            headers={
-                "X-API-Key": self.livepeer_api_key,
-                "Livepeer-Open-Clearinghouse-SDK": SDK_IDENTITY,
-            },
-            json={
-                "capability": self.capability,
-                "offering": self.offering,
-                "estimated_units": 1,
-                "max_total_units": 4,
-            },
-        )
-        open_body = _json_or_text(open_response)
-        if open_response.status_code >= 400:
-            return _BrokeredResponse(
-                status_code=open_response.status_code,
-                body=open_body,
-                headers=dict(getattr(open_response, "headers", {}) or {}),
+        if self._remaining_units <= 0:
+            raise RuntimeError(
+                "vision analysis stopped before opening another job: "
+                "max_total_units exhausted"
             )
-
-        broker_url = str(open_body["broker_url"]).rstrip("/")
-        payment_envelope = open_body["payment_envelope"]
-        payment_header = (
-            json.dumps(payment_envelope)
-            if isinstance(payment_envelope, (dict, list))
-            else str(payment_envelope)
+        if self._paid_operations_opened:
+            raise RuntimeError(
+                "paid image understanding refuses more than one operation/job "
+                "per client lifecycle"
+            )
+        # Burn the one-operation allowance before the open-job request so an
+        # interrupted broker call cannot be retried into a second paid job.
+        self._paid_operations_opened += 1
+        paid = execute_paid_job(
+            http_client=self._client,
+            base_url=self.livepeer_base_url,
+            api_key=self.livepeer_api_key,
+            capability=self.capability,
+            offering=self.offering,
+            estimated_units=1,
+            max_total_units=self._remaining_units,
+            broker_call=lambda broker_url, headers: self._client.post(
+                f"{broker_url.rstrip('/')}/v1/cap",
+                headers=headers,
+                json=payload,
+            ),
+            on_open=self.job_open_callback,
         )
-        broker_response = self._client.post(
-            f"{broker_url}/v1/cap",
-            headers={
-                "Livepeer-Capability": self.capability,
-                "Livepeer-Offering": self.offering,
-                "Livepeer-Payment": payment_header,
-                "Livepeer-Mode": str(open_body.get("mode", "http-reqresp@v0")),
-                "Livepeer-Spec-Version": "0.1",
-                "Livepeer-Request-Id": str(uuid.uuid4()),
+        actual_units = paid.actual_units
+        self._remaining_units -= actual_units
+        self._total_actual_units += actual_units
+        self._jobs_opened += 1
+        if paid.job_id:
+            self._job_ids.append(paid.job_id)
+        if paid.work_id:
+            self._work_ids.append(paid.work_id)
+        open_snapshot = paid.raw_responses["open_job"]
+        broker_snapshot = paid.raw_responses["broker"]
+        settle_snapshot = paid.raw_responses["settle"]
+        self.last_usage = {
+            "provider": "endpoint",
+            "capability": self.capability,
+            "offering": self.offering,
+            "actual_units": self._total_actual_units,
+            "max_total_units": self.max_total_units,
+            "remaining_units": self._remaining_units,
+            "jobs_opened": self._jobs_opened,
+            "job_ids": list(self._job_ids),
+            "work_ids": list(self._work_ids),
+            "request_id": paid.raw_responses["request_id"],
+            "job_open_status": open_snapshot["status_code"],
+            "inference_status": broker_snapshot["status_code"],
+            "settlement_status": settle_snapshot["status_code"],
+            "lifecycle_response_sha256": {
+                "open_job": response_snapshot_sha256(open_snapshot),
+                "inference": response_snapshot_sha256(broker_snapshot),
+                "settlement": response_snapshot_sha256(settle_snapshot),
             },
-            json=payload,
-        )
-        broker_body = _json_or_text(broker_response)
-        actual_units = 0
-        if broker_response.status_code < 400:
-            actual_units = _extract_actual_units(broker_response)
-        settle_endpoint = str(open_body["settle_endpoint"])
-        self._client.post(
-            _append_path(self.livepeer_base_url, settle_endpoint),
-            headers={
-                "X-API-Key": self.livepeer_api_key,
-                "Livepeer-Open-Clearinghouse-SDK": SDK_IDENTITY,
-            },
-            json={"actual_units": actual_units},
-        )
+            "usage_metadata_present": actual_units > 0,
+            "payment_metadata_present": True,
+            "model_input_kind": "image",
+            "video_uploaded_to_model": False,
+            **self._catalog_selection_metadata,
+            "catalog_selection": dict(self._catalog_selection_metadata),
+            **self._model_input_metadata,
+        }
+        if self._remaining_units < 0:
+            raise RuntimeError("vision provider exceeded max_total_units")
         return _BrokeredResponse(
-            status_code=broker_response.status_code,
-            body=broker_body,
-            headers=dict(getattr(broker_response, "headers", {}) or {}),
+            status_code=broker_snapshot["status_code"],
+            body=paid.body,
+            headers=broker_snapshot["headers"],
         )
+
+
+class Florence2VisionRunnerClient(LivepeerImageUnderstandingClient):
+    """Backward-compatible name for explicitly configured legacy callers."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        livepeer_api_key = kwargs.get("livepeer_api_key")
+        if livepeer_api_key is None and len(args) > 3:
+            livepeer_api_key = args[3]
+        paid = bool(livepeer_api_key) or bool(kwargs.get("use_livepeer_gateway"))
+        if paid:
+            # Historical callers selected the gateway by supplying the key.
+            kwargs["use_livepeer_gateway"] = True
+        kwargs.setdefault("max_total_units", 1 if paid else 4)
+        super().__init__(*args, **kwargs)
+
+    def analyze_image(
+        self,
+        *,
+        image_path: str,
+        model_id: str = "",
+        meeting_context_prompt: str = "",
+        tasks: Iterable[str] = DEFAULT_FLORENCE2_TASKS,
+    ) -> Dict[str, Any]:
+        return super().analyze_image(
+            image_path=image_path,
+            model_id=model_id,
+            meeting_context_prompt=meeting_context_prompt,
+            tasks=tasks,
+        )
+
+
+def _validate_paid_image(image_path: Path) -> Dict[str, Any]:
+    size_bytes = image_path.stat().st_size
+    if size_bytes <= 0 or size_bytes > MAX_PAID_IMAGE_BYTES:
+        raise ValueError(
+            "paid image input must be non-empty and no larger than 1 MiB"
+        )
+    try:
+        from PIL import Image
+    except ImportError as exc:  # pragma: no cover - package dependency
+        raise RuntimeError("Pillow is required to validate paid image input") from exc
+    try:
+        with Image.open(image_path) as image:
+            width, height = image.size
+            image.verify()
+    except Exception as exc:
+        raise ValueError("paid vision accepts a raster image, not a video payload") from exc
+    if width <= 0 or height <= 0:
+        raise ValueError("paid image input has invalid dimensions")
+    if width > MAX_PAID_IMAGE_SIDE_PIXELS or height > MAX_PAID_IMAGE_SIDE_PIXELS:
+        raise ValueError(
+            "paid image input dimensions must be at most 512px per side"
+        )
+    import hashlib
+
+    digest = hashlib.sha256()
+    with image_path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    frame_index_match = re.search(r"frame-(\d+)", image_path.stem)
+    return {
+        "model_input_width": int(width),
+        "model_input_height": int(height),
+        "model_input_bytes": int(size_bytes),
+        "model_input_sha256": digest.hexdigest(),
+        "model_input_frame_index": (
+            int(frame_index_match.group(1)) if frame_index_match else 0
+        ),
+    }
+
+
+def bound_image_for_paid_model(image_path: str) -> str:
+    """Materialize a bounded JPEG model input beside an extracted frame."""
+
+    source = Path(image_path)
+    try:
+        from PIL import Image
+    except ImportError as exc:  # pragma: no cover - package dependency
+        raise RuntimeError("Pillow is required to bound paid image input") from exc
+    target = source.with_name(source.stem + ".model-input.jpg")
+    try:
+        with Image.open(source) as image:
+            bounded = image.convert("RGB")
+            bounded.thumbnail(
+                (MAX_PAID_IMAGE_SIDE_PIXELS, MAX_PAID_IMAGE_SIDE_PIXELS)
+            )
+            bounded.save(target, format="JPEG", quality=85, optimize=True)
+            if target.stat().st_size > MAX_PAID_IMAGE_BYTES:
+                bounded.save(target, format="JPEG", quality=60, optimize=True)
+    except Exception as exc:
+        target.unlink(missing_ok=True)
+        raise ValueError("paid vision accepts a raster image, not a video payload") from exc
+    _validate_paid_image(target)
+    return str(target)
 
 
 def normalize_florence2_analysis_response(payload: Any) -> Dict[str, Any]:

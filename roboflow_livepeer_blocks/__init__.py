@@ -59,7 +59,16 @@ REGISTERED_INITIALIZERS = {
     "transcription_backend": init_true_streaming_transcription_backend,
     "livepeer_capability": init_true_streaming_capability,
     "livepeer_offering": init_true_streaming_offering,
+    "text_completion_adapter": lambda: _default_text_completion_adapter(),
 }
+
+
+def _default_text_completion_adapter():
+    """Return the installed product adapter lazily for stock plugin loading."""
+
+    from livepeer_roboflow.finite_workflow import EnvironmentTextCompletionAdapter
+
+    return EnvironmentTextCompletionAdapter()
 
 
 def load_blocks():
@@ -71,6 +80,7 @@ def load_blocks():
         LivepeerLocalAudioIngressLiveAudioSourceV1,
         LivepeerLocalAudioIngressTrueStreamingTranscriptionSessionV1,
         LivepeerPCM16AudioTransformV1,
+        LivepeerRTMPMediaSourceV1,
         LivepeerScreenSlideCaptureV1,
         LivepeerTranscriptOutputV1,
         LivepeerTrueStreamingTranscriptionSessionV1,
@@ -81,6 +91,16 @@ def load_blocks():
         LivepeerVDONinjaRollingAudioCaptureV1,
         LivepeerVDONinjaTrueStreamingSessionV1,
     )
+    from .task_blocks import (
+        LivepeerMeetingSummaryV1,
+        LivepeerScreenUnderstandingV1,
+        LivepeerStreamTranscriptionV1,
+        LivepeerTranscriptEventsV1,
+        LivepeerVisualEventsV1,
+    )
+    from .image_blocks import LivepeerImageScreenUnderstandingV1
+    from .storyboard import LivepeerStoryboardContentGenerationV1
+    from .text_completion import LivepeerTextCompletionV1
 
     return [
         LivepeerAudioTranscribeV1,
@@ -89,6 +109,7 @@ def load_blocks():
         LivepeerVDONinjaLiveDiarizedSessionV1,
         LivepeerVDONinjaTrueStreamingSessionV1,
         LivepeerVDONinjaMediaSourceV1,
+        LivepeerRTMPMediaSourceV1,
         LivepeerVDONinjaLiveAudioSourceV1,
         LivepeerLocalAudioIngressLiveAudioSourceV1,
         LivepeerPCM16AudioTransformV1,
@@ -98,6 +119,14 @@ def load_blocks():
         LivepeerScreenSlideCaptureV1,
         LivepeerFlorence2ScreenSlideAnalysisV1,
         LivepeerVDONinjaDirectTrueStreamingSessionV1,
+        LivepeerStreamTranscriptionV1,
+        LivepeerTranscriptEventsV1,
+        LivepeerScreenUnderstandingV1,
+        LivepeerVisualEventsV1,
+        LivepeerMeetingSummaryV1,
+        LivepeerImageScreenUnderstandingV1,
+        LivepeerStoryboardContentGenerationV1,
+        LivepeerTextCompletionV1,
     ]
 
 

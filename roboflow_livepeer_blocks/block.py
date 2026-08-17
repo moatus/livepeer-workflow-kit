@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import time
@@ -95,7 +96,9 @@ from .config import (
 from .ingest import (
     DEFAULT_INGEST_OUTPUT_DIR,
     capture_rolling_audio_segments,
+    parse_network_media_stream_id,
     parse_vdo_stream_id,
+    record_network_media_segment,
     record_vdo_segment,
     resolve_vdo_stream_source,
 )
@@ -106,11 +109,17 @@ from .livepeer_http_chunking_client import (
 )
 from .local_ingest import parse_local_audio_ingest_source
 from .nemo_client import NemoDiarizedTranscriptionClient
+from .florence_client import (
+    DEFAULT_IMAGE_UNDERSTANDING_TASKS,
+    bound_image_for_paid_model,
+)
+from .providers import LivepeerModulesProvider, run_capability_adapter
 from .streaming import LivepeerVDONinjaAudioSegmentSource
 from .true_streaming import (
     LocalAudioIngestWebSocketClient,
     NemoTrueStreamingWebSocketClient,
     build_local_audio_ingest_true_streaming_runner,
+    build_network_media_true_streaming_runner,
     build_vdo_direct_true_streaming_runner,
     build_vdo_true_streaming_runner,
 )
@@ -139,6 +148,92 @@ Transcribe a local audio file by chunking it and sending each chunk through the
 Livepeer Open Clearinghouse handoff flow. This block directly performs
 POST /v1/jobs, multipart POST /v1/cap, and POST /v1/jobs/{id}/settle using httpx.
 """
+
+
+def _descriptor_id(kind: str, *parts: Any) -> str:
+    seed = "|".join(str(part or "") for part in (kind, *parts))
+    digest = hashlib.sha1(seed.encode("utf-8")).hexdigest()[:16]
+    prefix = "".join(ch if ch.isalnum() else "_" for ch in kind.lower()).strip("_")
+    return f"desc_{prefix}_{digest}"
+
+
+def _descriptor_session_id(explicit_session_id: str = "", *descriptors: Dict[str, Any]) -> str:
+    if explicit_session_id:
+        return str(explicit_session_id)
+    for descriptor in descriptors:
+        if isinstance(descriptor, dict) and descriptor.get("session_id"):
+            return str(descriptor["session_id"])
+    return ""
+
+
+def _annotate_descriptor(
+    descriptor: Dict[str, Any],
+    *,
+    step_id: str,
+    producer: str,
+    session_id: str = "",
+    source_descriptor: Optional[Dict[str, Any]] = None,
+    uri: str = "",
+) -> Dict[str, Any]:
+    resolved_session_id = _descriptor_session_id(session_id, source_descriptor or {})
+    descriptor_kind = str(descriptor.get("kind") or step_id)
+    descriptor_id = str(
+        descriptor.get("descriptor_id")
+        or _descriptor_id(
+            descriptor_kind,
+            resolved_session_id,
+            descriptor.get("source"),
+            descriptor.get("stream_id"),
+            descriptor.get("sample_rate"),
+            descriptor.get("frame_duration_seconds"),
+        )
+    )
+    source_descriptor_id = ""
+    if isinstance(source_descriptor, dict):
+        source_descriptor_id = str(source_descriptor.get("descriptor_id") or "")
+    provenance = {
+        "source_descriptor_id": source_descriptor_id,
+        "producer": producer,
+    }
+    timebase = {"kind": "media"}
+    descriptor.update(
+        {
+            "descriptor_id": descriptor_id,
+            "session_id": resolved_session_id,
+            "step_id": step_id,
+            "uri": uri or None,
+            "timebase": timebase,
+            "provenance": provenance,
+            "descriptor_envelope": {
+                "schema_version": "livepeer.descriptor.v1",
+                "descriptor_id": descriptor_id,
+                "session_id": resolved_session_id,
+                "step_id": step_id,
+                "kind": descriptor_kind,
+                "timebase": timebase,
+                "uri": uri or None,
+                "provenance": provenance,
+                "metadata": {},
+            },
+        }
+    )
+    return descriptor
+
+
+def _resolve_output_dir(
+    output_dir: str,
+    *,
+    descriptor: Optional[Dict[str, Any]] = None,
+    fallback_leaf: str,
+) -> str:
+    if output_dir:
+        return str(output_dir)
+    if isinstance(descriptor, dict):
+        for key in ("output_dir", "artifact_root"):
+            value = descriptor.get(key)
+            if value:
+                return str(value)
+    return str(DEFAULT_INGEST_OUTPUT_DIR / fallback_leaf)
 
 INGEST_LONG_DESCRIPTION = """
 Capture rolling audio segments from a VDO.Ninja stream ID using Raspberry.Ninja
@@ -191,6 +286,13 @@ separate audio and video descriptors so workflows can branch into transcription,
 frame sampling, slide scanning, OCR, or other media-specific paths.
 """
 
+RTMP_MEDIA_SOURCE_LONG_DESCRIPTION = """
+Composable source descriptor block for an RTMP/network media stream. For OBS,
+publish to the unified ingest service at `rtmp://localhost:1935/live` with a
+stream key such as `obs-test`, then use the container-side playback URL
+`rtmp://livepeer-ingest:1935/live/obs-test` in the workflow source block.
+"""
+
 LOCAL_INGEST_LIVE_AUDIO_SOURCE_LONG_DESCRIPTION = """
 Composable source descriptor block for a localhost audio ingest session. The
 source is the local WebSocket URL that the browser extension publishes PCM16
@@ -205,8 +307,8 @@ needed by the true-streaming runner WebSocket.
 
 TRUE_STREAMING_TRANSCRIPTION_LONG_DESCRIPTION = """
 Composable runner block for `WS /v1/audio/transcriptions/stream`. It consumes a
-PCM16 stream descriptor, opens the live VDO.Ninja pipe described upstream, and
-feeds realtime-paced frames into the local audio-diarized-transcription runner.
+PCM16 stream descriptor, opens the live media pipe described upstream, and feeds
+realtime-paced frames into the audio-diarized-transcription runner.
 """
 
 LOCAL_INGEST_TRUE_STREAMING_TRANSCRIPTION_LONG_DESCRIPTION = """
@@ -440,6 +542,11 @@ class LivepeerAudioTranscribeManifest(WorkflowBlockManifest):
         description="Optional max_total_units override for each opened chunk job.",
         examples=[20],
     )
+    provider: Union[Selector(kind=[STRING_KIND]), str] = Field(
+        default="endpoint",
+        description="Capability provider path: endpoint or gateway_sdk.",
+        examples=["endpoint", "gateway_sdk"],
+    )
 
     @classmethod
     def describe_outputs(cls) -> List[OutputDefinition]:
@@ -468,10 +575,12 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         api_key: Optional[str],
         base_url: str = DEFAULT_OPEN_CLEARINGHOUSE_URL,
         client_cls: Type[LivepeerOpenClearinghouseClient] = LivepeerOpenClearinghouseClient,
+        capability_adapter: Any = None,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url
         self._client_cls = client_cls
+        self._capability_adapter = capability_adapter
 
     @classmethod
     def get_init_parameters(cls) -> List[str]:
@@ -489,16 +598,34 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         capability: str = DEFAULT_CAPABILITY,
         response_format: str = DEFAULT_RESPONSE_FORMAT,
         max_total_units_per_chunk: Optional[int] = None,
+        provider: str = "endpoint",
     ) -> BlockResult:
-        with self._client_cls(api_key=self._api_key, base_url=self._base_url) as client:
-            result = client.transcribe_audio_file(
-                audio_path=audio_path,
-                chunk_size_seconds=float(chunk_size_seconds),
-                capability=capability,
-                offering=offering,
-                response_format=response_format,
-                max_total_units_per_chunk=max_total_units_per_chunk,
-            )
+        payload = {
+            "audio_path": audio_path,
+            "chunk_size_seconds": float(chunk_size_seconds),
+            "capability": capability,
+            "offering": offering,
+            "response_format": response_format,
+            "max_total_units_per_chunk": max_total_units_per_chunk,
+        }
+
+        def legacy_handler(**params: Any) -> Dict[str, Any]:
+            with self._client_cls(
+                api_key=self._api_key,
+                base_url=self._base_url,
+            ) as client:
+                return client.transcribe_audio_file(**params)
+
+        result = run_capability_adapter(
+            task="transcribe",
+            operation="transcribe",
+            capability=capability,
+            offering=offering,
+            payload=payload,
+            legacy_handler=legacy_handler,
+            capability_adapter=self._capability_adapter,
+            provider=provider,
+        )
         return {
             "text": result["text"],
             "chunks": result["chunks"],
@@ -1103,6 +1230,7 @@ class LivepeerVDONinjaMediaSourceManifest(WorkflowBlockManifest):
         description="Future default sampling cadence for downstream video blocks.",
         examples=[1.0],
     )
+    session_id: Union[Selector(kind=[STRING_KIND]), str] = Field(default="", examples=[""])
 
     @classmethod
     def describe_outputs(cls) -> List[OutputDefinition]:
@@ -1147,6 +1275,7 @@ class LivepeerVDONinjaMediaSourceV1(WorkflowBlock):
         audio_sample_rate: int = 48000,
         audio_channels: int = 1,
         video_frame_rate: float = 1.0,
+        session_id: str = "",
     ) -> BlockResult:
         if int(audio_channels) != 1:
             raise ValueError("VDO.Ninja live audio source currently emits mono PCM only")
@@ -1198,6 +1327,13 @@ class LivepeerVDONinjaMediaSourceV1(WorkflowBlock):
                 "password": resolved_password,
                 "buffer_ms": int(buffer_ms),
             }
+            _annotate_descriptor(
+                audio_descriptor,
+                step_id="vdo_media_source",
+                producer="roboflow_livepeer_blocks/livepeer_vdo_ninja_media_source@v1",
+                session_id=session_id,
+                uri=f"stream://{stream_id}/audio",
+            )
             if resolved_signaling_server:
                 audio_descriptor["signaling_server"] = resolved_signaling_server
             if resolved.get("auto_resolved"):
@@ -1223,6 +1359,13 @@ class LivepeerVDONinjaMediaSourceV1(WorkflowBlock):
                 "password": resolved_password,
                 "buffer_ms": int(buffer_ms),
             }
+            _annotate_descriptor(
+                video_descriptor,
+                step_id="vdo_media_source",
+                producer="roboflow_livepeer_blocks/livepeer_vdo_ninja_media_source@v1",
+                session_id=session_id,
+                uri=f"stream://{stream_id}/video",
+            )
             if resolved_signaling_server:
                 video_descriptor["signaling_server"] = resolved_signaling_server
             if resolved.get("auto_resolved"):
@@ -1245,6 +1388,13 @@ class LivepeerVDONinjaMediaSourceV1(WorkflowBlock):
                 "capture_owned_by_consumer_block": True,
             },
         }
+        _annotate_descriptor(
+            media_descriptor,
+            step_id="vdo_media_source",
+            producer="roboflow_livepeer_blocks/livepeer_vdo_ninja_media_source@v1",
+            session_id=session_id,
+            uri=f"stream://{stream_id}",
+        )
         if resolved_signaling_server:
             media_descriptor["signaling_server"] = resolved_signaling_server
         if resolved.get("auto_resolved"):
@@ -1257,6 +1407,187 @@ class LivepeerVDONinjaMediaSourceV1(WorkflowBlock):
             "audio_source_descriptor": audio_descriptor,
             "video_source_descriptor": video_descriptor,
             "source": resolved_source,
+            "stream_id": stream_id,
+            "tracks": tracks,
+        }
+
+
+class LivepeerRTMPMediaSourceManifest(WorkflowBlockManifest):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "name": "Livepeer RTMP Media Source",
+            "version": "v1",
+            "short_description": "Describe an OBS/custom RTMP A/V source for composable workflows.",
+            "long_description": RTMP_MEDIA_SOURCE_LONG_DESCRIPTION,
+            "license": "Apache-2.0",
+            "block_type": "source",
+            "search_keywords": [
+                "livepeer",
+                "rtmp",
+                "obs",
+                "audio",
+                "video",
+                "media",
+                "source",
+                "stream",
+                "composable",
+            ],
+            "ui_manifest": {
+                "section": "sources",
+                "icon": "fal fa-tower-broadcast",
+                "blockPriority": 9,
+            },
+        }
+    )
+
+    type: Literal[
+        "roboflow_livepeer_blocks/livepeer_rtmp_media_source@v1",
+        "LivepeerRTMPMediaSource",
+    ]
+    source: Union[Selector(kind=[STRING_KIND]), str] = Field(
+        default="rtmp://livepeer-ingest:1935/live/obs-test",
+        description="Container-side RTMP playback URL, usually rtmp://livepeer-ingest:1935/live/<stream-key>.",
+        examples=["rtmp://livepeer-ingest:1935/live/obs-test"],
+    )
+    audio_enabled: Union[Selector(kind=[BOOLEAN_KIND]), bool] = Field(default=True, examples=[True])
+    video_enabled: Union[Selector(kind=[BOOLEAN_KIND]), bool] = Field(default=True, examples=[True])
+    audio_sample_rate: Union[Selector(kind=[INTEGER_KIND]), int] = Field(default=48000, examples=[48000])
+    audio_channels: Union[Selector(kind=[INTEGER_KIND]), int] = Field(default=2, examples=[2])
+    video_frame_rate: Union[Selector(kind=[FLOAT_KIND, INTEGER_KIND]), float] = Field(
+        default=1.0,
+        examples=[1.0],
+    )
+    session_id: Union[Selector(kind=[STRING_KIND]), str] = Field(default="", examples=[""])
+
+    @classmethod
+    def describe_outputs(cls) -> List[OutputDefinition]:
+        return [
+            OutputDefinition(name="media_descriptor", kind=[DICTIONARY_KIND]),
+            OutputDefinition(name="audio_source_descriptor", kind=[DICTIONARY_KIND]),
+            OutputDefinition(name="video_source_descriptor", kind=[DICTIONARY_KIND]),
+            OutputDefinition(name="source", kind=[STRING_KIND]),
+            OutputDefinition(name="stream_id", kind=[STRING_KIND]),
+            OutputDefinition(name="tracks", kind=[LIST_OF_VALUES_KIND]),
+        ]
+
+    @classmethod
+    def get_air_gapped_availability(cls) -> AirGappedAvailability:
+        return AirGappedAvailability(available=True, reason="local_rtmp_ingest")
+
+    @classmethod
+    def get_execution_engine_compatibility(cls) -> Optional[str]:
+        return ">=1.3.0,<2.0.0"
+
+
+class LivepeerRTMPMediaSourceV1(WorkflowBlock):
+    @classmethod
+    def get_init_parameters(cls) -> List[str]:
+        return []
+
+    @classmethod
+    def get_manifest(cls) -> Type[WorkflowBlockManifest]:
+        return LivepeerRTMPMediaSourceManifest
+
+    def run(
+        self,
+        source: str = "rtmp://livepeer-ingest:1935/live/obs-test",
+        audio_enabled: bool = True,
+        video_enabled: bool = True,
+        audio_sample_rate: int = 48000,
+        audio_channels: int = 2,
+        video_frame_rate: float = 1.0,
+        session_id: str = "",
+    ) -> BlockResult:
+        if not audio_enabled and not video_enabled:
+            raise ValueError("at least one media track must be enabled")
+        stream_id = parse_network_media_stream_id(source)
+        media_ref = {
+            "schema_version": "livepeer.network_media_ref.v1",
+            "kind": "live_media_source_ref",
+            "source_type": "rtmp",
+            "source": source,
+            "stream_id": stream_id,
+            "transport": "rtmp",
+        }
+        tracks = []
+        audio_descriptor: Dict[str, Any] = {}
+        video_descriptor: Dict[str, Any] = {}
+        if audio_enabled:
+            tracks.append("audio")
+            audio_descriptor = {
+                "schema_version": "livepeer.live_audio_source.v1",
+                "kind": "live_audio_source",
+                "source_type": "rtmp",
+                "source": source,
+                "stream_id": stream_id,
+                "media_source": media_ref,
+                "available_tracks": ["audio", "video"],
+                "selected_tracks": ["audio"],
+                "transport": "rtmp",
+                "publisher": "obs_custom_rtmp",
+                "sample_format": "encoded",
+                "sample_rate": int(audio_sample_rate),
+                "channels": int(audio_channels),
+                "decoder": "ffmpeg",
+            }
+            _annotate_descriptor(
+                audio_descriptor,
+                step_id="rtmp_media_source",
+                producer="roboflow_livepeer_blocks/livepeer_rtmp_media_source@v1",
+                session_id=session_id,
+                uri=f"stream://{stream_id}/audio",
+            )
+        if video_enabled:
+            tracks.append("video")
+            video_descriptor = {
+                "schema_version": "livepeer.live_video_source.v1",
+                "kind": "live_video_source",
+                "source_type": "rtmp",
+                "source": source,
+                "stream_id": stream_id,
+                "media_source": media_ref,
+                "available_tracks": ["audio", "video"],
+                "selected_tracks": ["video"],
+                "transport": "rtmp",
+                "consumer": "ffmpeg_frame_sampler",
+                "frame_outputs": ["sampled_frames", "raw_frames"],
+                "default_frame_rate": float(video_frame_rate),
+                "decoder": "ffmpeg",
+            }
+            _annotate_descriptor(
+                video_descriptor,
+                step_id="rtmp_media_source",
+                producer="roboflow_livepeer_blocks/livepeer_rtmp_media_source@v1",
+                session_id=session_id,
+                uri=f"stream://{stream_id}/video",
+            )
+        media_descriptor = {
+            "schema_version": "livepeer.network_media_source.v1",
+            "kind": "live_media_source",
+            "source_type": "rtmp",
+            "source": source,
+            "stream_id": stream_id,
+            "transport": "rtmp",
+            "tracks": tracks,
+            "audio_source_descriptor": audio_descriptor,
+            "video_source_descriptor": video_descriptor,
+            "execution": {
+                "starts_capture": False,
+                "capture_owned_by_consumer_block": True,
+            },
+        }
+        _annotate_descriptor(
+            media_descriptor,
+            step_id="rtmp_media_source",
+            producer="roboflow_livepeer_blocks/livepeer_rtmp_media_source@v1",
+            session_id=session_id,
+            uri=f"stream://{stream_id}",
+        )
+        return {
+            "media_descriptor": media_descriptor,
+            "audio_source_descriptor": audio_descriptor,
+            "video_source_descriptor": video_descriptor,
+            "source": source,
             "stream_id": stream_id,
             "tracks": tracks,
         }
@@ -1548,6 +1879,7 @@ class LivepeerPCM16AudioTransformManifest(WorkflowBlockManifest):
         default=0.08,
         examples=[0.08],
     )
+    session_id: Union[Selector(kind=[STRING_KIND]), str] = Field(default="", examples=[""])
 
     @classmethod
     def describe_outputs(cls) -> List[OutputDefinition]:
@@ -1583,6 +1915,7 @@ class LivepeerPCM16AudioTransformV1(WorkflowBlock):
         sample_rate: int = 16000,
         channels: int = 1,
         frame_duration_seconds: float = 0.08,
+        session_id: str = "",
     ) -> BlockResult:
         if not isinstance(source_descriptor, dict):
             raise ValueError("source_descriptor must be a dictionary")
@@ -1591,9 +1924,10 @@ class LivepeerPCM16AudioTransformV1(WorkflowBlock):
         if int(channels) != 1:
             raise ValueError("true-streaming runner currently expects mono PCM")
         descriptor = {
-            "schema_version": "livepeer.pcm16_audio_stream.v1",
+            "schema_version": "livepeer.pcm16_descriptor.v1",
             "kind": "pcm16_audio_stream",
             "source_descriptor": source_descriptor,
+            "source_descriptor_id": str(source_descriptor.get("descriptor_id") or ""),
             "input_sample_format": str(source_descriptor.get("sample_format") or "s16le"),
             "input_sample_rate": int(source_descriptor.get("sample_rate") or 48000),
             "input_channels": int(source_descriptor.get("channels") or 1),
@@ -1603,6 +1937,14 @@ class LivepeerPCM16AudioTransformV1(WorkflowBlock):
             "frame_duration_seconds": float(frame_duration_seconds),
             "resampler": "ffmpeg",
         }
+        _annotate_descriptor(
+            descriptor,
+            step_id="pcm16",
+            producer="roboflow_livepeer_blocks/livepeer_pcm16_audio_transform@v1",
+            session_id=session_id,
+            source_descriptor=source_descriptor,
+            uri=f"stream://{_descriptor_session_id(session_id, source_descriptor) or str(source_descriptor.get('stream_id') or '')}/audio/pcm16",
+        )
         return {
             "pcm_descriptor": descriptor,
             "source_descriptor": source_descriptor,
@@ -1656,8 +1998,9 @@ class LivepeerTrueStreamingTranscriptionSessionManifest(WorkflowBlockManifest):
         examples=[20.0],
     )
     output_dir: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        default=str(DEFAULT_INGEST_OUTPUT_DIR / "direct-true-streaming"),
-        examples=[str(DEFAULT_INGEST_OUTPUT_DIR / "direct-true-streaming")],
+        default="",
+        description="Optional artifact root. When omitted, uses pcm_descriptor.output_dir/artifact_root or the legacy default.",
+        examples=["$inputs.output_dir", ""],
     )
     session_id: Union[Selector(kind=[STRING_KIND]), str] = Field(default="", examples=[""])
     language: Union[Selector(kind=[STRING_KIND]), str] = Field(default="en", examples=["en"])
@@ -1721,6 +2064,7 @@ class LivepeerTrueStreamingTranscriptionSessionManifest(WorkflowBlockManifest):
             OutputDefinition(name="transcript_text_path", kind=[STRING_KIND]),
             OutputDefinition(name="publisher_log_path", kind=[STRING_KIND]),
             OutputDefinition(name="ffmpeg_log_path", kind=[STRING_KIND]),
+            OutputDefinition(name="output_dir", kind=[STRING_KIND]),
         ]
 
     @classmethod
@@ -1738,7 +2082,7 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
         runner_url: Optional[str] = None,
         api_key: Optional[str] = None,
         base_url: str = DEFAULT_OPEN_CLEARINGHOUSE_URL,
-        transcription_backend: str = DEFAULT_TRUE_STREAMING_TRANSCRIPTION_BACKEND,
+        transcription_backend: str = "",
         livepeer_capability: str = DEFAULT_TRUE_STREAMING_CAPABILITY,
         livepeer_offering: str = DEFAULT_TRUE_STREAMING_OFFERING,
         client_cls: Type[NemoTrueStreamingWebSocketClient] = NemoTrueStreamingWebSocketClient,
@@ -1747,7 +2091,8 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
         self._api_key = api_key or init_open_clearinghouse_api_key()
         self._base_url = base_url or init_open_clearinghouse_url()
         self._transcription_backend = (
-            transcription_backend or init_true_streaming_transcription_backend()
+            transcription_backend
+            or ("local" if runner_url is not None else init_true_streaming_transcription_backend())
         )
         self._livepeer_capability = livepeer_capability or init_true_streaming_capability()
         self._livepeer_offering = livepeer_offering or init_true_streaming_offering()
@@ -1794,9 +2139,19 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
         source_descriptor = pcm_descriptor.get("source_descriptor")
         if not isinstance(source_descriptor, dict):
             raise ValueError("pcm_descriptor.source_descriptor must be a dictionary")
-        if source_descriptor.get("source_type") != "vdo_ninja":
-            raise ValueError("only vdo_ninja live sources are supported by this runner block")
-        resolved_ingest_mode = _normalize_vdo_true_streaming_ingest_mode(vdo_ingest_mode)
+        source_type = str(source_descriptor.get("source_type") or "")
+        if source_type not in {"vdo_ninja", "rtmp"}:
+            raise ValueError("only vdo_ninja or rtmp live sources are supported by this runner block")
+        resolved_ingest_mode = (
+            _normalize_vdo_true_streaming_ingest_mode(vdo_ingest_mode)
+            if source_type == "vdo_ninja"
+            else "ffmpeg_live_pcm"
+        )
+        resolved_output_dir = _resolve_output_dir(
+            output_dir,
+            descriptor=pcm_descriptor,
+            fallback_leaf="direct-true-streaming",
+        )
         client_cls, client_base_url, client_init_kwargs = _resolve_true_streaming_client(
             backend=transcription_backend or self._transcription_backend,
             local_client_cls=self._client_cls,
@@ -1817,7 +2172,28 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
         password = str(source_descriptor.get("password") or "")
         signaling_server = str(source_descriptor.get("signaling_server") or "")
         buffer_ms = int(source_descriptor.get("buffer_ms") or 300)
-        if resolved_ingest_mode == "segmented_wav":
+        if source_type == "rtmp":
+            runner = build_network_media_true_streaming_runner(
+                source=source,
+                source_type=source_type,
+                runner_url=client_base_url,
+                output_dir=resolved_output_dir,
+                duration_seconds=float(duration_seconds),
+                startup_timeout_seconds=float(startup_timeout_seconds),
+                session_id=session_id,
+                language=language,
+                preset=preset,
+                max_speakers=int(max_speakers),
+                sample_rate=resolved_sample_rate,
+                frame_duration_seconds=resolved_frame_duration_seconds,
+                input_sample_rate=int(source_descriptor.get("sample_rate") or 48000),
+                input_channels=int(source_descriptor.get("channels") or 2),
+                client_cls=client_cls,
+                client_init_kwargs=client_init_kwargs,
+            )
+            result = runner.run()
+            result["vdo_ingest_mode"] = ""
+        elif resolved_ingest_mode == "segmented_wav":
             if float(duration_seconds) <= 0:
                 raise ValueError(
                     "segmented_wav VDO ingest mode requires positive duration_seconds"
@@ -1851,7 +2227,7 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
             runner = build_vdo_true_streaming_runner(
                 source=source,
                 runner_url=client_base_url,
-                output_dir=output_dir,
+                output_dir=resolved_output_dir,
                 segment_count=effective_segment_count,
                 segment_duration_seconds=effective_segment_duration_seconds,
                 startup_seconds=float(vdo_segment_startup_seconds),
@@ -1888,7 +2264,7 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
             runner = build_vdo_direct_true_streaming_runner(
                 source=source,
                 runner_url=client_base_url,
-                output_dir=output_dir,
+                output_dir=resolved_output_dir,
                 duration_seconds=float(duration_seconds),
                 startup_timeout_seconds=float(startup_timeout_seconds),
                 session_id=session_id,
@@ -1906,6 +2282,12 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
             result = runner.run()
             result["vdo_ingest_mode"] = resolved_ingest_mode
         result["pcm_descriptor"] = pcm_descriptor
+        result["output_dir"] = resolved_output_dir
+        result["session_provenance"] = {
+            "session_id": str(result.get("session_id") or session_id or ""),
+            "source_descriptor_id": str(pcm_descriptor.get("descriptor_id") or ""),
+            "producer": "roboflow_livepeer_blocks/livepeer_true_streaming_transcription_session@v1",
+        }
         return {
             "transcription_session": result,
             "pcm_descriptor": pcm_descriptor,
@@ -1927,6 +2309,7 @@ class LivepeerTrueStreamingTranscriptionSessionV1(WorkflowBlock):
             "transcript_text_path": result["transcript_text_path"],
             "publisher_log_path": result["publisher_log_path"],
             "ffmpeg_log_path": result["ffmpeg_log_path"],
+            "output_dir": result["output_dir"],
         }
 
 
@@ -2028,7 +2411,8 @@ class LivepeerLocalAudioIngressTrueStreamingTranscriptionSessionV1(WorkflowBlock
         self._api_key = api_key or init_open_clearinghouse_api_key()
         self._base_url = base_url or init_open_clearinghouse_url()
         self._transcription_backend = (
-            transcription_backend or init_true_streaming_transcription_backend()
+            transcription_backend
+            or ("local" if runner_url is not None else init_true_streaming_transcription_backend())
         )
         self._livepeer_capability = livepeer_capability or init_true_streaming_capability()
         self._livepeer_offering = livepeer_offering or init_true_streaming_offering()
@@ -2287,8 +2671,9 @@ class LivepeerScreenSlideCaptureManifest(WorkflowBlockManifest):
         examples=[8.0],
     )
     output_dir: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        default=str(DEFAULT_INGEST_OUTPUT_DIR / "screen-slide-capture"),
-        examples=[str(DEFAULT_INGEST_OUTPUT_DIR / "screen-slide-capture")],
+        default="",
+        description="Optional artifact root to pass to downstream visual analysis.",
+        examples=["$inputs.output_dir", ""],
     )
     frame_interval_seconds: Union[Selector(kind=[FLOAT_KIND, INTEGER_KIND]), float] = Field(
         default=DEFAULT_FRAME_INTERVAL_SECONDS,
@@ -2306,6 +2691,7 @@ class LivepeerScreenSlideCaptureManifest(WorkflowBlockManifest):
         default=DEFAULT_SLIDE_CHANGE_THRESHOLD,
         examples=[DEFAULT_SLIDE_CHANGE_THRESHOLD],
     )
+    session_id: Union[Selector(kind=[STRING_KIND]), str] = Field(default="", examples=[""])
 
     @classmethod
     def describe_outputs(cls) -> List[OutputDefinition]:
@@ -2340,17 +2726,23 @@ class LivepeerScreenSlideCaptureV1(WorkflowBlock):
         video_source_descriptor: Dict[str, Any],
         duration_seconds: float = 0.0,
         startup_seconds: float = 8.0,
-        output_dir: str = str(DEFAULT_INGEST_OUTPUT_DIR / "screen-slide-capture"),
+        output_dir: str = "",
         frame_interval_seconds: float = DEFAULT_FRAME_INTERVAL_SECONDS,
         max_frames: int = DEFAULT_MAX_FRAMES,
         min_slide_gap_seconds: float = DEFAULT_MIN_SLIDE_GAP_SECONDS,
         slide_change_threshold: float = DEFAULT_SLIDE_CHANGE_THRESHOLD,
+        session_id: str = "",
     ) -> BlockResult:
         if not isinstance(video_source_descriptor, dict):
             raise ValueError("video_source_descriptor must be a dictionary")
         if video_source_descriptor.get("kind") != "live_video_source":
             raise ValueError("video_source_descriptor must describe a live_video_source")
 
+        resolved_output_dir = _resolve_output_dir(
+            output_dir,
+            descriptor=video_source_descriptor,
+            fallback_leaf="screen-slide-capture",
+        )
         capture_descriptor = {
             "schema_version": "livepeer.screen_slide_capture.v1",
             "kind": "screen_slide_capture",
@@ -2360,7 +2752,7 @@ class LivepeerScreenSlideCaptureV1(WorkflowBlock):
             "stream_id": str(video_source_descriptor.get("stream_id") or ""),
             "duration_seconds": float(duration_seconds),
             "startup_seconds": float(startup_seconds),
-            "output_dir": output_dir,
+            "output_dir": resolved_output_dir,
             "frame_interval_seconds": float(frame_interval_seconds),
             "max_frames": int(max_frames),
             "min_slide_gap_seconds": float(min_slide_gap_seconds),
@@ -2381,12 +2773,20 @@ class LivepeerScreenSlideCaptureV1(WorkflowBlock):
                 "capture_owned_by_consumer_block": True,
             },
         }
+        _annotate_descriptor(
+            capture_descriptor,
+            step_id="screen_capture",
+            producer="roboflow_livepeer_blocks/livepeer_screen_slide_capture@v1",
+            session_id=session_id,
+            source_descriptor=video_source_descriptor,
+            uri=f"artifact://{_descriptor_session_id(session_id, video_source_descriptor) or capture_descriptor['stream_id']}/frames",
+        )
         return {
             "capture_descriptor": capture_descriptor,
             "video_source_descriptor": video_source_descriptor,
             "source": capture_descriptor["source"],
             "stream_id": capture_descriptor["stream_id"],
-            "output_dir": output_dir,
+            "output_dir": resolved_output_dir,
         }
 
 
@@ -2425,8 +2825,9 @@ class LivepeerFlorence2ScreenSlideAnalysisManifest(WorkflowBlockManifest):
         examples=["$steps.screen_capture.capture_descriptor"],
     )
     output_dir: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        default=str(DEFAULT_INGEST_OUTPUT_DIR / "florence-screen-slide"),
-        examples=[str(DEFAULT_INGEST_OUTPUT_DIR / "florence-screen-slide")],
+        default="",
+        description="Optional artifact root. When omitted, inherits capture_descriptor.output_dir.",
+        examples=["$inputs.output_dir", "$steps.screen_capture.output_dir", ""],
     )
     model_id: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default=DEFAULT_FLORENCE2_MODEL_ID,
@@ -2489,6 +2890,7 @@ class LivepeerFlorence2ScreenSlideAnalysisManifest(WorkflowBlockManifest):
             OutputDefinition(name="events_jsonl_path", kind=[STRING_KIND]),
             OutputDefinition(name="meeting_events_jsonl_path", kind=[STRING_KIND]),
             OutputDefinition(name="result_json_path", kind=[STRING_KIND]),
+            OutputDefinition(name="output_dir", kind=[STRING_KIND]),
             OutputDefinition(name="result", kind=[DICTIONARY_KIND]),
         ]
 
@@ -2516,7 +2918,10 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
     ) -> None:
         self._roboflow_api_key = roboflow_api_key
         self._roboflow_inference_url = roboflow_inference_url
-        self._vision_backend = vision_backend or init_vision_backend()
+        self._vision_backend = (
+            vision_backend
+            or ("local" if roboflow_api_key or roboflow_inference_url else init_vision_backend())
+        )
         self._florence2_runner_url = florence2_runner_url or init_florence2_runner_url()
         self._livepeer_api_key = livepeer_api_key or init_open_clearinghouse_api_key()
         self._livepeer_base_url = livepeer_base_url or init_open_clearinghouse_url()
@@ -2544,13 +2949,14 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
     def run(
         self,
         capture_descriptor: Dict[str, Any],
-        output_dir: str = str(DEFAULT_INGEST_OUTPUT_DIR / "florence-screen-slide"),
+        output_dir: str = "",
         model_id: str = DEFAULT_FLORENCE2_MODEL_ID,
         meeting_context_prompt: str = "",
         vision_backend: str = "",
         florence2_runner_url: str = "",
         livepeer_capability: str = DEFAULT_VISION_CAPABILITY,
         livepeer_offering: str = DEFAULT_VISION_OFFERING,
+        selected_livepeer_offering: Any = None,
     ) -> BlockResult:
         if not isinstance(capture_descriptor, dict):
             raise ValueError("capture_descriptor must be a dictionary")
@@ -2560,25 +2966,44 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
         video_source_descriptor = capture_descriptor.get("video_source_descriptor")
         if not isinstance(video_source_descriptor, dict):
             raise ValueError("capture_descriptor.video_source_descriptor must be a dictionary")
-        if video_source_descriptor.get("source_type") != "vdo_ninja":
-            raise ValueError("only vdo_ninja live video sources are supported by this analysis block")
+        source_type = str(video_source_descriptor.get("source_type") or "")
+        if source_type not in {"vdo_ninja", "rtmp"}:
+            raise ValueError("only vdo_ninja or rtmp live video sources are supported by this analysis block")
 
         source = str(video_source_descriptor.get("source") or capture_descriptor.get("source") or "")
         stream_id = str(video_source_descriptor.get("stream_id") or capture_descriptor.get("stream_id") or "")
-        artifact_dir = _prepare_visual_artifact_dir(output_dir=output_dir, source=source or stream_id)
-
-        recording_segment = record_vdo_segment(
-            source=source,
-            output_dir=artifact_dir,
-            duration_seconds=float(capture_descriptor.get("duration_seconds") or 0.0),
-            startup_seconds=float(capture_descriptor.get("startup_seconds") or 0.0),
-            password=str(video_source_descriptor.get("password") or ""),
-            signaling_server=str(video_source_descriptor.get("signaling_server") or ""),
-            buffer_ms=int(video_source_descriptor.get("buffer_ms") or 300),
-            audio_only=False,
-            allow_missing_audio=True,
-            segment_index=0,
+        resolved_output_dir = _resolve_output_dir(
+            output_dir,
+            descriptor=capture_descriptor,
+            fallback_leaf="florence-screen-slide",
         )
+        artifact_dir = _prepare_visual_artifact_dir(
+            output_dir=resolved_output_dir,
+            source=source or stream_id,
+        )
+
+        if source_type == "rtmp":
+            recording_segment = record_network_media_segment(
+                source=source,
+                output_dir=artifact_dir,
+                duration_seconds=float(capture_descriptor.get("duration_seconds") or 0.0),
+                startup_seconds=float(capture_descriptor.get("startup_seconds") or 0.0),
+                allow_missing_audio=True,
+                segment_index=0,
+            )
+        else:
+            recording_segment = record_vdo_segment(
+                source=source,
+                output_dir=artifact_dir,
+                duration_seconds=float(capture_descriptor.get("duration_seconds") or 0.0),
+                startup_seconds=float(capture_descriptor.get("startup_seconds") or 0.0),
+                password=str(video_source_descriptor.get("password") or ""),
+                signaling_server=str(video_source_descriptor.get("signaling_server") or ""),
+                buffer_ms=int(video_source_descriptor.get("buffer_ms") or 300),
+                audio_only=False,
+                allow_missing_audio=True,
+                segment_index=0,
+            )
         frame_interval_seconds = float(capture_descriptor.get("frame_interval_seconds") or DEFAULT_FRAME_INTERVAL_SECONDS)
         frame_samples = extract_video_frames(
             recording_path=recording_segment.recording_path,
@@ -2598,11 +3023,33 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
             "livepeer_gateway",
         }
         use_direct_runner = normalized_vision_backend == "remote"
+        selected_catalog_offering = selected_livepeer_offering
         if use_livepeer_gateway and not self._livepeer_api_key:
             raise ValueError(
                 "vision_backend=livepeer_remote requires LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY "
                 "or an explicit livepeer_api_key block initializer"
             )
+        if use_livepeer_gateway:
+            if len(frame_samples) != 1:
+                raise ValueError(
+                    "paid image understanding requires exactly one extracted frame"
+                )
+            selected = selected_catalog_offering
+            if selected is None:
+                selected = LivepeerModulesProvider(
+                    base_url=self._livepeer_base_url,
+                    api_key=self._livepeer_api_key,
+                ).choose_image_understanding(
+                    capability=resolved_livepeer_capability or None,
+                    offering=resolved_livepeer_offering or None,
+                )
+            selected_catalog_offering = selected
+            resolved_livepeer_capability = selected.capability
+            resolved_livepeer_offering = selected.offering
+            # The paid path is catalog-authoritative. The legacy method default
+            # must never re-pin a Florence model after discovery selected a
+            # different compatible image-understanding offering.
+            model_id = selected.offering
         try:
             analyzer = self._analyzer_cls(
                 model_id=model_id,
@@ -2614,6 +3061,8 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
                 livepeer_base_url=self._livepeer_base_url,
                 livepeer_capability=resolved_livepeer_capability,
                 livepeer_offering=resolved_livepeer_offering,
+                max_total_units=1 if use_livepeer_gateway else 3,
+                selected_livepeer_offering=selected_catalog_offering,
             )
         except TypeError:
             analyzer = self._analyzer_cls(
@@ -2634,13 +3083,25 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
         )
 
         for frame in frame_samples:
-            try:
+            model_input_path = (
+                bound_image_for_paid_model(frame["image_path"])
+                if use_livepeer_gateway
+                else frame["image_path"]
+            )
+            if use_livepeer_gateway:
                 analysis = analyzer.analyze_image(
-                    frame["image_path"],
+                    model_input_path,
                     meeting_context_prompt=meeting_context_prompt,
+                    tasks=DEFAULT_IMAGE_UNDERSTANDING_TASKS,
                 )
-            except TypeError:
-                analysis = analyzer.analyze_image(frame["image_path"])
+            else:
+                try:
+                    analysis = analyzer.analyze_image(
+                        model_input_path,
+                        meeting_context_prompt=meeting_context_prompt,
+                    )
+                except TypeError:
+                    analysis = analyzer.analyze_image(model_input_path)
             caption = str(analysis.get("caption") or "")
             detailed_caption = str(analysis.get("detailed_caption") or "")
             ocr_text = str(analysis.get("ocr_text") or "")
@@ -2764,7 +3225,12 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
                 prior_slide_signal = slide_signal
                 prior_slide_timestamp = timestamp_seconds
 
-        analysis_id = f"{stream_id or parse_vdo_stream_id(source)}-visual-{int(time.time())}"
+        fallback_stream_id = (
+            parse_network_media_stream_id(source)
+            if source_type == "rtmp"
+            else parse_vdo_stream_id(source)
+        )
+        analysis_id = f"{stream_id or fallback_stream_id}-visual-{int(time.time())}"
         meeting_visual_summary = summarize_meeting_visual_events(meeting_visual_events)
         remote_transport = ""
         if use_livepeer_gateway:
@@ -2817,6 +3283,12 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
             "remote_primary_endpoint": remote_primary_endpoint,
             "remote_compatibility_endpoint": "/infer/lmm",
             "capture_descriptor": capture_descriptor,
+            "output_dir": resolved_output_dir,
+            "session_provenance": {
+                "session_id": str(capture_descriptor.get("session_id") or ""),
+                "source_descriptor_id": str(capture_descriptor.get("descriptor_id") or ""),
+                "producer": "roboflow_livepeer_blocks/livepeer_florence2_screen_slide_analysis@v1",
+            },
             "recording_path": str(recording_segment.recording_path),
             "audio_path": str(recording_segment.audio_path),
             "publisher_log_path": str(recording_segment.log_path),
@@ -2868,6 +3340,7 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
             "events_jsonl_path": events_jsonl_path,
             "meeting_events_jsonl_path": meeting_events_jsonl_path,
             "result_json_path": result_json_path,
+            "output_dir": resolved_output_dir,
             "result": analysis_session,
         }
 
@@ -2991,7 +3464,7 @@ class LivepeerVDONinjaDirectTrueStreamingSessionV1(WorkflowBlock):
         vdo_signaling_server_url: str = "",
         api_key: Optional[str] = None,
         base_url: str = DEFAULT_OPEN_CLEARINGHOUSE_URL,
-        transcription_backend: str = DEFAULT_TRUE_STREAMING_TRANSCRIPTION_BACKEND,
+        transcription_backend: str = "",
         livepeer_capability: str = DEFAULT_TRUE_STREAMING_CAPABILITY,
         livepeer_offering: str = DEFAULT_TRUE_STREAMING_OFFERING,
         client_cls: Type[NemoTrueStreamingWebSocketClient] = NemoTrueStreamingWebSocketClient,
@@ -3001,7 +3474,8 @@ class LivepeerVDONinjaDirectTrueStreamingSessionV1(WorkflowBlock):
         self._api_key = api_key or init_open_clearinghouse_api_key()
         self._base_url = base_url or init_open_clearinghouse_url()
         self._transcription_backend = (
-            transcription_backend or init_true_streaming_transcription_backend()
+            transcription_backend
+            or ("local" if runner_url is not None else init_true_streaming_transcription_backend())
         )
         self._livepeer_capability = livepeer_capability or init_true_streaming_capability()
         self._livepeer_offering = livepeer_offering or init_true_streaming_offering()
@@ -3252,9 +3726,14 @@ def _prepare_live_artifact_dir(*, output_dir: str, source: str) -> Path:
 
 
 def _prepare_visual_artifact_dir(*, output_dir: str, source: str) -> Path:
-    stream_id = parse_vdo_stream_id(source)
+    try:
+        stream_id = parse_vdo_stream_id(source)
+        prefix = "vdo"
+    except ValueError:
+        stream_id = parse_network_media_stream_id(source)
+        prefix = "network-media"
     timestamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    artifact_dir = Path(output_dir) / f"vdo-{stream_id.replace('stream_', '')}-visual-{timestamp}"
+    artifact_dir = Path(output_dir) / f"{prefix}-{stream_id.replace('stream_', '')}-visual-{timestamp}"
     artifact_dir.mkdir(parents=True, exist_ok=True)
     return artifact_dir
 

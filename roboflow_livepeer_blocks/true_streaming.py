@@ -26,6 +26,7 @@ from .ingest import (
     DEFAULT_INGEST_OUTPUT_DIR,
     DEFAULT_RASPBERRY_NINJA,
     _raspberry_env,
+    parse_network_media_stream_id,
     parse_vdo_stream_id,
     raspberry_ninja_python_executable,
     resolve_vdo_stream_source,
@@ -441,33 +442,41 @@ class LivepeerTrueStreamingSessionRunner:
         captured_segments: List[Dict[str, Any]] = []
         self.stream_source.open()
         try:
-            with self.client.connect_session(
+            session_context = self.client.connect_session(
                 session_id=self.session_config.session_id,
                 language=self.session_config.language,
                 preset=self.session_config.preset,
                 max_speakers=self.session_config.max_speakers,
                 sample_rate=self.session_config.sample_rate,
                 frame_duration_seconds=self.session_config.frame_duration_seconds,
-            ) as session:
-                self._append_events(events, getattr(session, "events", []))
-                for segment in self.stream_source.segments():
-                    segment_payload = segment.as_dict()
-                    captured_segments.append(segment_payload)
-                    self._append_event(
-                        events,
-                        {
-                            "event_type": "source.audio_chunk",
-                            "session_id": self.session_config.session_id,
-                            "stream_id": segment.stream_id,
-                            "source_segment": segment_payload,
-                        },
-                    )
-                    emitted = session.send_audio_file(
-                        segment.audio_path,
-                        source_segment=segment_payload,
-                    )
-                    self._append_events(events, emitted)
-                self._append_events(events, session.finish())
+            )
+            session_events_appended = False
+            try:
+                with session_context as session:
+                    self._append_events(events, getattr(session, "events", []))
+                    session_events_appended = True
+                    for segment in self.stream_source.segments():
+                        segment_payload = segment.as_dict()
+                        captured_segments.append(segment_payload)
+                        self._append_event(
+                            events,
+                            {
+                                "event_type": "source.audio_chunk",
+                                "session_id": self.session_config.session_id,
+                                "stream_id": segment.stream_id,
+                                "source_segment": segment_payload,
+                            },
+                        )
+                        emitted = session.send_audio_file(
+                            segment.audio_path,
+                            source_segment=segment_payload,
+                        )
+                        self._append_events(events, emitted)
+                    self._append_events(events, session.finish())
+            except BaseException:
+                if not session_events_appended:
+                    self._append_events(events, getattr(session_context, "events", []))
+                raise
         finally:
             self.stream_source.close()
 
@@ -552,77 +561,86 @@ class LivepeerVDONinjaDirectTrueStreamingRunner:
         source_started_at_epoch: Optional[float] = None
         source_completed_at_epoch: Optional[float] = None
 
-        with self.client.connect_session(
+        session_context = self.client.connect_session(
             session_id=self.session_config.session_id,
             language=self.session_config.language,
             preset=self.session_config.preset,
             max_speakers=self.session_config.max_speakers,
             sample_rate=self.session_config.sample_rate,
             frame_duration_seconds=self.session_config.frame_duration_seconds,
-        ) as session:
-            self._append_events(events, getattr(session, "events", []))
-            publisher = None
-            ffmpeg = None
-            publisher_log = None
-            ffmpeg_log = None
-            raw_read_fd: Optional[int] = None
-            try:
-                publisher_log = self.publisher_log_path.open("w", encoding="utf-8")
-                ffmpeg_log = self.ffmpeg_log_path.open("w", encoding="utf-8")
-                raw_read_fd, publisher = self._start_publisher(publisher_log)
-                ffmpeg = self._start_resampler(raw_read_fd, ffmpeg_log)
-                raw_read_fd = None
-                source_started_at_epoch = time.time()
-                self._append_event(
-                    events,
-                    {
-                        "event_type": "source.connected",
-                        "source_mode": "vdo_ninja_fdsink_live_pcm",
-                        "session_id": self.session_config.session_id,
-                        "stream_id": self.stream_id,
-                        "source": self.source,
-                        "target_audio_sample_rate": self.session_config.sample_rate,
-                        "target_frame_duration_seconds": self.session_config.frame_duration_seconds,
-                        "started_at_epoch": source_started_at_epoch,
-                    },
-                )
-                sent_frame_count, sent_audio_bytes = self._pump_resampled_pcm(
-                    session=session,
-                    events=events,
-                    ffmpeg=ffmpeg,
-                    publisher=publisher,
-                    frame_bytes=frame_bytes,
-                )
-                source_completed_at_epoch = time.time()
-                self._append_event(
-                    events,
-                    {
-                        "event_type": "source.audio_finished",
-                        "source_mode": "vdo_ninja_fdsink_live_pcm",
-                        "session_id": self.session_config.session_id,
-                        "stream_id": self.stream_id,
-                        "completed_at_epoch": source_completed_at_epoch,
-                        "sent_frame_count": sent_frame_count,
-                        "sent_audio_bytes": sent_audio_bytes,
-                        "sent_audio_seconds": round(
-                            sent_audio_bytes / 2 / self.session_config.sample_rate,
-                            6,
-                        ),
-                    },
-                )
-            finally:
-                self._terminate_process(ffmpeg)
-                self._terminate_process(publisher)
-                if raw_read_fd is not None:
-                    try:
-                        os.close(raw_read_fd)
-                    except OSError:
-                        pass
-                if ffmpeg_log is not None:
-                    ffmpeg_log.close()
-                if publisher_log is not None:
-                    publisher_log.close()
-            self._append_events(events, session.finish())
+        )
+        session_events_appended = False
+        try:
+            with session_context as session:
+                self._append_events(events, getattr(session, "events", []))
+                session_events_appended = True
+                publisher = None
+                ffmpeg = None
+                publisher_log = None
+                ffmpeg_log = None
+                raw_read_fd: Optional[int] = None
+                try:
+                    publisher_log = self.publisher_log_path.open("w", encoding="utf-8")
+                    ffmpeg_log = self.ffmpeg_log_path.open("w", encoding="utf-8")
+                    raw_read_fd, publisher = self._start_publisher(publisher_log)
+                    ffmpeg = self._start_resampler(raw_read_fd, ffmpeg_log)
+                    raw_read_fd = None
+                    source_started_at_epoch = time.time()
+                    self._append_event(
+                        events,
+                        {
+                            "event_type": "source.connected",
+                            "source_mode": "vdo_ninja_fdsink_live_pcm",
+                            "session_id": self.session_config.session_id,
+                            "stream_id": self.stream_id,
+                            "source": self.source,
+                            "target_audio_sample_rate": self.session_config.sample_rate,
+                            "target_frame_duration_seconds": self.session_config.frame_duration_seconds,
+                            "started_at_epoch": source_started_at_epoch,
+                        },
+                    )
+                    sent_frame_count, sent_audio_bytes = self._pump_resampled_pcm(
+                        session=session,
+                        events=events,
+                        ffmpeg=ffmpeg,
+                        publisher=publisher,
+                        frame_bytes=frame_bytes,
+                    )
+                    source_completed_at_epoch = time.time()
+                    self._append_event(
+                        events,
+                        {
+                            "event_type": "source.audio_finished",
+                            "source_mode": "vdo_ninja_fdsink_live_pcm",
+                            "session_id": self.session_config.session_id,
+                            "stream_id": self.stream_id,
+                            "completed_at_epoch": source_completed_at_epoch,
+                            "sent_frame_count": sent_frame_count,
+                            "sent_audio_bytes": sent_audio_bytes,
+                            "sent_audio_seconds": round(
+                                sent_audio_bytes / 2 / self.session_config.sample_rate,
+                                6,
+                            ),
+                        },
+                    )
+                finally:
+                    self._terminate_process(ffmpeg)
+                    self._terminate_process(publisher)
+                    if raw_read_fd is not None:
+                        try:
+                            os.close(raw_read_fd)
+                        except OSError:
+                            pass
+                    if ffmpeg_log is not None:
+                        ffmpeg_log.close()
+                    if publisher_log is not None:
+                        publisher_log.close()
+                self._append_events(events, session.finish())
+        except BaseException:
+            if not session_events_appended:
+                self._append_events(events, getattr(session_context, "events", []))
+            self._write_jsonl(self.events_path, events)
+            raise
 
         result = _true_streaming_result_payload(
             session_id=self.session_config.session_id,
@@ -871,6 +889,261 @@ class LivepeerVDONinjaDirectTrueStreamingRunner:
                 output.write(json.dumps(event, sort_keys=True) + "\n")
 
 
+class LivepeerNetworkMediaTrueStreamingRunner:
+    """Decode RTMP/HLS/SRT audio with ffmpeg and feed PCM frames to the runner."""
+
+    def __init__(
+        self,
+        *,
+        source: str,
+        source_type: str,
+        client: Any,
+        session_config: LivepeerTrueStreamingSessionConfig,
+        artifact_dir: str | Path,
+        duration_seconds: float,
+        startup_timeout_seconds: float,
+        input_sample_rate: int,
+        input_channels: int,
+    ) -> None:
+        if duration_seconds < 0:
+            raise ValueError("duration_seconds must be non-negative")
+        if startup_timeout_seconds <= 0:
+            raise ValueError("startup_timeout_seconds must be positive")
+        self.source = source
+        self.source_type = source_type
+        self.stream_id = parse_network_media_stream_id(source)
+        self.client = client
+        self.session_config = session_config
+        self.artifact_dir = Path(artifact_dir)
+        self.duration_seconds = float(duration_seconds)
+        self.startup_timeout_seconds = float(startup_timeout_seconds)
+        self.input_sample_rate = int(input_sample_rate)
+        self.input_channels = int(input_channels)
+        self.events_path = self.artifact_dir / "network-media-true-streaming-events.jsonl"
+        self.result_path = self.artifact_dir / "network-media-true-streaming-session-result.json"
+        self.transcript_text_path = self.artifact_dir / "network-media-true-streaming-transcript.txt"
+        self.ffmpeg_log_path = self.artifact_dir / "ffmpeg-network-media-pcm.log"
+
+    def run(self) -> Dict[str, Any]:
+        self.artifact_dir.mkdir(parents=True, exist_ok=True)
+        events: List[Dict[str, Any]] = []
+        frame_bytes = max(
+            2,
+            int(self.session_config.sample_rate * self.session_config.frame_duration_seconds) * 2,
+        )
+        if frame_bytes % 2:
+            frame_bytes += 1
+        sent_frame_count = 0
+        sent_audio_bytes = 0
+        started_at_epoch = time.time()
+        source_started_at_epoch: Optional[float] = None
+        source_completed_at_epoch: Optional[float] = None
+
+        with self.client.connect_session(
+            session_id=self.session_config.session_id,
+            language=self.session_config.language,
+            preset=self.session_config.preset,
+            max_speakers=self.session_config.max_speakers,
+            sample_rate=self.session_config.sample_rate,
+            frame_duration_seconds=self.session_config.frame_duration_seconds,
+        ) as session:
+            self._append_events(events, getattr(session, "events", []))
+            ffmpeg = None
+            ffmpeg_log = None
+            try:
+                ffmpeg_log = self.ffmpeg_log_path.open("w", encoding="utf-8")
+                ffmpeg = self._start_decoder(ffmpeg_log)
+                source_started_at_epoch = time.time()
+                self._append_event(
+                    events,
+                    {
+                        "event_type": "source.connected",
+                        "source_mode": f"{self.source_type}_ffmpeg_live_pcm",
+                        "session_id": self.session_config.session_id,
+                        "stream_id": self.stream_id,
+                        "source": self.source,
+                        "target_audio_sample_rate": self.session_config.sample_rate,
+                        "target_frame_duration_seconds": self.session_config.frame_duration_seconds,
+                        "started_at_epoch": source_started_at_epoch,
+                    },
+                )
+                sent_frame_count, sent_audio_bytes = self._pump_decoded_pcm(
+                    session=session,
+                    events=events,
+                    ffmpeg=ffmpeg,
+                    frame_bytes=frame_bytes,
+                )
+                source_completed_at_epoch = time.time()
+                self._append_event(
+                    events,
+                    {
+                        "event_type": "source.audio_finished",
+                        "source_mode": f"{self.source_type}_ffmpeg_live_pcm",
+                        "session_id": self.session_config.session_id,
+                        "stream_id": self.stream_id,
+                        "completed_at_epoch": source_completed_at_epoch,
+                        "sent_frame_count": sent_frame_count,
+                        "sent_audio_bytes": sent_audio_bytes,
+                        "sent_audio_seconds": round(
+                            sent_audio_bytes / 2 / self.session_config.sample_rate,
+                            6,
+                        ),
+                    },
+                )
+            finally:
+                self._terminate_process(ffmpeg)
+                if ffmpeg_log is not None:
+                    ffmpeg_log.close()
+            self._append_events(events, session.finish())
+
+        result = _true_streaming_result_payload(
+            session_id=self.session_config.session_id,
+            stream_id=self.stream_id,
+            captured_segments=[],
+            events=events,
+            events_path=self.events_path,
+            result_path=self.result_path,
+            transcript_text_path=self.transcript_text_path,
+        )
+        result.update(
+            {
+                "source_mode": f"{self.source_type}_ffmpeg_live_pcm",
+                "source": self.source,
+                "started_at_epoch": started_at_epoch,
+                "source_started_at_epoch": source_started_at_epoch,
+                "source_completed_at_epoch": source_completed_at_epoch,
+                "requested_duration_seconds": self.duration_seconds,
+                "sent_frame_count": sent_frame_count,
+                "sent_audio_bytes": sent_audio_bytes,
+                "sent_audio_seconds": round(
+                    sent_audio_bytes / 2 / self.session_config.sample_rate,
+                    6,
+                ),
+                "publisher_log_path": "",
+                "ffmpeg_log_path": str(self.ffmpeg_log_path),
+            }
+        )
+        self._write_jsonl(self.events_path, events)
+        self.result_path.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")
+        if result["text"]:
+            self.transcript_text_path.write_text(result["text"] + "\n", encoding="utf-8")
+        result["transcript_text_path"] = str(self.transcript_text_path) if result["text"] else ""
+        return result
+
+    def _start_decoder(self, log_file: Any) -> subprocess.Popen[Any]:
+        command = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            self.source,
+        ]
+        if self.duration_seconds > 0:
+            command.extend(["-t", str(self.duration_seconds)])
+        command.extend(
+            [
+                "-vn",
+                "-f",
+                "s16le",
+                "-ar",
+                str(self.session_config.sample_rate),
+                "-ac",
+                "1",
+                "pipe:1",
+            ]
+        )
+        return subprocess.Popen(
+            command,
+            cwd=str(self.artifact_dir),
+            stdout=subprocess.PIPE,
+            stderr=log_file,
+            close_fds=True,
+            start_new_session=True,
+        )
+
+    def _pump_decoded_pcm(
+        self,
+        *,
+        session: TrueStreamingTransportSession,
+        events: List[Dict[str, Any]],
+        ffmpeg: subprocess.Popen[Any],
+        frame_bytes: int,
+    ) -> tuple[int, int]:
+        if ffmpeg.stdout is None:
+            raise RuntimeError("ffmpeg stdout pipe was not created")
+        fd = ffmpeg.stdout.fileno()
+        deadline = time.monotonic() + self.startup_timeout_seconds
+        target_bytes: Optional[int] = None
+        if self.duration_seconds > 0:
+            target_bytes = int(self.duration_seconds * self.session_config.sample_rate) * 2
+        buffer = b""
+        sent_frame_count = 0
+        sent_audio_bytes = 0
+        first_audio_seen = False
+        while target_bytes is None or sent_audio_bytes < target_bytes:
+            ready, _, _ = select.select([fd], [], [], 1.0)
+            if not ready:
+                if ffmpeg.poll() is not None:
+                    if sent_audio_bytes > 0:
+                        break
+                    raise RuntimeError(
+                        "ffmpeg exited before producing network media audio "
+                        f"(exit={ffmpeg.returncode}). {self._audio_failure_context()}"
+                    )
+                if not first_audio_seen and time.monotonic() > deadline:
+                    raise RuntimeError(
+                        f"timed out after {self.startup_timeout_seconds:.1f}s waiting for "
+                        f"{self.source_type} audio. {self._audio_failure_context()}"
+                    )
+                continue
+            chunk = os.read(fd, max(frame_bytes - len(buffer), 1))
+            if not chunk:
+                if sent_audio_bytes <= 0:
+                    raise RuntimeError(
+                        "network media audio pipe closed before any PCM was received. "
+                        f"{self._audio_failure_context()}"
+                    )
+                break
+            first_audio_seen = True
+            buffer += chunk
+            while len(buffer) >= frame_bytes and (
+                target_bytes is None or sent_audio_bytes < target_bytes
+            ):
+                frame = buffer[:frame_bytes]
+                buffer = buffer[frame_bytes:]
+                if target_bytes is not None:
+                    remaining = target_bytes - sent_audio_bytes
+                    if len(frame) > remaining:
+                        frame = frame[:remaining]
+                emitted = session.send_audio_frame(
+                    frame,
+                    source_event={
+                        "source_mode": f"{self.source_type}_ffmpeg_live_pcm",
+                        "stream_id": self.stream_id,
+                        "frame_index": sent_frame_count,
+                    },
+                )
+                self._append_events(events, emitted)
+                sent_frame_count += 1
+                sent_audio_bytes += len(frame)
+        return sent_frame_count, sent_audio_bytes
+
+    def _audio_failure_context(self) -> str:
+        log_tail = ""
+        if self.ffmpeg_log_path.exists():
+            log_tail = self.ffmpeg_log_path.read_text(errors="replace")[-1200:].strip()
+        return (
+            f"source={self.source!r}, stream_id={self.stream_id!r}, "
+            f"ffmpeg_log_path={str(self.ffmpeg_log_path)!r}, ffmpeg_log_tail={log_tail!r}"
+        )
+
+    _terminate_process = staticmethod(LivepeerVDONinjaDirectTrueStreamingRunner._terminate_process)
+    _append_event = staticmethod(LivepeerVDONinjaDirectTrueStreamingRunner._append_event)
+    _append_events = staticmethod(LivepeerVDONinjaDirectTrueStreamingRunner._append_events)
+    _write_jsonl = staticmethod(LivepeerVDONinjaDirectTrueStreamingRunner._write_jsonl)
+
+
 class LivepeerLocalAudioIngressTrueStreamingRunner:
     """Consume a localhost ingest session and forward it into the runner WebSocket."""
 
@@ -916,56 +1189,65 @@ class LivepeerLocalAudioIngressTrueStreamingRunner:
         source_started_at_epoch: Optional[float] = None
         source_completed_at_epoch: Optional[float] = None
 
-        with self.client.connect_session(
+        session_context = self.client.connect_session(
             session_id=self.session_config.session_id,
             language=self.session_config.language,
             preset=self.session_config.preset,
             max_speakers=self.session_config.max_speakers,
             sample_rate=self.session_config.sample_rate,
             frame_duration_seconds=self.session_config.frame_duration_seconds,
-        ) as session:
-            self._append_events(events, getattr(session, "events", []))
-            with self.ingest_client.connect_session(source=self.source) as ingest_session:
-                source_started_at_epoch = time.time()
-                self._append_event(
-                    events,
-                    {
-                        "event_type": "source.connected",
-                        "source_mode": "localhost_ingest_pcm",
-                        "session_id": self.session_config.session_id,
-                        "stream_id": self.ingest_info["session_id"],
-                        "source": self.source,
-                        "status_url": ingest_session.status_url,
-                        "consume_url": ingest_session.consume_url,
-                        "target_audio_sample_rate": self.session_config.sample_rate,
-                        "target_frame_duration_seconds": self.session_config.frame_duration_seconds,
-                        "started_at_epoch": source_started_at_epoch,
-                    },
-                )
-                sent_frame_count, sent_audio_bytes = self._pump_ingest_pcm(
-                    session=session,
-                    ingest_session=ingest_session,
-                    events=events,
-                    frame_bytes=frame_bytes,
-                )
-                source_completed_at_epoch = time.time()
-                self._append_event(
-                    events,
-                    {
-                        "event_type": "source.audio_finished",
-                        "source_mode": "localhost_ingest_pcm",
-                        "session_id": self.session_config.session_id,
-                        "stream_id": self.ingest_info["session_id"],
-                        "completed_at_epoch": source_completed_at_epoch,
-                        "sent_frame_count": sent_frame_count,
-                        "sent_audio_bytes": sent_audio_bytes,
-                        "sent_audio_seconds": round(
-                            sent_audio_bytes / 2 / self.session_config.sample_rate,
-                            6,
-                        ),
-                    },
-                )
-            self._append_events(events, session.finish())
+        )
+        session_events_appended = False
+        try:
+            with session_context as session:
+                self._append_events(events, getattr(session, "events", []))
+                session_events_appended = True
+                with self.ingest_client.connect_session(source=self.source) as ingest_session:
+                    source_started_at_epoch = time.time()
+                    self._append_event(
+                        events,
+                        {
+                            "event_type": "source.connected",
+                            "source_mode": "localhost_ingest_pcm",
+                            "session_id": self.session_config.session_id,
+                            "stream_id": self.ingest_info["session_id"],
+                            "source": self.source,
+                            "status_url": ingest_session.status_url,
+                            "consume_url": ingest_session.consume_url,
+                            "target_audio_sample_rate": self.session_config.sample_rate,
+                            "target_frame_duration_seconds": self.session_config.frame_duration_seconds,
+                            "started_at_epoch": source_started_at_epoch,
+                        },
+                    )
+                    sent_frame_count, sent_audio_bytes = self._pump_ingest_pcm(
+                        session=session,
+                        ingest_session=ingest_session,
+                        events=events,
+                        frame_bytes=frame_bytes,
+                    )
+                    source_completed_at_epoch = time.time()
+                    self._append_event(
+                        events,
+                        {
+                            "event_type": "source.audio_finished",
+                            "source_mode": "localhost_ingest_pcm",
+                            "session_id": self.session_config.session_id,
+                            "stream_id": self.ingest_info["session_id"],
+                            "completed_at_epoch": source_completed_at_epoch,
+                            "sent_frame_count": sent_frame_count,
+                            "sent_audio_bytes": sent_audio_bytes,
+                            "sent_audio_seconds": round(
+                                sent_audio_bytes / 2 / self.session_config.sample_rate,
+                                6,
+                            ),
+                        },
+                    )
+                self._append_events(events, session.finish())
+        except BaseException:
+            if not session_events_appended:
+                self._append_events(events, getattr(session_context, "events", []))
+            self._write_jsonl(self.events_path, events)
+            raise
 
         result = _true_streaming_result_payload(
             session_id=self.session_config.session_id,
@@ -1242,6 +1524,53 @@ def build_local_audio_ingest_true_streaming_runner(
     )
 
 
+def build_network_media_true_streaming_runner(
+    *,
+    source: str,
+    source_type: str,
+    runner_url: Optional[str],
+    output_dir: str,
+    duration_seconds: float,
+    startup_timeout_seconds: float,
+    session_id: str,
+    language: str,
+    preset: str,
+    max_speakers: int,
+    sample_rate: int,
+    frame_duration_seconds: float,
+    input_sample_rate: int,
+    input_channels: int,
+    client_cls: Any = NemoTrueStreamingWebSocketClient,
+    client_init_kwargs: Optional[Dict[str, Any]] = None,
+) -> LivepeerNetworkMediaTrueStreamingRunner:
+    artifact_dir = _network_media_artifact_dir(output_dir=output_dir, source=source)
+    config = LivepeerTrueStreamingSessionConfig(
+        session_id=session_id or LivepeerTrueStreamingSessionConfig().session_id,
+        language=language,
+        preset=preset,
+        max_speakers=max_speakers,
+        sample_rate=sample_rate,
+        frame_duration_seconds=frame_duration_seconds,
+        artifact_root=str(artifact_dir),
+    )
+    return LivepeerNetworkMediaTrueStreamingRunner(
+        source=source,
+        source_type=source_type,
+        client=_build_transport_client(
+            client_cls=client_cls,
+            base_url=runner_url,
+            client_init_kwargs=client_init_kwargs,
+            initial_receive_timeout_seconds=startup_timeout_seconds,
+        ),
+        session_config=config,
+        artifact_dir=artifact_dir,
+        duration_seconds=duration_seconds,
+        startup_timeout_seconds=startup_timeout_seconds,
+        input_sample_rate=input_sample_rate,
+        input_channels=input_channels,
+    )
+
+
 def _true_streaming_ws_url(
     base_url: str,
     *,
@@ -1286,6 +1615,14 @@ def _local_audio_ingest_artifact_dir(*, output_dir: str, source: str) -> Path:
     session_id = safe_file_prefix(parse_local_audio_ingest_source(source=source)["session_id"])
     timestamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     path = Path(output_dir) / f"local-ingest-{session_id}-{timestamp}"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _network_media_artifact_dir(*, output_dir: str, source: str) -> Path:
+    stream_id = safe_file_prefix(parse_network_media_stream_id(source))
+    timestamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    path = Path(output_dir) / f"network-media-{stream_id}-{timestamp}"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

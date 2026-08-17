@@ -25,6 +25,7 @@ DEFAULT_INGEST_OUTPUT_DIR = REPO_ROOT / "artifacts" / "rolling-ingest"
 MEDIA_SUFFIXES = {".webm", ".mkv", ".ts", ".mp4"}
 AUTO_VDO_SOURCE_TOKENS = {"", "*", "any", "auto"}
 DEFAULT_RASPBERRY_NINJA_PASSWORD = "someEncryptionKey123"
+NETWORK_MEDIA_SCHEMES = {"rtmp", "rtmps", "http", "https", "srt"}
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,22 @@ def parse_vdo_stream_id(source: str) -> str:
     if re.fullmatch(r"[A-Za-z0-9_.:-]+", source):
         return source
     raise ValueError(f"Could not find a VDO.Ninja stream id in {source!r}")
+
+
+def parse_network_media_stream_id(source: str) -> str:
+    """Return a stable stream id for RTMP/HLS/SRT-style network media URLs."""
+    source = source.strip()
+    if not source:
+        raise ValueError("source must contain a network media URL")
+    parsed = urlparse(source)
+    if parsed.scheme.lower() not in NETWORK_MEDIA_SCHEMES:
+        raise ValueError(f"Unsupported network media URL: {source!r}")
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if path_parts:
+        return path_parts[-1]
+    if parsed.netloc:
+        return parsed.netloc.split("@")[-1].split(":")[0]
+    raise ValueError(f"Could not derive a stream id from {source!r}")
 
 
 def is_auto_vdo_source(source: str) -> bool:
@@ -390,6 +407,74 @@ def extract_audio_to_wav(recording_path: str | Path, audio_path: str | Path) -> 
         str(audio_path),
     ]
     _run_checked(command)
+
+
+def record_network_media_segment(
+    *,
+    source: str,
+    output_dir: str | Path = DEFAULT_INGEST_OUTPUT_DIR,
+    duration_seconds: float = 30.0,
+    startup_seconds: float = 0.0,
+    allow_missing_audio: bool = False,
+    segment_index: int = 0,
+) -> RollingSegment:
+    """Record a bounded RTMP/HLS/SRT network media window using ffmpeg."""
+    if duration_seconds < 0:
+        raise ValueError("duration_seconds must not be negative")
+    if startup_seconds < 0:
+        raise ValueError("startup_seconds must not be negative")
+
+    stream_id = parse_network_media_stream_id(source)
+    target_dir = Path(output_dir).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = int(time.time())
+    record_prefix = f"{safe_file_prefix(stream_id)}_netseg{segment_index:04d}_{timestamp}"
+    recording_path = target_dir / f"{record_prefix}.mp4"
+    audio_path = target_dir / f"{record_prefix}.transcribe.wav"
+    log_path = target_dir / f"ffmpeg_network_media_{record_prefix}.log"
+    command = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+    ]
+    if startup_seconds:
+        command.extend(["-rw_timeout", str(int(startup_seconds * 1_000_000))])
+    command.extend(["-i", source])
+    if duration_seconds > 0:
+        command.extend(["-t", str(duration_seconds)])
+    command.extend(["-c", "copy", str(recording_path)])
+
+    started_at = time.time()
+    with log_path.open("w", encoding="utf-8") as log_file:
+        subprocess.run(
+            command,
+            check=True,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    completed_at = time.time()
+
+    try:
+        extract_audio_to_wav(recording_path=recording_path, audio_path=audio_path)
+        audio_duration = probe_media_duration_seconds(audio_path)
+    except subprocess.CalledProcessError:
+        if not allow_missing_audio:
+            raise
+        audio_duration = 0.0
+    return RollingSegment(
+        index=segment_index,
+        stream_id=stream_id,
+        recording_path=recording_path,
+        audio_path=audio_path,
+        log_path=log_path,
+        started_at_epoch=started_at,
+        completed_at_epoch=completed_at,
+        requested_duration_seconds=duration_seconds,
+        audio_duration_seconds=audio_duration,
+    )
 
 
 def _raspberry_env() -> Dict[str, str]:

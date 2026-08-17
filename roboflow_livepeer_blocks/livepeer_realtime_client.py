@@ -190,6 +190,135 @@ def _append_path(base_url: str, path_or_url: str) -> str:
     return f"{base_url.rstrip('/')}/{path_or_url.lstrip('/')}"
 
 
+def _redact_handshake_headers(headers: Dict[str, str]) -> Dict[str, str]:
+    redacted: Dict[str, str] = {}
+    for key, value in headers.items():
+        if key.lower() == "livepeer-payment":
+            redacted[key] = "[redacted]" if value else ""
+        else:
+            redacted[key] = value
+    return redacted
+
+
+def _handshake_request_diagnostics(headers: Dict[str, str]) -> Dict[str, Any]:
+    return {
+        "header_value_lengths": {key: len(value) for key, value in headers.items()},
+        "header_value_has_newline": {
+            key: ("\n" in value or "\r" in value) for key, value in headers.items()
+        },
+    }
+
+
+def _websocket_runtime_diagnostics(connect: Any) -> Dict[str, Any]:
+    proxy_env_names = sorted(
+        key
+        for key in os.environ
+        if "PROXY" in key.upper()
+        or key
+        in {
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "PYTHONHTTPSVERIFY",
+        }
+    )
+    details: Dict[str, Any] = {
+        "python_version": sys.version.split()[0],
+        "openssl_version": ssl.OPENSSL_VERSION,
+        "proxy_env_names": proxy_env_names,
+        "websocket_connect_module": getattr(connect, "__module__", ""),
+        "websocket_connect_name": getattr(connect, "__name__", type(connect).__name__),
+    }
+    try:
+        import websockets
+
+        details["websockets_version"] = str(getattr(websockets, "__version__", ""))
+    except Exception:
+        details["websockets_version"] = ""
+    return details
+
+
+def _header_items(headers: Any) -> Iterable[tuple[str, str]]:
+    if headers is None:
+        return []
+    if hasattr(headers, "raw_items"):
+        try:
+            return [(str(key), str(value)) for key, value in headers.raw_items()]
+        except Exception:
+            return []
+    if hasattr(headers, "items"):
+        try:
+            return [(str(key), str(value)) for key, value in headers.items()]
+        except Exception:
+            return []
+    return []
+
+
+def _handshake_response_diagnostics(error: BaseException) -> Dict[str, Any]:
+    details: Dict[str, Any] = {}
+    response = getattr(error, "response", None)
+    status = None
+    for source in (response, error):
+        if source is None:
+            continue
+        for attr in ("status_code", "status"):
+            value = getattr(source, attr, None)
+            if value is not None:
+                status = value
+                break
+        if status is not None:
+            break
+    if status is not None:
+        try:
+            details["broker_http_status"] = int(status)
+        except (TypeError, ValueError):
+            details["broker_http_status"] = str(status)
+
+    response_headers: Dict[str, str] = {}
+    for source in (response, error):
+        if source is None:
+            continue
+        for key, value in _header_items(getattr(source, "headers", None)):
+            if key.lower().startswith("livepeer-"):
+                response_headers[key] = value
+    if response_headers:
+        details["broker_response_headers"] = response_headers
+    return details
+
+
+def _handshake_failure_event(
+    *,
+    broker_url: str,
+    websocket_url: str,
+    headers: Dict[str, str],
+    error: BaseException,
+) -> Dict[str, Any]:
+    event = {
+        "event_type": "livepeer.realtime.websocket.handshake.failed",
+        "broker_url": broker_url,
+        "websocket_url": websocket_url,
+        "headers": _redact_handshake_headers(headers),
+        "header_names": sorted(headers.keys()),
+        "error_type": type(error).__name__,
+        "error": str(error),
+    }
+    event.update(_handshake_request_diagnostics(headers))
+    event.update(_handshake_response_diagnostics(error))
+    return event
+
+
+def _handshake_runtime_error(event: Dict[str, Any]) -> RuntimeError:
+    parts = ["Livepeer realtime websocket handshake failed"]
+    if "broker_http_status" in event:
+        parts.append(f"broker_http_status={event['broker_http_status']}")
+    for key, value in sorted(event.get("broker_response_headers", {}).items()):
+        parts.append(f"{key}={value}")
+    if event.get("error"):
+        parts.append(f"error={event['error']}")
+    return RuntimeError("; ".join(parts))
+
+
 def _work_units_from_events(
     *,
     events: List[Dict[str, Any]],
