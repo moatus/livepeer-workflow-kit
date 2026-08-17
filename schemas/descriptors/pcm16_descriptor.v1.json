@@ -1,0 +1,65 @@
+{
+  "additionalProperties": true,
+  "description": "``livepeer.pcm16_descriptor.v1`` \u2014 a normalized PCM16 audio stream descriptor.",
+  "properties": {
+    "channels": {
+      "default": 1,
+      "title": "Channels",
+      "type": "integer"
+    },
+    "descriptor_id": {
+      "title": "Descriptor Id",
+      "type": "string"
+    },
+    "frame_duration_seconds": {
+      "default": 0.08,
+      "title": "Frame Duration Seconds",
+      "type": "number"
+    },
+    "sample_rate": {
+      "default": 16000,
+      "title": "Sample Rate",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": "livepeer.pcm16_descriptor.v1",
+      "default": "livepeer.pcm16_descriptor.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "source_descriptor_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Descriptor Id"
+    },
+    "uri": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Uri"
+    }
+  },
+  "required": [
+    "descriptor_id",
+    "session_id"
+  ],
+  "title": "PCM16Descriptor",
+  "type": "object"
+}

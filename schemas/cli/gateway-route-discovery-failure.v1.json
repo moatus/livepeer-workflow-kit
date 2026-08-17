@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "livepeer.gateway_sdk_primary.route_discovery_failure.v1",
+  "title": "Gateway SDK read-only route discovery failure",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "producer",
+    "failure_code",
+    "failure_stage",
+    "logical_discovery_invocations",
+    "http_request_count",
+    "candidate_count_total",
+    "candidate_count_exact_application",
+    "candidate_count_eligible",
+    "candidate_count_projected",
+    "rejected_reason_counts",
+    "observed_application_sha256",
+    "normalized_execution_modes",
+    "tied_cheapest_count",
+    "cheapest_unique",
+    "candidate_identity_hashes",
+    "selection_performed",
+    "application_request_performed",
+    "payment_operation_performed",
+    "cursor_next_calls",
+    "call_runner_calls"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "livepeer.gateway_sdk_primary.route_discovery_failure.v1"
+    },
+    "producer": {
+      "const": "livepeer.cli.v1 doctor gateway_sdk"
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "failure_code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,95}$"
+    },
+    "failure_stage": {
+      "enum": [
+        "configuration",
+        "runner_selector",
+        "candidate_filter",
+        "candidate_projection",
+        "price_comparison",
+        "artifact_write"
+      ]
+    },
+    "logical_discovery_invocations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "http_request_count": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "candidate_count_total": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "candidate_count_exact_application": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "candidate_count_eligible": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "candidate_count_projected": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rejected_reason_counts": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,95}$"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "observed_application_sha256": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "reviewed_application": {
+      "const": "vllm/qwen3-coder-30b"
+    },
+    "normalized_execution_modes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["single_shot", "reserved_session"]
+      }
+    },
+    "price_dimension_set": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["currency", "unit"],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,31}$"
+          },
+          "unit": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,31}$"
+          }
+        }
+      }
+    },
+    "tied_cheapest_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cheapest_unique": {
+      "type": "boolean"
+    },
+    "candidate_identity_hashes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate_identity_hash",
+          "orchestrator_identity_hash",
+          "runner_identity_hash"
+        ],
+        "properties": {
+          "candidate_identity_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "orchestrator_identity_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "runner_identity_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "selection_performed": {
+      "const": false
+    },
+    "application_request_performed": {
+      "const": false
+    },
+    "payment_operation_performed": {
+      "const": false
+    },
+    "cursor_next_calls": {
+      "const": 0
+    },
+    "call_runner_calls": {
+      "const": 0
+    }
+  }
+}

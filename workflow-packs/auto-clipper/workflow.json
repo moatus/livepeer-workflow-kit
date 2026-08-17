@@ -1,0 +1,72 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowImage",
+      "name": "image"
+    },
+    {
+      "type": "WorkflowVideoMetadata",
+      "name": "video_metadata"
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "session_id",
+      "default_value": ""
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "output_dir",
+      "default_value": ""
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "provider",
+      "default_value": "endpoint"
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1",
+      "name": "clip_context",
+      "image": "$inputs.image",
+      "session_id": "$inputs.session_id",
+      "output_dir": "$inputs.output_dir",
+      "analysis_mode": "image_understanding",
+      "max_total_units": 1,
+      "provider": "$inputs.provider"
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "visual_result",
+      "selector": "$steps.clip_context.result"
+    },
+    {
+      "type": "JsonField",
+      "name": "visual_events",
+      "selector": "$steps.clip_context.events"
+    },
+    {
+      "type": "JsonField",
+      "name": "visual_artifacts",
+      "selector": "$steps.clip_context.artifacts"
+    },
+    {
+      "type": "JsonField",
+      "name": "usage",
+      "selector": "$steps.clip_context.usage"
+    },
+    {
+      "type": "JsonField",
+      "name": "visual_status",
+      "selector": "$steps.clip_context.status"
+    },
+    {
+      "type": "JsonField",
+      "name": "video_metadata",
+      "selector": "$inputs.video_metadata"
+    }
+  ]
+}

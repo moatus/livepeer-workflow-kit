@@ -1,0 +1,1014 @@
+"""Searchable capability manifest assembled from endpoint and local discovery.
+
+The registry is deliberately provider-neutral.  Cloudspe/LOC capability
+responses and local ``runners.toml`` bindings are normalized into the same
+records, preserving provider-specific metadata under ``metadata`` instead of
+discarding offerings the product does not yet have a convenience helper for.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple, Union
+
+from ..resources import asset_path
+from .discovery import DEFAULT_RUNNERS_TOML, CapabilityBroker
+from .text_completion import TEXT_COMPLETION_TASK, text_completion_discovery_view
+
+CAPABILITY_MANIFEST_SCHEMA_VERSION = "livepeer.capability_manifest.v1"
+CAPABILITY_MERGE_POLICY = {
+    "identity": ["capability", "offering", "api_profile_id"],
+    "sets": [
+        "tasks",
+        "features",
+        "transports",
+        "providers",
+        "sources",
+    ],
+    "scalar_precedence": "first_non_empty",
+    "configured": "logical_or",
+    "metadata_conflicts": "later_source_wins",
+    "conflict_audit": "field_path_sources_policy_redacted_values",
+    "source_order": [
+        "foundation",
+        "loc",
+        "runners.toml",
+        "local_manifest",
+        "roboflow_blocks",
+    ],
+}
+
+_SECRET_FIELD_NAMES = {
+    "authorization",
+    "credential",
+    "credentials",
+    "password",
+    "payment_envelope",
+    "secret",
+    "secrets",
+    "private_key",
+    "api_key",
+    "access_token",
+    "refresh_token",
+    "session_token",
+    "bearer_token",
+    "gateway_token",
+    "composite_token",
+    "livepeer_gateway_token",
+    "signer_header",
+    "signer_headers",
+    "signer_headers_json",
+    "discovery_header",
+    "discovery_headers",
+    "discovery_headers_json",
+    "payment_header",
+    "payment_headers",
+}
+_RUNNER_APP_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
+_SOURCE_PRIORITY = {
+    source: index
+    for index, source in enumerate(CAPABILITY_MERGE_POLICY["source_order"])
+}
+
+
+def _unique(values: Iterable[str]) -> Tuple[str, ...]:
+    seen: set[str] = set()
+    result = []
+    for raw in values:
+        value = str(raw or "").strip()
+        if value and value not in seen:
+            seen.add(value)
+            result.append(value)
+    return tuple(result)
+
+
+def _search_token(value: str) -> str:
+    return str(value or "").strip().lower().replace("_", "-").replace(".", "-")
+
+
+def _collect_strings(value: Any) -> Tuple[str, ...]:
+    strings: list[str] = []
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, Mapping):
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple, set)):
+            stack.extend(current)
+        elif isinstance(current, str):
+            strings.append(current)
+    return _unique(strings)
+
+
+def _transport_for_mode(mode: str) -> str:
+    normalized = str(mode or "").lower()
+    if normalized.startswith("ws-") or "websocket" in normalized:
+        return "websocket"
+    if "multipart" in normalized:
+        return "http-multipart"
+    if "sse" in normalized:
+        return "sse"
+    if "trickle" in normalized:
+        return "trickle"
+    if normalized.startswith("http"):
+        return "http-json"
+    return normalized
+
+
+def _derive_tasks(
+    *,
+    capability: str,
+    offering: str,
+    interaction_mode: str,
+    extra: Mapping[str, Any],
+    declared_task: str = "",
+) -> Tuple[str, ...]:
+    """Derive broad product task tags without filtering unknown offerings."""
+
+    haystack = " ".join(
+        (
+            capability,
+            offering,
+            interaction_mode,
+            declared_task,
+            " ".join(_collect_strings(extra)),
+        )
+    ).lower()
+    tasks: list[str] = []
+    if declared_task:
+        tasks.append(declared_task)
+    if "audio-transcription" in haystack or "transcrib" in haystack or "whisper" in haystack:
+        tasks.extend(("transcribe", "transcription"))
+        if "ws-" in interaction_mode.lower() or "stream" in haystack or "realtime" in haystack:
+            tasks.append("stream-transcribe")
+    image_generation = (
+        "image-generation" in haystack
+        or "images-generation" in haystack
+        or "text-to-image" in haystack
+        or "flux" in haystack
+    )
+    image_understanding = (
+        "vision" in haystack
+        or "florence" in haystack
+        or "screen-understanding" in haystack
+        or "image-understanding" in haystack
+        or "image-analysis" in haystack
+        or "image-to-text" in haystack
+        or (
+            ("image" in haystack or "multimodal" in haystack)
+            and any(
+                marker in haystack
+                for marker in ("analyze", "caption", "ocr", "understanding")
+            )
+        )
+    )
+    if image_understanding and not image_generation:
+        tasks.extend(("vision", "analyze-image"))
+    if "detect" in haystack or "object" in haystack or "rf-detr" in haystack:
+        tasks.append("detect")
+    if "session" in haystack or "live-runner" in haystack:
+        tasks.append("session")
+    if "text-to-speech" in haystack or "tts" in haystack or "kokoro" in haystack:
+        tasks.append("text-to-speech")
+    if image_generation:
+        tasks.append("generate-image")
+    if "chat-completion" in haystack:
+        tasks.extend(("chat", TEXT_COMPLETION_TASK))
+    if "embedding" in haystack:
+        tasks.append("embed")
+    if "transcode" in haystack:
+        tasks.append("transcode")
+    return _unique(tasks)
+
+
+def _runner_app_from_loc(
+    *,
+    extra: Mapping[str, Any],
+    offering: Mapping[str, Any],
+) -> tuple[str, str]:
+    candidates = (
+        ("extra.runner_app", extra.get("runner_app")),
+        ("extra.app", extra.get("app")),
+        ("offering.runner_app", offering.get("runner_app")),
+        ("extra.provider", extra.get("provider")),
+    )
+    for source, raw in candidates:
+        value = str(raw or "").strip()
+        if value and _RUNNER_APP_PATTERN.fullmatch(value):
+            return value, source
+    return "", ""
+
+
+@dataclass(frozen=True)
+class CapabilityManifestEntry:
+    """One normalized capability/offering record in the shared manifest."""
+
+    capability: str
+    offering: str
+    tasks: Tuple[str, ...] = ()
+    features: Tuple[str, ...] = ()
+    transports: Tuple[str, ...] = ()
+    providers: Tuple[str, ...] = ()
+    sources: Tuple[str, ...] = ()
+    endpoint: str = ""
+    runner_app: str = ""
+    work_unit: str = ""
+    price_per_work_unit_wei: str = ""
+    version: str = ""
+    configured: bool = True
+    provider_availability: Mapping[str, bool] = field(default_factory=dict)
+    api_profile_id: str = ""
+    session_type: str = ""
+    access_paths: Tuple[Mapping[str, Any], ...] = ()
+    availability: Mapping[str, Any] = field(default_factory=dict)
+    guide: Mapping[str, Any] = field(default_factory=dict)
+    provenance: Mapping[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+    conflicts: Tuple[Mapping[str, Any], ...] = ()
+
+    @property
+    def id(self) -> str:
+        return f"{self.capability}/{self.offering}"
+
+    def to_dict(
+        self, *, observation_now_utc: Any = None
+    ) -> Dict[str, Any]:
+        result = {
+            "capability": self.capability,
+            "offering": self.offering,
+            "tasks": list(self.tasks),
+            "features": list(self.features),
+            "transports": list(self.transports),
+            "providers": list(self.providers),
+            "sources": list(self.sources),
+            "endpoint": self.endpoint,
+            "runner_app": self.runner_app,
+            "work_unit": self.work_unit,
+            "price_per_work_unit_wei": self.price_per_work_unit_wei,
+            "version": self.version,
+            "configured": self.configured,
+            "provider_availability": dict(self.provider_availability),
+            "api_profile_id": self.api_profile_id,
+            "session_type": self.session_type,
+            "access_paths": _redact_secrets(
+                [dict(item) for item in self.access_paths]
+            ),
+            "availability": dict(self.availability),
+            "guide": dict(self.guide),
+            "provenance": _redact_secrets(self.provenance),
+            "metadata": _redact_secrets(self.metadata),
+            "conflicts": [dict(conflict) for conflict in self.conflicts],
+        }
+        result.update(
+            text_completion_discovery_view(self, now_utc=observation_now_utc)
+        )
+        return result
+
+
+class CapabilityRegistry:
+    """Merged, deterministic, searchable capability manifest."""
+
+    def __init__(
+        self,
+        entries: Iterable[CapabilityManifestEntry] = (),
+        *,
+        discovery: Optional[Mapping[str, Any]] = None,
+    ) -> None:
+        indexed_entries = list(enumerate(entries))
+        indexed_entries.sort(
+            key=lambda item: (
+                min(
+                    (
+                        _SOURCE_PRIORITY.get(source, len(_SOURCE_PRIORITY))
+                        for source in item[1].sources
+                    ),
+                    default=len(_SOURCE_PRIORITY),
+                ),
+                item[0],
+            )
+        )
+        merged: Dict[tuple[str, str, str], CapabilityManifestEntry] = {}
+        order: list[tuple[str, str, str]] = []
+        for _, entry in indexed_entries:
+            key = (entry.capability, entry.offering, entry.api_profile_id)
+            if key not in merged:
+                merged[key] = entry
+                order.append(key)
+            else:
+                merged[key] = self._merge_entry(merged[key], entry)
+        self._entries = tuple(merged[key] for key in order)
+        self._discovery = dict(discovery or {})
+
+    @staticmethod
+    def _merge_entry(
+        left: CapabilityManifestEntry,
+        right: CapabilityManifestEntry,
+    ) -> CapabilityManifestEntry:
+        conflicts: list[Mapping[str, Any]] = [*left.conflicts, *right.conflicts]
+        metadata = _merge_metadata(
+            left.metadata,
+            right.metadata,
+            path="metadata",
+            left_sources=left.sources,
+            right_sources=right.sources,
+            conflicts=conflicts,
+        )
+        provider_availability = dict(left.provider_availability)
+        for provider, available in right.provider_availability.items():
+            provider_availability[provider] = (
+                provider_availability.get(provider, False) or bool(available)
+            )
+        scalar_fields = (
+            "endpoint",
+            "runner_app",
+            "work_unit",
+            "price_per_work_unit_wei",
+            "version",
+            "api_profile_id",
+            "session_type",
+        )
+        for name in scalar_fields:
+            left_value = getattr(left, name)
+            right_value = getattr(right, name)
+            if left_value and right_value and left_value != right_value:
+                conflicts.append(
+                    _conflict_record(
+                        path=name,
+                        left_value=left_value,
+                        right_value=right_value,
+                        left_sources=left.sources,
+                        right_sources=right.sources,
+                        policy="first_non_empty",
+                        chosen_sources=left.sources,
+                    )
+                )
+        return replace(
+            left,
+            tasks=_unique((*left.tasks, *right.tasks)),
+            features=_unique((*left.features, *right.features)),
+            transports=_unique((*left.transports, *right.transports)),
+            providers=_unique((*left.providers, *right.providers)),
+            sources=_unique((*left.sources, *right.sources)),
+            endpoint=left.endpoint or right.endpoint,
+            runner_app=left.runner_app or right.runner_app,
+            work_unit=left.work_unit or right.work_unit,
+            price_per_work_unit_wei=(
+                left.price_per_work_unit_wei or right.price_per_work_unit_wei
+            ),
+            version=left.version or right.version,
+            api_profile_id=left.api_profile_id or right.api_profile_id,
+            session_type=left.session_type or right.session_type,
+            access_paths=tuple((*left.access_paths, *right.access_paths)),
+            availability=left.availability or right.availability,
+            guide=left.guide or right.guide,
+            provenance=_merge_metadata(
+                left.provenance,
+                right.provenance,
+                path="provenance",
+                left_sources=left.sources,
+                right_sources=right.sources,
+                conflicts=conflicts,
+            ),
+            configured=left.configured or right.configured,
+            provider_availability=provider_availability,
+            metadata=metadata,
+            conflicts=tuple(conflicts),
+        )
+
+    @property
+    def entries(self) -> Tuple[CapabilityManifestEntry, ...]:
+        return self._entries
+
+    @property
+    def discovery(self) -> Mapping[str, Any]:
+        return dict(self._discovery)
+
+    def to_manifest(self) -> Dict[str, Any]:
+        source_counts: Dict[str, int] = {}
+        for entry in self._entries:
+            for source in entry.sources:
+                source_counts[source] = source_counts.get(source, 0) + 1
+        return {
+            "schema_version": CAPABILITY_MANIFEST_SCHEMA_VERSION,
+            "merge_policy": dict(CAPABILITY_MERGE_POLICY),
+            "source_counts": source_counts,
+            "discovery": _redact_secrets(self._discovery),
+            "items": [entry.to_dict() for entry in self._entries],
+        }
+
+    def search(
+        self,
+        *,
+        task: Optional[str] = None,
+        feature: Optional[str] = None,
+        transport: Optional[str] = None,
+        provider: Optional[str] = None,
+        capability: Optional[str] = None,
+        offering: Optional[str] = None,
+        configured_only: bool = False,
+    ) -> list[CapabilityManifestEntry]:
+        def contains(values: Sequence[str], wanted: Optional[str]) -> bool:
+            if not wanted:
+                return True
+            needle = _search_token(wanted)
+            return any(
+                needle == _search_token(value) or needle in _search_token(value)
+                for value in values
+            )
+
+        matches = []
+        for entry in self._entries:
+            if configured_only:
+                if provider:
+                    if not entry.provider_availability.get(provider, False):
+                        continue
+                elif not entry.configured:
+                    continue
+            if capability and entry.capability != capability:
+                continue
+            if offering and entry.offering != offering:
+                continue
+            if not contains(entry.tasks, task):
+                continue
+            if not contains((*entry.features, *entry.tasks), feature):
+                continue
+            if not contains(entry.transports, transport):
+                continue
+            if not contains(entry.providers, provider):
+                continue
+            matches.append(entry)
+        return matches
+
+    def require(
+        self,
+        *,
+        task: Optional[str] = None,
+        provider: Optional[str] = None,
+        capability: Optional[str] = None,
+        offering: Optional[str] = None,
+        transport: Optional[str] = None,
+    ) -> CapabilityManifestEntry:
+        matches = self.search(
+            task=task,
+            provider=provider,
+            capability=capability,
+            offering=offering,
+            transport=transport,
+            configured_only=True,
+        )
+        if not matches:
+            requested = {
+                "task": task,
+                "provider": provider,
+                "capability": capability,
+                "offering": offering,
+                "transport": transport,
+            }
+            raise LookupError(f"no configured capability matches {requested}")
+        return matches[0]
+
+    @classmethod
+    def from_loc(
+        cls,
+        raw: Mapping[str, Any],
+        *,
+        endpoint_configured: bool = False,
+        gateway_configured: bool = False,
+    ) -> "CapabilityRegistry":
+        entries: list[CapabilityManifestEntry] = []
+        items = raw.get("items", [])
+        if not isinstance(items, list):
+            items = []
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            capability = str(item.get("name") or item.get("capability") or "")
+            offerings = item.get("offerings", [])
+            if not capability or not isinstance(offerings, list):
+                continue
+            for offering_raw in offerings:
+                if not isinstance(offering_raw, Mapping):
+                    continue
+                offering = str(offering_raw.get("id") or offering_raw.get("offering") or "")
+                if not offering:
+                    continue
+                extra = offering_raw.get("extra")
+                extra = dict(extra) if isinstance(extra, Mapping) else {}
+                interaction_mode = str(
+                    extra.get("interaction_mode")
+                    or offering_raw.get("interaction_mode")
+                    or ""
+                )
+                tasks = _derive_tasks(
+                    capability=capability,
+                    offering=offering,
+                    interaction_mode=interaction_mode,
+                    extra=extra,
+                )
+                features = _unique(
+                    (
+                        capability,
+                        offering,
+                        interaction_mode,
+                        *_collect_strings(extra),
+                    )
+                )
+                runner_app, runner_app_source = _runner_app_from_loc(
+                    extra=extra,
+                    offering=offering_raw,
+                )
+                entries.append(
+                    CapabilityManifestEntry(
+                        capability=capability,
+                        offering=offering,
+                        tasks=tasks,
+                        features=features,
+                        transports=_unique((_transport_for_mode(interaction_mode),)),
+                        providers=(
+                            ("endpoint", "gateway_sdk")
+                            if runner_app
+                            else ("endpoint",)
+                        ),
+                        sources=("loc",),
+                        runner_app=runner_app,
+                        work_unit=str(
+                            offering_raw.get("work_unit")
+                            or item.get("work_unit")
+                            or ""
+                        ),
+                        price_per_work_unit_wei=str(
+                            offering_raw.get("price_per_work_unit_wei") or ""
+                        ),
+                        configured=bool(
+                            endpoint_configured
+                            or (runner_app and gateway_configured)
+                        ),
+                        provider_availability={
+                            "endpoint": bool(endpoint_configured),
+                            **(
+                                {"gateway_sdk": bool(gateway_configured)}
+                                if runner_app
+                                else {}
+                            ),
+                        },
+                        metadata={
+                            "interaction_mode": interaction_mode,
+                            "auth": {"type": "x-api-key"},
+                            "runner_app_source": runner_app_source,
+                            "extra": extra,
+                        },
+                    )
+                )
+        return cls(entries)
+
+    @classmethod
+    def from_broker(cls, broker: CapabilityBroker) -> "CapabilityRegistry":
+        entries: list[CapabilityManifestEntry] = []
+        for task in broker.tasks():
+            binding = broker.resolve(task)
+            raw = broker.capabilities.get(task)
+            raw = dict(raw) if isinstance(raw, Mapping) else {}
+            capability = str(binding.capability or task)
+            offering = str(binding.offering or raw.get("model") or task)
+            extra = {
+                key: value
+                for key, value in raw.items()
+                if key
+                not in {
+                    "url",
+                    "health_url",
+                    "readiness_url",
+                    "ws_path",
+                    "analyze_path",
+                }
+            }
+            tasks = _derive_tasks(
+                capability=capability,
+                offering=offering,
+                interaction_mode=binding.transport,
+                extra=extra,
+                declared_task=task,
+            )
+            entries.append(
+                CapabilityManifestEntry(
+                    capability=capability,
+                    offering=offering,
+                    tasks=tasks,
+                    features=_unique((task, capability, offering, *_collect_strings(extra))),
+                    transports=_unique((binding.transport,)),
+                    providers=("runner",),
+                    sources=("runners.toml",),
+                    endpoint=binding.url,
+                    runner_app=str(raw.get("runner_app") or raw.get("app") or ""),
+                    work_unit=str(raw.get("work_unit") or ""),
+                    price_per_work_unit_wei=str(
+                        raw.get("price_per_work_unit_wei") or ""
+                    ),
+                    version=binding.version,
+                    configured=binding.configured,
+                    provider_availability={"runner": binding.configured},
+                    metadata={
+                        "task": task,
+                        "health_url": binding.health_url,
+                        "readiness_url": binding.readiness_url,
+                        "ws_path": binding.ws_path,
+                        "analyze_path": binding.analyze_path,
+                        "optional": binding.optional,
+                    },
+                )
+            )
+        return cls(entries)
+
+    @classmethod
+    def from_local_manifests(
+        cls,
+        root: Union[str, Path],
+        *,
+        environ: Optional[Mapping[str, str]] = None,
+        gateway_configured: Optional[bool] = None,
+    ) -> "CapabilityRegistry":
+        """Load packaged, reviewed capability metadata without secret values."""
+
+        env = os.environ if environ is None else environ
+        entries: list[CapabilityManifestEntry] = []
+        manifest_root = Path(root)
+        if not manifest_root.is_dir():
+            return cls()
+        for path in sorted(manifest_root.glob("*.json")):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError(f"invalid local capability manifest {path}") from exc
+            if not isinstance(raw, Mapping):
+                raise ValueError(f"local capability manifest {path} must be an object")
+            if raw.get("schema_version") != "livepeer.capability_metadata.v1":
+                raise ValueError(
+                    f"local capability manifest {path} has unsupported schema_version"
+                )
+            task = str(raw.get("task") or "").strip()
+            profile = str(raw.get("api_profile_id") or "").strip()
+            if not task or not profile:
+                raise ValueError(
+                    f"local capability manifest {path} requires task and api_profile_id"
+                )
+            capability = str(raw.get("capability_id") or task).strip()
+            offering = str(raw.get("offering_id") or task).strip()
+            readiness = raw.get("readiness")
+            readiness = readiness if isinstance(readiness, Mapping) else {}
+            auth = raw.get("auth")
+            auth = auth if isinstance(auth, Mapping) else {}
+            endpoint = raw.get("endpoint")
+            endpoint = endpoint if isinstance(endpoint, Mapping) else {}
+            provider = str(readiness.get("mode") or "").strip()
+            providers = (provider,) if provider in {"endpoint", "gateway_sdk"} else ()
+            credential_env = str(auth.get("credential_env") or "").strip()
+            provider_ready = bool(credential_env and env.get(credential_env))
+            if provider == "gateway_sdk":
+                if gateway_configured is None:
+                    from .gateway_sdk import gateway_sdk_configured as configured
+
+                    provider_ready = configured(env)
+                else:
+                    provider_ready = bool(gateway_configured)
+            dry_run_ready = readiness.get("dry_run_without_credentials") is True
+            provider_availability = (
+                {provider: provider_ready} if providers else {}
+            )
+            access_paths: tuple[Mapping[str, Any], ...] = ()
+            endpoint_url = ""
+            if provider == "endpoint":
+                endpoint_url = str(endpoint.get("default_base_url") or "").strip()
+                access_paths = (
+                    {
+                        "type": "endpoint",
+                        "authentication": str(auth.get("type") or "none"),
+                        "paymentHandling": "external_service",
+                        "configuration": {
+                            "base_url": endpoint_url,
+                            "base_url_env": str(
+                                endpoint.get("base_url_env") or ""
+                            ),
+                            "required_envs": (
+                                [credential_env] if credential_env else []
+                            ),
+                        },
+                    },
+                )
+            elif provider == "gateway_sdk":
+                access_paths = (
+                    {
+                        "type": "gateway_sdk",
+                        "authentication": "sdk_composite_or_decomposed",
+                        "paymentHandling": "livepeer_gateway_sdk",
+                        "configuration": {
+                            "required_envs": [
+                                "LIVEPEER_GATEWAY_TOKEN",
+                                "LIVEPEER_GATEWAY_SIGNER_URL",
+                                "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON",
+                            ]
+                        },
+                    },
+                )
+            gateway_metadata = raw.get("gateway_sdk")
+            gateway_metadata = (
+                dict(gateway_metadata)
+                if isinstance(gateway_metadata, Mapping)
+                else {}
+            )
+            entries.append(
+                CapabilityManifestEntry(
+                    capability=capability,
+                    offering=offering,
+                    tasks=(task,),
+                    features=_unique(raw.get("features") or ()),
+                    transports=_unique(raw.get("transports") or ()),
+                    providers=providers,
+                    sources=("local_manifest",),
+                    endpoint=endpoint_url,
+                    runner_app=str(gateway_metadata.get("application") or ""),
+                    work_unit=str(
+                        gateway_metadata.get("expected_price_unit")
+                        or gateway_metadata.get("price_unit")
+                        or ""
+                    ),
+                    version=str(raw.get("version") or ""),
+                    configured=dry_run_ready or provider_ready or not providers,
+                    provider_availability=provider_availability,
+                    api_profile_id=profile,
+                    access_paths=access_paths,
+                    provenance={
+                        "manifest": path.name,
+                        "sources": list(raw.get("sources") or ()),
+                        "curation": dict(raw.get("provenance") or {}),
+                    },
+                    metadata={
+                        "title": str(raw.get("title") or ""),
+                        "description": str(raw.get("description") or ""),
+                        "block_type": str(raw.get("block_type") or ""),
+                        "provider_neutral": raw.get("provider_neutral"),
+                        "dry_run_without_credentials": dry_run_ready,
+                        "endpoint_authority": str(
+                            readiness.get("endpoint_authority") or ""
+                        ),
+                        "required_envs": (
+                            [credential_env] if credential_env else []
+                        ),
+                        "approval_policy": dict(raw.get("approval_policy") or {}),
+                        "authentication_type": str(auth.get("type") or ""),
+                        **(
+                            {"gateway_sdk": gateway_metadata}
+                            if gateway_metadata
+                            else {}
+                        ),
+                    },
+                )
+            )
+        return cls(entries)
+
+    @classmethod
+    def from_registered_blocks(cls) -> "CapabilityRegistry":
+        """Normalize capability metadata declared by installed Roboflow blocks."""
+
+        try:
+            from roboflow_livepeer_blocks import load_blocks
+        except ModuleNotFoundError:
+            return cls()
+        entries: list[CapabilityManifestEntry] = []
+        for block in load_blocks():
+            manifest = block.get_manifest()
+            extra = dict(manifest.model_config.get("json_schema_extra") or {})
+            capability_meta = extra.get("capability")
+            if not isinstance(capability_meta, Mapping):
+                continue
+            task = str(capability_meta.get("task") or "").strip()
+            profile = str(
+                capability_meta.get("api_profile")
+                or capability_meta.get("api_profile_id")
+                or ""
+            ).strip()
+            if not task or not profile:
+                continue
+            type_schema = manifest.model_json_schema().get("properties", {}).get(
+                "type", {}
+            )
+            literals = [
+                str(value)
+                for value in (
+                    *type_schema.get("enum", ()),
+                    *(
+                        (type_schema["const"],)
+                        if isinstance(type_schema.get("const"), str)
+                        else ()
+                    ),
+                )
+                if isinstance(value, str)
+            ]
+            block_type = next(
+                (value for value in literals if "@v" in value),
+                literals[0] if literals else block.__name__,
+            )
+            offering = str(capability_meta.get("offering") or task).strip()
+            entries.append(
+                CapabilityManifestEntry(
+                    capability=task,
+                    offering=offering,
+                    tasks=(task,),
+                    features=_unique(extra.get("search_keywords") or ()),
+                    transports=_unique((capability_meta.get("transport"),)),
+                    sources=("roboflow_blocks",),
+                    version=str(extra.get("version") or ""),
+                    configured=not bool(capability_meta.get("catalog_only")),
+                    api_profile_id=profile,
+                    metadata={
+                        "block_type": block_type,
+                        "block_class": block.__name__,
+                        "name": str(extra.get("name") or ""),
+                        "capability": dict(capability_meta),
+                    },
+                )
+            )
+        return cls(entries)
+
+
+def build_capability_registry(
+    *,
+    loc_catalog: Optional[Mapping[str, Any]] = None,
+    runners_path: Union[str, Path] = DEFAULT_RUNNERS_TOML,
+    environ: Optional[Dict[str, str]] = None,
+    endpoint_configured: Optional[bool] = None,
+    gateway_configured: Optional[bool] = None,
+    capability_manifests_path: Optional[Union[str, Path]] = None,
+    include_block_metadata: bool = True,
+) -> CapabilityRegistry:
+    """Merge network discovery, runner bindings, manifests, and block metadata."""
+
+    env = dict(os.environ if environ is None else environ)
+    if endpoint_configured is None:
+        endpoint_configured = bool(
+            env.get("LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY")
+        )
+    if gateway_configured is None:
+        from .gateway_sdk import gateway_sdk_configured
+
+        gateway_configured = gateway_sdk_configured(env)
+    entries: list[CapabilityManifestEntry] = []
+    if loc_catalog is not None:
+        entries.extend(
+            CapabilityRegistry.from_loc(
+                loc_catalog,
+                endpoint_configured=endpoint_configured,
+                gateway_configured=gateway_configured,
+            ).entries
+        )
+    broker = CapabilityBroker.from_toml(runners_path, environ=env)
+    entries.extend(CapabilityRegistry.from_broker(broker).entries)
+    manifests_root = (
+        Path(capability_manifests_path)
+        if capability_manifests_path is not None
+        else asset_path("capability-manifests")
+    )
+    entries.extend(
+        CapabilityRegistry.from_local_manifests(
+            manifests_root,
+            environ=env,
+            gateway_configured=gateway_configured,
+        ).entries
+    )
+    if include_block_metadata:
+        entries.extend(CapabilityRegistry.from_registered_blocks().entries)
+    return CapabilityRegistry(entries)
+
+
+def _is_secret_path(path: str) -> bool:
+    normalized = path.lower().replace("-", "_")
+    leaf = normalized.rsplit(".", 1)[-1].removesuffix("[]")
+    if leaf == "dry_run_without_credentials":
+        return False
+    parent_parts = normalized.split(".")[:-1]
+    if leaf in {"header", "headers"} and any(
+        part in {"auth", "authorization", "signer", "discovery", "payment"}
+        for part in parent_parts
+    ):
+        return True
+    if leaf in _SECRET_FIELD_NAMES:
+        return True
+    return leaf.endswith(
+        (
+            "_api_key",
+            "_private_key",
+            "_password",
+            "_secret",
+            "_credential",
+            "_credentials",
+            "_access_token",
+            "_api_token",
+            "_refresh_token",
+            "_session_token",
+            "_bearer_token",
+            "_gateway_token",
+            "_composite_token",
+            "_orchestrator_token",
+            "_payment_token",
+            "_signer_token",
+            "_discovery_token",
+            "_payment_envelope",
+        )
+    )
+
+
+def _redact_secrets(value: Any, path: str = "metadata") -> Any:
+    if _is_secret_path(path):
+        return "[REDACTED]"
+    if isinstance(value, Mapping):
+        return {
+            str(key): _redact_secrets(item, f"{path}.{key}")
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [
+            _redact_secrets(item, f"{path}[]")
+            for item in value
+        ]
+    return value
+
+
+def _conflict_record(
+    *,
+    path: str,
+    left_value: Any,
+    right_value: Any,
+    left_sources: Sequence[str],
+    right_sources: Sequence[str],
+    policy: str,
+    chosen_sources: Sequence[str],
+) -> Mapping[str, Any]:
+    redacted = _is_secret_path(path)
+    record: Dict[str, Any] = {
+        "field": path,
+        "sources": {
+            "existing": list(left_sources),
+            "incoming": list(right_sources),
+        },
+        "policy": policy,
+        "chosen_sources": list(chosen_sources),
+        "redacted": redacted,
+    }
+    if not redacted:
+        record["existing_value"] = left_value
+        record["incoming_value"] = right_value
+    return record
+
+
+def _merge_metadata(
+    left: Mapping[str, Any],
+    right: Mapping[str, Any],
+    *,
+    path: str,
+    left_sources: Sequence[str],
+    right_sources: Sequence[str],
+    conflicts: list[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    result = dict(left)
+    for key in sorted(right):
+        right_value = right[key]
+        field_path = f"{path}.{key}"
+        if key not in result:
+            result[key] = right_value
+            continue
+        left_value = result[key]
+        if isinstance(left_value, Mapping) and isinstance(right_value, Mapping):
+            result[key] = _merge_metadata(
+                left_value,
+                right_value,
+                path=field_path,
+                left_sources=left_sources,
+                right_sources=right_sources,
+                conflicts=conflicts,
+            )
+        elif left_value != right_value:
+            conflicts.append(
+                _conflict_record(
+                    path=field_path,
+                    left_value=left_value,
+                    right_value=right_value,
+                    left_sources=left_sources,
+                    right_sources=right_sources,
+                    policy="later_source_wins",
+                    chosen_sources=right_sources,
+                )
+            )
+            result[key] = right_value
+    return result
+
+
+__all__ = [
+    "CAPABILITY_MANIFEST_SCHEMA_VERSION",
+    "CAPABILITY_MERGE_POLICY",
+    "CapabilityManifestEntry",
+    "CapabilityRegistry",
+    "build_capability_registry",
+]

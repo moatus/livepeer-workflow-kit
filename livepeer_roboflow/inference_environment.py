@@ -1,0 +1,71 @@
+"""Minimal stock-Inference environment for Livepeer workflow execution.
+
+The published ``inference`` distribution includes many optional local model
+families.  Livepeer Agent Media uses its stock Workflow engine and plugin
+loading, but routes model work to Livepeer providers; importing CUDA,
+Transformers, PEFT, or local model implementations is unnecessary.  These
+defaults keep the installed distribution vanilla while selecting its supported
+workflow-only mode.  Explicit operator environment values always win.
+"""
+
+from __future__ import annotations
+
+import os
+
+
+OPTIONAL_MODEL_FLAGS = (
+    "USE_INFERENCE_MODELS",
+    "CORE_MODELS_ENABLED",
+    "PALIGEMMA_ENABLED",
+    "FLORENCE2_ENABLED",
+    "QWEN_2_5_ENABLED",
+    "QWEN_3_ENABLED",
+    "QWEN_3_5_ENABLED",
+    "SMOLVLM2_ENABLED",
+    "DEPTH_ESTIMATION_ENABLED",
+    "MOONDREAM2_ENABLED",
+    "GLM_OCR_ENABLED",
+    "CORE_MODEL_SAM_ENABLED",
+    "CORE_MODEL_SAM2_ENABLED",
+    "CORE_MODEL_SAM3_ENABLED",
+    "CORE_MODEL_CLIP_ENABLED",
+    "CORE_MODEL_PE_ENABLED",
+    "CORE_MODEL_GAZE_ENABLED",
+    "CORE_MODEL_DOCTR_ENABLED",
+    "CORE_MODEL_EASYOCR_ENABLED",
+    "CORE_MODEL_TROCR_ENABLED",
+    "CORE_MODEL_PPOCR_ENABLED",
+    "CORE_MODEL_GROUNDINGDINO_ENABLED",
+    "CORE_MODEL_YOLO_WORLD_ENABLED",
+    "SAM3_3D_OBJECTS_ENABLED",
+)
+
+
+def configure_workflow_only_inference(
+    *,
+    plugin: str = "roboflow_livepeer_blocks",
+) -> None:
+    """Select stock Workflow/plugin execution before importing ``inference``.
+
+    The stock distribution reads these values while its workflow modules are
+    imported, so public CLI validation and execution must establish them at
+    the boundary rather than requiring undocumented shell staging.
+    """
+
+    os.environ.setdefault("WORKFLOWS_PLUGIN_ONLY_CORE", "true")
+    configured_plugins = [
+        item.strip()
+        for item in os.environ.get("WORKFLOWS_PLUGINS", "").split(",")
+        if item.strip()
+    ]
+    if plugin not in configured_plugins:
+        configured_plugins.append(plugin)
+    os.environ["WORKFLOWS_PLUGINS"] = ",".join(configured_plugins)
+    # Validation and graph compilation are local product prerequisites, not
+    # an occasion for stock Inference to query release metadata.
+    os.environ["DISABLE_VERSION_CHECK"] = "True"
+    for name in OPTIONAL_MODEL_FLAGS:
+        os.environ.setdefault(name, "False")
+
+
+__all__ = ["OPTIONAL_MODEL_FLAGS", "configure_workflow_only_inference"]

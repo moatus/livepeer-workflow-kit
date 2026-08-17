@@ -1,0 +1,76 @@
+{
+  "additionalProperties": true,
+  "properties": {
+    "documents_uri": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Documents Uri"
+    },
+    "embedding_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Embedding Model"
+    },
+    "index_id": {
+      "title": "Index Id",
+      "type": "string"
+    },
+    "indexed_artifact_count": {
+      "default": 0,
+      "title": "Indexed Artifact Count",
+      "type": "integer"
+    },
+    "indexed_event_count": {
+      "default": 0,
+      "title": "Indexed Event Count",
+      "type": "integer"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": "livepeer.search_index.v1",
+      "default": "livepeer.search_index.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "uri": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Uri"
+    }
+  },
+  "required": [
+    "session_id",
+    "index_id"
+  ],
+  "title": "SearchIndex",
+  "type": "object"
+}

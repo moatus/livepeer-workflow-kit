@@ -1,0 +1,544 @@
+{
+  "$defs": {
+    "CapabilityRef": {
+      "additionalProperties": true,
+      "description": "A capability requirement declared by a pack.",
+      "properties": {
+        "binding": {
+          "default": "broker",
+          "enum": [
+            "broker",
+            "provider"
+          ],
+          "title": "Binding",
+          "type": "string"
+        },
+        "interaction_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interaction Mode"
+        },
+        "offering": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Offering"
+        },
+        "optional": {
+          "default": false,
+          "title": "Optional",
+          "type": "boolean"
+        },
+        "provider_capability": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider Capability"
+        },
+        "task": {
+          "title": "Task",
+          "type": "string"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transport"
+        },
+        "version": {
+          "default": "^1.0",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "title": "CapabilityRef",
+      "type": "object"
+    },
+    "PackArtifactRequirement": {
+      "additionalProperties": false,
+      "description": "A pack-declared workflow artifact and its missing-output policy.",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "mime_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mime Type"
+        },
+        "on_missing": {
+          "default": "fail",
+          "enum": [
+            "fail",
+            "degrade"
+          ],
+          "title": "On Missing",
+          "type": "string"
+        },
+        "produced_by_step_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Produced By Step Id"
+        },
+        "result_field": {
+          "title": "Result Field",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "result_field"
+      ],
+      "title": "PackArtifactRequirement",
+      "type": "object"
+    },
+    "PackArtifacts": {
+      "additionalProperties": true,
+      "properties": {
+        "default_sink": {
+          "default": "local",
+          "title": "Default Sink",
+          "type": "string"
+        },
+        "required": {
+          "items": {
+            "$ref": "#/$defs/PackArtifactRequirement"
+          },
+          "title": "Required",
+          "type": "array"
+        },
+        "retention_days": {
+          "default": 30,
+          "title": "Retention Days",
+          "type": "integer"
+        },
+        "signed_urls": {
+          "default": false,
+          "title": "Signed Urls",
+          "type": "boolean"
+        }
+      },
+      "title": "PackArtifacts",
+      "type": "object"
+    },
+    "PackBudget": {
+      "additionalProperties": true,
+      "properties": {
+        "max_artifact_mb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Artifact Mb"
+        },
+        "max_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cost Usd"
+        },
+        "max_gpu_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Gpu Seconds"
+        }
+      },
+      "title": "PackBudget",
+      "type": "object"
+    },
+    "PackCapabilities": {
+      "additionalProperties": true,
+      "properties": {
+        "optional": {
+          "items": {
+            "$ref": "#/$defs/CapabilityRef"
+          },
+          "title": "Optional",
+          "type": "array"
+        },
+        "required": {
+          "items": {
+            "$ref": "#/$defs/CapabilityRef"
+          },
+          "title": "Required",
+          "type": "array"
+        }
+      },
+      "title": "PackCapabilities",
+      "type": "object"
+    },
+    "PackCompatibility": {
+      "additionalProperties": true,
+      "properties": {
+        "livepeer_session_runtime": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Livepeer Session Runtime"
+        },
+        "roboflow_blocks": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Roboflow Blocks"
+        }
+      },
+      "title": "PackCompatibility",
+      "type": "object"
+    },
+    "PackInput": {
+      "additionalProperties": true,
+      "properties": {
+        "default": {
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "required": {
+          "default": false,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schema"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        }
+      },
+      "title": "PackInput",
+      "type": "object"
+    },
+    "PackOutput": {
+      "additionalProperties": true,
+      "properties": {
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Schema"
+        }
+      },
+      "title": "PackOutput",
+      "type": "object"
+    },
+    "PackRuntime": {
+      "additionalProperties": true,
+      "properties": {
+        "bounded": {
+          "default": true,
+          "title": "Bounded",
+          "type": "boolean"
+        },
+        "budget": {
+          "$ref": "#/$defs/PackBudget"
+        },
+        "cancellation_grace_seconds": {
+          "default": 5.0,
+          "title": "Cancellation Grace Seconds",
+          "type": "number"
+        },
+        "default_duration_seconds": {
+          "default": 60,
+          "title": "Default Duration Seconds",
+          "type": "integer"
+        },
+        "heartbeat_seconds": {
+          "default": 5.0,
+          "title": "Heartbeat Seconds",
+          "type": "number"
+        },
+        "idle_timeout_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Idle Timeout Seconds"
+        },
+        "max_duration_seconds": {
+          "default": 3600,
+          "title": "Max Duration Seconds",
+          "type": "integer"
+        },
+        "recipe": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PackRuntimeRecipe"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "retry_policy": {
+          "default": "standard-streaming",
+          "title": "Retry Policy",
+          "type": "string"
+        },
+        "timebase": {
+          "default": "media",
+          "title": "Timebase",
+          "type": "string"
+        }
+      },
+      "title": "PackRuntime",
+      "type": "object"
+    },
+    "PackRuntimeRecipe": {
+      "additionalProperties": false,
+      "description": "Registered whole-media recipe selected by a workflow pack.",
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": true,
+          "title": "Settings",
+          "type": "object"
+        },
+        "version": {
+          "default": "v1",
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "PackRuntimeRecipe",
+      "type": "object"
+    },
+    "PackSearch": {
+      "additionalProperties": true,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "index_events": {
+          "default": true,
+          "title": "Index Events",
+          "type": "boolean"
+        },
+        "index_transcript": {
+          "default": true,
+          "title": "Index Transcript",
+          "type": "boolean"
+        },
+        "index_visual_context": {
+          "default": true,
+          "title": "Index Visual Context",
+          "type": "boolean"
+        }
+      },
+      "title": "PackSearch",
+      "type": "object"
+    },
+    "PackTests": {
+      "additionalProperties": true,
+      "properties": {
+        "acceptance": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Acceptance",
+          "type": "array"
+        },
+        "golden_fixtures": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Golden Fixtures",
+          "type": "array"
+        }
+      },
+      "title": "PackTests",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "Top-level `pack.yaml` model.",
+  "properties": {
+    "artifacts": {
+      "$ref": "#/$defs/PackArtifacts"
+    },
+    "capabilities": {
+      "$ref": "#/$defs/PackCapabilities"
+    },
+    "compatibility": {
+      "$ref": "#/$defs/PackCompatibility"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "inputs": {
+      "additionalProperties": {
+        "$ref": "#/$defs/PackInput"
+      },
+      "title": "Inputs",
+      "type": "object"
+    },
+    "outputs": {
+      "additionalProperties": {
+        "$ref": "#/$defs/PackOutput"
+      },
+      "title": "Outputs",
+      "type": "object"
+    },
+    "pack_id": {
+      "title": "Pack Id",
+      "type": "string"
+    },
+    "runtime": {
+      "$ref": "#/$defs/PackRuntime"
+    },
+    "search": {
+      "$ref": "#/$defs/PackSearch"
+    },
+    "tests": {
+      "$ref": "#/$defs/PackTests"
+    },
+    "version": {
+      "default": "0.1.0",
+      "title": "Version",
+      "type": "string"
+    },
+    "workflow": {
+      "default": "workflow.json",
+      "title": "Workflow",
+      "type": "string"
+    }
+  },
+  "required": [
+    "pack_id"
+  ],
+  "title": "PackManifest",
+  "type": "object"
+}

@@ -1,0 +1,217 @@
+{
+  "schema_version": "livepeer.golden_workflow_index.v1",
+  "patterns": [
+    {
+      "id": "text-completion-single-block",
+      "version": "1.0.0",
+      "title": "Bounded Livepeer Text Completion",
+      "description": "One portable task-named Livepeer text completion block with explicit provider input, one-operation bounds, normalized result, usage, and events.",
+      "workflow_path": "example-workflows/text-completion-single-block.json",
+      "sha256": "ab33b937c22ae9f9496db403a015255948c88dd5d09e4f9c8f94abaf9492cef1",
+      "audiences": [
+        "example",
+        "community"
+      ],
+      "tags": [
+        "text-completion",
+        "gateway-sdk",
+        "single-block",
+        "provider-neutral",
+        "portable"
+      ],
+      "runtime_recipe": {
+        "source_boundary": null,
+        "video": null,
+        "audio": null,
+        "finite_workflow": {
+          "owner": "livepeer_finite_workflow_runtime",
+          "execution_mode": "single_shot",
+          "max_operations": 1,
+          "provider_fallback": false
+        }
+      },
+      "source_map": {
+        "steps": {
+          "completion": {
+            "role": "text.completion",
+            "source": "livepeer_text_completion@v1",
+            "capability_manifest": "capability-manifests/gateway-sdk-text-completion.json"
+          }
+        }
+      }
+    },
+    {
+      "id": "storyboard-approved-recipe",
+      "version": "1.0.0",
+      "title": "Storyboard Approved Recipe Execution",
+      "description": "Storyboard defines a reviewed provider-neutral scene recipe; Livepeer Agent Media runs that exact recipe only after explicit approval and returns artifacts without publishing.",
+      "workflow_path": "example-workflows/storyboard-approved-recipe.json",
+      "sha256": "a50b2e32e7e2a8986ea7fa66cd6427789fa9503ed4720c4225162a14c005efe1",
+      "audiences": [
+        "example",
+        "community"
+      ],
+      "tags": [
+        "storyboard",
+        "content-generation",
+        "approved-recipe",
+        "provider-neutral",
+        "portable"
+      ],
+      "runtime_recipe": {
+        "source_boundary": null,
+        "video": null,
+        "audio": null,
+        "content_generation": {
+          "owner": "storyboard",
+          "api_profile": "livepeer.storyboard.creative-job.http@1",
+          "workflow_block": "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
+          "external_execution_default": "denied",
+          "storyboard_confirmation": "never_automatic",
+          "external_publishing": false
+        }
+      },
+      "source_map": {
+        "steps": {
+          "run_approved_storyboard_recipe": {
+            "role": "content.generate.storyboard",
+            "source": "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
+            "capability_manifest": "capability-manifests/storyboard-content-generation.json"
+          }
+        }
+      }
+    },
+    {
+      "id": "auto-clipper-context",
+      "version": "1.0.0",
+      "title": "Auto-Clipper Visual Context",
+      "description": "Analyze recording frames through stock Roboflow while the session runtime owns transcription, moment ranking, cutting, portrait reframing, captions, and durable clip artifacts.",
+      "workflow_path": "example-workflows/auto-clipper-context.json",
+      "sha256": "5f9c7a22a290261ab375931a130f1f796829ae733e83e6370b3d972c576c9c66",
+      "canonical_source": "workflow-packs/auto-clipper/workflow.json",
+      "audiences": [
+        "example",
+        "production",
+        "community"
+      ],
+      "tags": [
+        "auto-clipper",
+        "shorts",
+        "captions",
+        "vertical-video",
+        "portable"
+      ],
+      "runtime_recipe": {
+        "source_boundary": "resolve_source",
+        "video": {
+          "owner": "roboflow_inference_pipeline",
+          "input": "image",
+          "metadata_input": "video_metadata"
+        },
+        "audio": {
+          "owner": "session_runtime",
+          "capability_task": "audio.transcribe.stream",
+          "workflow_graph": false,
+          "shared_timebase": true
+        },
+        "postprocess": {
+          "owner": "session_runtime",
+          "recipe": "auto-clipper",
+          "version": "v1"
+        }
+      },
+      "source_map": {
+        "steps": {
+          "clip_context": {
+            "role": "vision.screen_understanding",
+            "source": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+          }
+        }
+      }
+    },
+    {
+      "id": "meeting-memory-av",
+      "version": "1.0.0",
+      "title": "Meeting Memory A/V",
+      "description": "A source-agnostic frame workflow paired with runtime-owned audio transcription on the session timebase.",
+      "workflow_path": "example-workflows/meeting-memory-av.json",
+      "sha256": "da9fb1b00f0ba7896fe130792b09221f3c65daba01fd5f4913685a31ee2b9543",
+      "canonical_source": "workflow-packs/meeting-memory/workflow.json",
+      "production_path": "production-workflows/meeting-copilot-visual-audio-e2e-window.json",
+      "audiences": [
+        "example",
+        "production",
+        "community"
+      ],
+      "tags": [
+        "meeting",
+        "vision",
+        "transcription",
+        "artifacts",
+        "search"
+      ],
+      "runtime_recipe": {
+        "source_boundary": "resolve_source",
+        "video": {
+          "owner": "roboflow_inference_pipeline",
+          "input": "image",
+          "metadata_input": "video_metadata"
+        },
+        "audio": {
+          "owner": "session_runtime",
+          "capability_task": "audio.transcribe.stream",
+          "workflow_graph": false,
+          "shared_timebase": true
+        },
+        "transcription_cookbook": {
+          "surface": "cli",
+          "verb": "transcribe",
+          "workflow_graph": false
+        }
+      },
+      "source_map": {
+        "steps": {
+          "screen_understanding": {
+            "role": "vision.screen_understanding",
+            "source": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+          }
+        }
+      }
+    },
+    {
+      "id": "screen-understanding",
+      "version": "1.0.0",
+      "title": "Portable Screen Understanding",
+      "description": "Analyze frames supplied by stock Roboflow InferencePipeline without embedding source capture in the graph.",
+      "workflow_path": "example-workflows/screen-understanding.json",
+      "sha256": "0824f95219a9ddb56998ce4849d9e886216cd094a80c0804783c6643905680b6",
+      "audiences": [
+        "example",
+        "community"
+      ],
+      "tags": [
+        "screen",
+        "vision",
+        "image-understanding",
+        "portable"
+      ],
+      "runtime_recipe": {
+        "source_boundary": "resolve_source",
+        "video": {
+          "owner": "roboflow_inference_pipeline",
+          "input": "image",
+          "metadata_input": "video_metadata"
+        },
+        "audio": null
+      },
+      "source_map": {
+        "steps": {
+          "screen_understanding": {
+            "role": "vision.screen_understanding",
+            "source": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+          }
+        }
+      }
+    }
+  ]
+}

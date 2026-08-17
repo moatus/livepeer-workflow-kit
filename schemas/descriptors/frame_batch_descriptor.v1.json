@@ -1,0 +1,107 @@
+{
+  "$defs": {
+    "FrameRef": {
+      "additionalProperties": true,
+      "properties": {
+        "checksum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checksum"
+        },
+        "frame_id": {
+          "title": "Frame Id",
+          "type": "string"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
+        "timestamp_seconds": {
+          "title": "Timestamp Seconds",
+          "type": "number"
+        },
+        "uri": {
+          "title": "Uri",
+          "type": "string"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        }
+      },
+      "required": [
+        "frame_id",
+        "uri",
+        "timestamp_seconds"
+      ],
+      "title": "FrameRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "``livepeer.frame_batch_descriptor.v1`` \u2014 a batch of sampled frames.",
+  "properties": {
+    "descriptor_id": {
+      "title": "Descriptor Id",
+      "type": "string"
+    },
+    "frames": {
+      "items": {
+        "$ref": "#/$defs/FrameRef"
+      },
+      "title": "Frames",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "livepeer.frame_batch_descriptor.v1",
+      "default": "livepeer.frame_batch_descriptor.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "uri": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Uri"
+    }
+  },
+  "required": [
+    "descriptor_id",
+    "session_id"
+  ],
+  "title": "FrameBatchDescriptor",
+  "type": "object"
+}

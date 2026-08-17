@@ -1,0 +1,116 @@
+{
+  "$id": "livepeer.gateway_sdk.inspect.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "application_request_performed": {"const": false},
+    "candidate_count": {"minimum": 1, "type": "integer"},
+    "candidates": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {"minLength": 1, "type": "string"},
+          "execution_mode": {"enum": ["single_shot", "reserved_session"]},
+          "orchestrator_identity_hash": {"pattern": "^[0-9a-f]{64}$", "type": "string"},
+          "price": {
+            "additionalProperties": false,
+            "properties": {
+              "currency": {"minLength": 1, "type": "string"},
+              "unit": {"minLength": 1, "type": "string"},
+              "value": {"minLength": 1, "type": "string"}
+            },
+            "required": ["value", "currency", "unit"],
+            "type": "object"
+          },
+          "raw_discovery_emitted": {"const": false},
+          "raw_urls_emitted": {"const": false},
+          "runner_identity_hash": {"pattern": "^[0-9a-f]{64}$", "type": "string"}
+        },
+        "required": [
+          "application",
+          "execution_mode",
+          "price",
+          "runner_identity_hash",
+          "orchestrator_identity_hash",
+          "raw_urls_emitted",
+          "raw_discovery_emitted"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "captured_at": {"format": "date-time", "type": "string"},
+    "evidence_class": {"const": "read_only_sdk_discovery"},
+    "expected_application": {"const": "vllm/qwen3-coder-30b"},
+    "expected_application_found": {"const": true},
+    "inventory": {
+      "additionalProperties": false,
+      "properties": {
+        "configuration": {"type": "object"},
+        "public_api_present": {"items": {"type": "string"}, "type": "array"},
+        "python": {"type": "object"},
+        "sdk": {
+          "properties": {
+            "distribution": {"const": "livepeer-gateway"},
+            "importable": {"const": true},
+            "installed": {"const": true},
+            "requires_python": {"const": ">=3.12"},
+            "supported_range": {"const": ">=1.0,<2"},
+            "version": {"const": "1.0.0"}
+          },
+          "required": [
+            "distribution",
+            "version",
+            "requires_python",
+            "installed",
+            "importable",
+            "supported_range"
+          ],
+          "type": "object"
+        }
+      },
+      "required": ["python", "sdk", "configuration", "public_api_present"],
+      "type": "object"
+    },
+    "mode": {"const": "discover_read_only"},
+    "network_operation": {"const": "sdk_runner_discovery"},
+    "network_performed": {"const": true},
+    "ok": {"const": true},
+    "paid_operation_performed": {"const": false},
+    "schema_version": {"const": "livepeer.gateway_sdk.inspect.v1"},
+    "validation_facts": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {"pattern": "^SDK-M0-[A-Z]+(?:-[A-Z]+)*-[0-9]{3}$", "type": "string"},
+          "validated": {"const": true}
+        },
+        "required": ["id", "validated"],
+        "type": "object"
+      },
+      "minItems": 3,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "captured_at",
+    "mode",
+    "evidence_class",
+    "network_performed",
+    "network_operation",
+    "application_request_performed",
+    "paid_operation_performed",
+    "candidate_count",
+    "expected_application",
+    "expected_application_found",
+    "candidates",
+    "inventory",
+    "validation_facts",
+    "ok"
+  ],
+  "title": "Gateway SDK M0 Read-Only Inspection Evidence",
+  "type": "object"
+}

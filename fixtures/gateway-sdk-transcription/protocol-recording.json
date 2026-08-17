@@ -1,0 +1,45 @@
+{
+  "schema_version": "livepeer.gateway_sdk.transcription_protocol_recording.v1",
+  "application": "livepeer-example/realtime-transcription",
+  "protocol_source": {
+    "repository": "https://github.com/livepeer/runner-app-examples",
+    "commit": "47949262e6cec3e7eecd19774c564ca6816d5c19",
+    "path": "realtime-transcription"
+  },
+  "request": {
+    "reservation": "livepeer_gateway.reserve_session",
+    "websocket_path": "/transcribe",
+    "audio": {
+      "encoding": "pcm_s16le",
+      "sample_rate_hz": 16000,
+      "channels": 1,
+      "frame_duration_ms": 100
+    },
+    "terminal_text_frame": "eos"
+  },
+  "response_frames": [
+    {
+      "text": "Python is",
+      "final": false,
+      "start": 0.0,
+      "end": 0.8
+    },
+    {
+      "text": "Python is expressive.",
+      "final": true,
+      "start": 0.0,
+      "end": 1.2
+    }
+  ],
+  "canonical_audio": {
+    "path": "Why I Dont Make Fun Of Python.mp3",
+    "sha256": "34cea054497cc0c96fcf8535587c888751a72cb6054d055c3ccbc7845f72d1e5",
+    "duration_seconds": "81.893878",
+    "sample_rate_hz": 44100,
+    "channels": 2,
+    "duplicated": false
+  },
+  "network_performed": false,
+  "signer_activity": false,
+  "paid_call_performed": false
+}

@@ -1,0 +1,108 @@
+# Workflow pack manifest: meeting-memory
+#
+# The meeting-memory pack turns a live meeting A/V stream into durable events,
+# artifacts, and search over a bounded window. It is the first hardened pack in the
+# Livepeer + Roboflow centric block platform.
+#
+# Product contract:  input + workflow + session = events + artifacts + search
+#
+# This manifest is the contract agents inspect before running or modifying the pack.
+# It MUST validate against livepeer_roboflow.schemas.PackManifest
+# (PackManifest.model_validate(yaml.safe_load(...))).
+pack_id: meeting-memory
+version: 0.1.0
+workflow: workflow.json
+description: >-
+  Portable meeting memory: resolve a media source through the runtime ingest registry,
+  feed video frames to an ordinary WorkflowImage graph, transcribe the matching PCM
+  branch on the same timebase (streaming in production or bounded EOF for explicit
+  finite-source T1 runner development), and produce durable events, artifacts, and search.
+
+inputs:
+  source:
+    schema: livepeer.input.media_source.v1
+    required: true
+    description: >-
+      File, device, HTTP/HLS, RTSP/RTMP, sidecar, or listener URI accepted by the
+      runtime source-adapter registry.
+  duration_seconds:
+    type: integer
+    default: 60
+    description: Seconds of the live meeting window to capture and analyze.
+
+outputs:
+  events:
+    schema: livepeer.event.v1
+  artifacts:
+    schema: livepeer.artifact_manifest.v1
+  search:
+    schema: livepeer.search_index.v1
+
+capabilities:
+  required:
+    - task: audio.transcribe.stream
+      version: "^1.0"
+      transport: websocket
+    - task: vision.screen_understanding
+      version: "^1.0"
+      transport: http
+  optional:
+    - task: text.summarize
+      version: "^1.0"
+    - task: text.embed
+      version: "^1.0"
+
+runtime:
+  bounded: true
+  default_duration_seconds: 60
+  max_duration_seconds: 3600
+  timebase: media
+  heartbeat_seconds: 5
+  retry_policy: standard-streaming
+  budget:
+    max_cost_usd: 2.00
+    max_gpu_seconds: 600
+
+artifacts:
+  retention_days: 30
+  default_sink: local
+  signed_urls: false
+  required:
+    - kind: transcript
+      result_field: transcript_events_jsonl_path
+      produced_by_step_id: runtime_audio_transcription
+      mime_type: application/x-ndjson
+      on_missing: fail
+    - kind: transcript_text
+      result_field: transcript_text_path
+      produced_by_step_id: runtime_audio_transcription
+      mime_type: text/plain
+      on_missing: fail
+    - kind: slides_manifest
+      result_field: slides_manifest_path
+      produced_by_step_id: screen_understanding
+      mime_type: application/json
+      on_missing: degrade
+    - kind: visual
+      result_field: visual_events_jsonl_path
+      produced_by_step_id: visual_events
+      mime_type: application/x-ndjson
+      on_missing: degrade
+
+search:
+  enabled: true
+  index_events: true
+  index_transcript: true
+  index_visual_context: true
+
+compatibility:
+  roboflow_blocks: "^0.1"
+  livepeer_session_runtime: "^0.1"
+
+tests:
+  golden_fixtures:
+    - fixtures/meeting-60s
+  acceptance:
+    - events-jsonl-valid
+    - artifact-manifest-valid
+    - search-index-valid

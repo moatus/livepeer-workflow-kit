@@ -1,0 +1,49 @@
+# Capability binding config for the Livepeer + Roboflow centric block platform.
+#
+# Each [capabilities."<task>"] table binds a logical task name to a concrete model
+# runner: its base URL, transport, health/readiness probes, and the on-the-wire
+# capability/offering identifiers. The platform's CapabilityBroker resolves these
+# into bindings and probes them during `livepeer-roboflow doctor`.
+#
+# Defaults target the docker service-name URLs reachable from inside the workbench
+# image on network `livepeer-roboflow_default`. When running from the host instead,
+# use the published localhost ports (audio 8080, vision 8081), e.g.
+#   AUDIO_DIARIZED_TRANSCRIPTION_RUNNER_URL=http://localhost:8080
+#   FLORENCE2_RUNNER_URL=http://localhost:8081
+# Environment overrides take precedence over the values below:
+#   AUDIO_DIARIZED_TRANSCRIPTION_RUNNER_URL -> audio.transcribe.stream url (+ derived
+#     health_url, readiness_url, WS endpoint, and bounded HTTP endpoint)
+#   FLORENCE2_RUNNER_URL                    -> vision.screen_understanding url (+ derived
+#     health_url, readiness_url)
+
+[capabilities."audio.transcribe.stream"]
+# Live sessions use ws_path. Decision 012's explicit finite-source T1 runner
+# mode uses bounded_path once at EOF; it never falls back between transports.
+url = "http://audio-diarized-transcription-runner:8080"
+transport = "websocket"
+version = "1.0"
+health_url = "http://audio-diarized-transcription-runner:8080/healthz"
+readiness_url = "http://audio-diarized-transcription-runner:8080/openai:audio-transcriptions/options"
+ws_path = "/v1/audio/transcriptions/stream"
+bounded_path = "/v1/audio/transcriptions"
+capability = "openai:audio-transcriptions"
+
+[capabilities."vision.screen_understanding"]
+url = "http://florence2-runner:8080"
+transport = "http"
+version = "1.0"
+health_url = "http://florence2-runner:8080/healthz"
+readiness_url = "http://florence2-runner:8080/healthz"   # body has model_loaded:true
+analyze_path = "/v1/vision/analyze"
+capability = "florence-2"
+offering = "florence-2-large"
+
+[capabilities."text.summarize"]              # OPTIONAL — may be absent/unhealthy
+url = ""
+transport = "http"
+version = "1.0"
+
+[capabilities."text.embed"]                  # OPTIONAL — may be absent/unhealthy
+url = ""
+transport = "http"
+version = "1.0"

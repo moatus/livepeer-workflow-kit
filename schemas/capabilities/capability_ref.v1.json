@@ -1,0 +1,82 @@
+{
+  "additionalProperties": true,
+  "description": "A capability requirement declared by a pack.",
+  "properties": {
+    "binding": {
+      "default": "broker",
+      "enum": [
+        "broker",
+        "provider"
+      ],
+      "title": "Binding",
+      "type": "string"
+    },
+    "interaction_mode": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Interaction Mode"
+    },
+    "offering": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Offering"
+    },
+    "optional": {
+      "default": false,
+      "title": "Optional",
+      "type": "boolean"
+    },
+    "provider_capability": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Capability"
+    },
+    "task": {
+      "title": "Task",
+      "type": "string"
+    },
+    "transport": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Transport"
+    },
+    "version": {
+      "default": "^1.0",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task"
+  ],
+  "title": "CapabilityRef",
+  "type": "object"
+}

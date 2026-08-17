@@ -1,0 +1,217 @@
+{
+  "$defs": {
+    "MediaAudioTrack": {
+      "additionalProperties": true,
+      "properties": {
+        "channels": {
+          "default": 1,
+          "title": "Channels",
+          "type": "integer"
+        },
+        "codec": {
+          "default": "pcm16",
+          "title": "Codec",
+          "type": "string"
+        },
+        "sample_rate": {
+          "default": 16000,
+          "title": "Sample Rate",
+          "type": "integer"
+        },
+        "uri": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uri"
+        }
+      },
+      "title": "MediaAudioTrack",
+      "type": "object"
+    },
+    "MediaVideoTrack": {
+      "additionalProperties": true,
+      "properties": {
+        "height": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
+        "uri": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uri"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        }
+      },
+      "title": "MediaVideoTrack",
+      "type": "object"
+    },
+    "Timebase": {
+      "additionalProperties": true,
+      "description": "Canonical media timebase, optionally mapped to wallclock.\n\nThe default timebase across inter-block contracts is ``media`` (seconds from media\nstart). ``session_started_at`` / ``media_time_zero_wallclock`` let consumers align\nmedia time to wallclock when needed.",
+      "properties": {
+        "end_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Seconds"
+        },
+        "kind": {
+          "default": "media",
+          "enum": [
+            "media",
+            "wallclock"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "media_time_zero_wallclock": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Media Time Zero Wallclock"
+        },
+        "session_started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Started At"
+        },
+        "start_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Seconds"
+        }
+      },
+      "title": "Timebase",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "``livepeer.media_descriptor.v1`` \u2014 a source-agnostic A/V descriptor.",
+  "properties": {
+    "audio": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MediaAudioTrack"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "descriptor_id": {
+      "title": "Descriptor Id",
+      "type": "string"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": "livepeer.media_descriptor.v1",
+      "default": "livepeer.media_descriptor.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "source_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Ref"
+    },
+    "source_type": {
+      "title": "Source Type",
+      "type": "string"
+    },
+    "timebase": {
+      "$ref": "#/$defs/Timebase"
+    },
+    "video": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MediaVideoTrack"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "descriptor_id",
+    "session_id",
+    "source_type"
+  ],
+  "title": "MediaDescriptor",
+  "type": "object"
+}

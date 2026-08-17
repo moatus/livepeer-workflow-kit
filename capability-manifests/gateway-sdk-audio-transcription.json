@@ -1,0 +1,57 @@
+{
+  "schema_version": "livepeer.capability_metadata.v1",
+  "version": "1.0",
+  "title": "Livepeer Gateway realtime audio transcription",
+  "description": "Persistent-session audio transcription through the official Livepeer Gateway SDK and curated public realtime-transcription application.",
+  "task": "transcribe",
+  "capability_id": "audio.transcription",
+  "offering_id": "livepeer-realtime-transcription",
+  "api_profile_id": "livepeer.realtime-transcription.websocket.v1",
+  "provider_neutral": false,
+  "readiness": {
+    "mode": "gateway_sdk",
+    "credentials_required_for_execution": true,
+    "dry_run_without_credentials": false,
+    "endpoint_authority": "sdk_discovery_application_binding"
+  },
+  "auth": {
+    "type": "sdk_composite_or_decomposed"
+  },
+  "features": [
+    "audio-transcription",
+    "persistent-session",
+    "realtime",
+    "pcm16-mono-16khz",
+    "websocket"
+  ],
+  "transports": [
+    "websocket"
+  ],
+  "gateway_sdk": {
+    "application": "livepeer-example/realtime-transcription",
+    "expected_execution_mode": "persistent",
+    "expected_price_unit": "seconds",
+    "application_contract": {
+      "method": "GET",
+      "path": "/transcribe",
+      "client_binary": "pcm_s16le_mono_16000hz",
+      "client_terminal_text": "eos",
+      "server_media_type": "application/json",
+      "server_fields": [
+        "text",
+        "final",
+        "start",
+        "end"
+      ],
+      "partial_semantics": "cumulative_per_utterance"
+    }
+  },
+  "sources": [
+    "https://github.com/livepeer/runner-app-examples/tree/47949262e6cec3e7eecd19774c564ca6816d5c19/realtime-transcription"
+  ],
+  "provenance": {
+    "application_identity": "official curated runner application",
+    "protocol_binding": "official public runner and client source",
+    "reviewed_manifest_gate": false
+  }
+}

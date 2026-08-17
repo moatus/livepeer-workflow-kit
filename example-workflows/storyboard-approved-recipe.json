@@ -1,0 +1,90 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowParameter",
+      "name": "recipe",
+      "default_value": {
+        "schema_version": "livepeer.storyboard.recipe.v1",
+        "recipe_id": "storyboard.recipe.launch-teaser.v1",
+        "source": "storyboard",
+        "title": "Approved launch teaser",
+        "style": "Cinematic product photography with restrained typography",
+        "delivery_promise": "motion_led",
+        "storyboard_project_id": "proj_reviewed_launch_teaser",
+        "scenes": [
+          {
+            "title": "Reveal",
+            "prompt": "A dark studio silhouette reveals the product through a narrow moving rim light."
+          },
+          {
+            "title": "Detail",
+            "prompt": "Macro product details catch soft highlights while the camera makes a controlled orbit."
+          },
+          {
+            "title": "Hero",
+            "prompt": "The finished product rests in a clean hero composition with space for an approved end card."
+          }
+        ]
+      }
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "execution_approved",
+      "default_value": false
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "wait_for_completion",
+      "default_value": true
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
+      "name": "run_approved_storyboard_recipe",
+      "recipe": "$inputs.recipe",
+      "execution_approved": "$inputs.execution_approved",
+      "wait_for_completion": "$inputs.wait_for_completion",
+      "timeout_seconds": 300,
+      "poll_interval_seconds": 10
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "recipe",
+      "selector": "$steps.run_approved_storyboard_recipe.recipe"
+    },
+    {
+      "type": "JsonField",
+      "name": "recipe_sha256",
+      "selector": "$steps.run_approved_storyboard_recipe.recipe_sha256"
+    },
+    {
+      "type": "JsonField",
+      "name": "job",
+      "selector": "$steps.run_approved_storyboard_recipe.job"
+    },
+    {
+      "type": "JsonField",
+      "name": "status",
+      "selector": "$steps.run_approved_storyboard_recipe.status"
+    },
+    {
+      "type": "JsonField",
+      "name": "assets",
+      "selector": "$steps.run_approved_storyboard_recipe.assets"
+    },
+    {
+      "type": "JsonField",
+      "name": "approval_required",
+      "selector": "$steps.run_approved_storyboard_recipe.approval_required"
+    },
+    {
+      "type": "JsonField",
+      "name": "publish_performed",
+      "selector": "$steps.run_approved_storyboard_recipe.publish_performed"
+    }
+  ]
+}

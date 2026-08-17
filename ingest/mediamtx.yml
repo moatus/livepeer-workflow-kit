@@ -1,0 +1,12 @@
+api: yes
+apiAddress: 127.0.0.1:9997
+rtmp: yes
+rtmpAddress: :1935
+rtsp: yes
+rtspAddress: :8554
+hls: yes
+hlsAddress: :8888
+webrtc: yes
+webrtcAddress: :8889
+paths:
+  all_others:

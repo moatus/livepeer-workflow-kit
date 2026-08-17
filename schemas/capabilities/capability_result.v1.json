@@ -1,0 +1,77 @@
+{
+  "additionalProperties": false,
+  "description": "Provider-neutral result returned by every shared capability adapter.",
+  "properties": {
+    "artifacts": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Artifacts",
+      "type": "array"
+    },
+    "capability": {
+      "title": "Capability",
+      "type": "string"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    },
+    "events": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Events",
+      "type": "array"
+    },
+    "offering": {
+      "title": "Offering",
+      "type": "string"
+    },
+    "provider": {
+      "enum": [
+        "endpoint",
+        "gateway_sdk",
+        "runner"
+      ],
+      "title": "Provider",
+      "type": "string"
+    },
+    "provider_metadata": {
+      "additionalProperties": true,
+      "title": "Provider Metadata",
+      "type": "object"
+    },
+    "session": {
+      "additionalProperties": true,
+      "title": "Session",
+      "type": "object"
+    },
+    "status": {
+      "title": "Status",
+      "type": "string"
+    },
+    "usage": {
+      "additionalProperties": true,
+      "title": "Usage",
+      "type": "object"
+    }
+  },
+  "required": [
+    "capability",
+    "offering",
+    "provider",
+    "status",
+    "data",
+    "events",
+    "artifacts",
+    "usage",
+    "provider_metadata",
+    "session"
+  ],
+  "title": "CapabilityResult",
+  "type": "object"
+}

@@ -1,0 +1,63 @@
+{
+  "schema_version": "livepeer.capability_metadata.v1",
+  "version": "1.0",
+  "title": "Bounded Livepeer SDK text completion canary",
+  "description": "One short, non-streaming OpenAI-compatible chat completion through an explicitly selected Livepeer SDK application.",
+  "task": "text.completion",
+  "capability_id": "text.completion",
+  "offering_id": "vllm-qwen3-coder-30b-sdk-canary",
+  "api_profile_id": "openai.chat-completions@v1",
+  "block_type": "livepeer_text_completion@v1",
+  "provider_neutral": true,
+  "readiness": {
+    "mode": "gateway_sdk",
+    "credentials_required_for_execution": true,
+    "dry_run_without_credentials": false,
+    "endpoint_authority": "sdk_discovery_application_binding"
+  },
+  "auth": {
+    "type": "sdk_composite_or_decomposed"
+  },
+  "features": [
+    "bounded-prompt",
+    "one-operation",
+    "non-streaming",
+    "zero-product-retries",
+    "zero-provider-fallback"
+  ],
+  "transports": [
+    "http-json"
+  ],
+  "gateway_sdk": {
+    "application": "vllm/qwen3-coder-30b",
+    "static_compatibility": "compatible_unverified",
+    "expected_execution_mode": "single_shot",
+    "expected_price_unit": "seconds",
+    "live_refresh_required": true,
+    "observation_max_age_seconds": 300,
+    "observation_future_skew_seconds": 30,
+    "application_contract": {
+      "task": "text.completion",
+      "application": "vllm/qwen3-coder-30b",
+      "method": "POST",
+      "path_binding": "discovery_runner_url",
+      "request_media_type": "application/json",
+      "response_media_type": "application/json",
+      "request_profile": "openai.chat-completions@v1",
+      "response_profile": "openai.chat-completion@v1",
+      "model_binding": "application",
+      "streaming": false
+    }
+  },
+  "sources": [
+    "gates/gateway-sdk-primary/evidence/m3-reviewed-application-contract.json",
+    "gates/gateway-sdk-primary/evidence/m0-sdk-canary.json",
+    "gates/gateway-sdk-primary/evidence/m0-sdk-inspection.json"
+  ],
+  "provenance": {
+    "application_identity": "M0 historical canary and read-only SDK discovery evidence",
+    "request_contract": "in-kit reviewed request schema bound to the M0 canary producer",
+    "model_name_guessing": false,
+    "live_refresh_required_before_execution": true
+  }
+}

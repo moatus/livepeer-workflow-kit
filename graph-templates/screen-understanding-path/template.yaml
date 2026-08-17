@@ -1,0 +1,52 @@
+# Graph template: screen_understanding_path
+#
+# Scaffold that materializes into ordinary Roboflow workflow JSON for screen/slide visual
+# understanding. Expansion is deterministic and ejectable into editable primitive blocks.
+# This declaration MUST stay in sync with
+# livepeer_roboflow/templates/registry.py::SCREEN_UNDERSTANDING_PATH.
+name: screen_understanding_path
+version: 2.0.0
+description: >-
+  WorkflowImage -> screen understanding using a catalog-selected compatible
+  image-understanding offering. Stock Roboflow InferencePipeline supplies video
+  frames; source resolution and audio remain outside the graph.
+
+# The caller-supplied image is wired directly into the portable capability block.
+input_role: image
+inputs:
+  image:
+    role: image
+    description: WorkflowImage selector, normally $inputs.image.
+  provider:
+    role: provider
+    description: Explicit execution provider selector.
+  session_id:
+    role: session_id
+    description: Runtime-owned session identifier.
+  output_dir:
+    role: output_dir
+    description: Runtime-owned artifact directory.
+
+params:
+  analysis_mode:
+    type: string
+    default: image_understanding
+    description: Semantic image-understanding operation.
+  max_total_units:
+    type: integer
+    default: 1
+    description: Exact paid vision unit ceiling.
+
+# Ordered step types emitted by expansion. Step ids are derived deterministically from the
+# caller prefix plus the step ordinal: <prefix>_<NN>_<role>.
+steps:
+  - role: screen_understanding
+    type: roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1
+    primary_input: image
+    primary_output: result
+    inputs:
+      analysis_mode: $param:analysis_mode
+      max_total_units: $param:max_total_units
+      provider: $input:provider
+      session_id: $input:session_id
+      output_dir: $input:output_dir

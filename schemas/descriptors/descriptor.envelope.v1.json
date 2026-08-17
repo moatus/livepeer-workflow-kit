@@ -1,0 +1,181 @@
+{
+  "$defs": {
+    "Provenance": {
+      "additionalProperties": true,
+      "properties": {
+        "producer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Producer"
+        },
+        "source_descriptor_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Descriptor Id"
+        }
+      },
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Timebase": {
+      "additionalProperties": true,
+      "description": "Canonical media timebase, optionally mapped to wallclock.\n\nThe default timebase across inter-block contracts is ``media`` (seconds from media\nstart). ``session_started_at`` / ``media_time_zero_wallclock`` let consumers align\nmedia time to wallclock when needed.",
+      "properties": {
+        "end_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Seconds"
+        },
+        "kind": {
+          "default": "media",
+          "enum": [
+            "media",
+            "wallclock"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "media_time_zero_wallclock": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Media Time Zero Wallclock"
+        },
+        "session_started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Started At"
+        },
+        "start_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Seconds"
+        }
+      },
+      "title": "Timebase",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "Shared envelope wrapping any typed descriptor.",
+  "properties": {
+    "checksum": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Checksum"
+    },
+    "descriptor_id": {
+      "title": "Descriptor Id",
+      "type": "string"
+    },
+    "kind": {
+      "title": "Kind",
+      "type": "string"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    },
+    "mime_type": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Mime Type"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "schema_version": {
+      "const": "livepeer.descriptor.v1",
+      "default": "livepeer.descriptor.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "step_id": {
+      "title": "Step Id",
+      "type": "string"
+    },
+    "timebase": {
+      "$ref": "#/$defs/Timebase"
+    },
+    "uri": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Uri"
+    }
+  },
+  "required": [
+    "descriptor_id",
+    "session_id",
+    "step_id",
+    "kind"
+  ],
+  "title": "DescriptorEnvelope",
+  "type": "object"
+}

@@ -1,0 +1,161 @@
+pack_id: auto-clipper
+version: 0.1.0
+workflow: workflow.json
+description: >-
+  Turn a finite recording into ranked, captioned vertical clips while keeping
+  source resolution, audio transcription, whole-video editing, and publishing
+  handoff in the supervised session runtime.
+
+inputs:
+  source:
+    schema: livepeer.input.media_source.v1
+    required: true
+    description: A finite local file or HTTP(S) recording URL.
+  max_clips:
+    type: integer
+    default: 3
+    description: Maximum number of ranked clips to render.
+  min_clip_seconds:
+    type: number
+    default: 15
+    description: Minimum duration of a selected clip.
+  max_clip_seconds:
+    type: number
+    default: 60
+    description: Maximum duration of a selected clip.
+  aspect_ratio:
+    type: string
+    default: "9:16"
+    description: Portrait output aspect ratio.
+  ranking_max_total_units:
+    type: integer
+    default: 512
+    description: Hard work-unit cap for moment ranking.
+  render_width:
+    type: integer
+    default: 1080
+    description: Portrait output width; must pair with an exact 9:16 height.
+  render_height:
+    type: integer
+    default: 1920
+    description: Portrait output height; must pair with an exact 9:16 width.
+  render_fps:
+    type: integer
+    default: 30
+    description: Output frame rate.
+  caption_font_size:
+    type: integer
+    default: 52
+    description: Burned-caption font size.
+
+outputs:
+  events:
+    schema: livepeer.event.v1
+  artifacts:
+    schema: livepeer.artifact_manifest.v1
+  search:
+    schema: livepeer.search_index.v1
+  clips:
+    schema: livepeer.auto_clipper_manifest.v1
+  publishing:
+    schema: livepeer.publish_manifest.v1
+
+capabilities:
+  required:
+    - task: transcribe
+      version: "^1.0"
+      transport: http-multipart
+      binding: provider
+      provider_capability: openai:audio-transcriptions
+      interaction_mode: http-multipart@v0
+    - task: vision.screen_understanding
+      version: "^1.0"
+      transport: http
+      binding: provider
+      interaction_mode: http-reqresp@v0
+    - task: chat
+      version: "^1.0"
+      transport: http
+      binding: provider
+      provider_capability: openai:chat-completions
+      interaction_mode: http-reqresp@v0
+  optional:
+    - task: text.summarize
+      version: "^1.0"
+    - task: text.embed
+      version: "^1.0"
+
+runtime:
+  bounded: true
+  default_duration_seconds: 600
+  max_duration_seconds: 14400
+  timebase: media
+  heartbeat_seconds: 5
+  retry_policy: standard-streaming
+  budget:
+    max_cost_usd: 3.00
+    max_gpu_seconds: 1800
+    max_artifact_mb: 1024
+  recipe:
+    name: auto-clipper
+    version: v1
+    settings:
+      max_clips: 3
+      min_clip_seconds: 15
+      max_clip_seconds: 60
+      aspect_ratio: "9:16"
+      ranking_max_total_units: 512
+      render_width: 1080
+      render_height: 1920
+      render_fps: 30
+      caption_font_size: 52
+
+artifacts:
+  retention_days: 30
+  default_sink: local
+  signed_urls: false
+  required:
+    - kind: execution_proof
+      result_field: execution_proof_json_path
+      produced_by_step_id: runtime_execution_proof
+      mime_type: application/json
+      on_missing: fail
+    - kind: transcript_words
+      result_field: transcript_words_json_path
+      produced_by_step_id: runtime_word_transcription
+      mime_type: application/json
+      on_missing: fail
+    - kind: ranked_moments
+      result_field: ranked_moments_json_path
+      produced_by_step_id: runtime_moment_ranking
+      mime_type: application/json
+      on_missing: fail
+    - kind: clips_manifest
+      result_field: clips_manifest_path
+      produced_by_step_id: runtime_clip_renderer
+      mime_type: application/json
+      on_missing: fail
+    - kind: publish_manifest
+      result_field: publish_manifest_path
+      produced_by_step_id: runtime_publish_handoff
+      mime_type: application/json
+      on_missing: fail
+
+search:
+  enabled: true
+  index_events: true
+  index_transcript: true
+  index_visual_context: true
+
+compatibility:
+  roboflow_blocks: "^0.1"
+  livepeer_session_runtime: "^0.1"
+
+tests:
+  acceptance:
+    - portable-stock-roboflow-workflow
+    - word-timestamps-valid
+    - ranked-moments-valid
+    - captioned-vertical-clips-valid
+    - artifact-checksums-valid
+    - publishing-requires-approval

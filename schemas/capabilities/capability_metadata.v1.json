@@ -1,0 +1,153 @@
+{
+  "$defs": {
+    "CapabilityAuth": {
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        }
+      },
+      "title": "CapabilityAuth",
+      "type": "object"
+    },
+    "CapabilityFallback": {
+      "additionalProperties": true,
+      "properties": {
+        "allowed": {
+          "default": false,
+          "title": "Allowed",
+          "type": "boolean"
+        },
+        "compatible_tasks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Compatible Tasks",
+          "type": "array"
+        }
+      },
+      "title": "CapabilityFallback",
+      "type": "object"
+    },
+    "CapabilityPricing": {
+      "additionalProperties": true,
+      "properties": {
+        "price_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Usd"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        }
+      },
+      "title": "CapabilityPricing",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "description": "What a runner/broker advertises for a task.",
+  "properties": {
+    "auth": {
+      "$ref": "#/$defs/CapabilityAuth"
+    },
+    "fallback_policy": {
+      "$ref": "#/$defs/CapabilityFallback"
+    },
+    "health_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Health Url"
+    },
+    "latency_class": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Latency Class"
+    },
+    "model_constraints": {
+      "additionalProperties": true,
+      "title": "Model Constraints",
+      "type": "object"
+    },
+    "pricing": {
+      "$ref": "#/$defs/CapabilityPricing"
+    },
+    "readiness": {
+      "additionalProperties": true,
+      "title": "Readiness",
+      "type": "object"
+    },
+    "region": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Region"
+    },
+    "task": {
+      "title": "Task",
+      "type": "string"
+    },
+    "transports": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Transports",
+      "type": "array"
+    },
+    "version": {
+      "default": "1.0.0",
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "task"
+  ],
+  "title": "CapabilityMetadata",
+  "type": "object"
+}
