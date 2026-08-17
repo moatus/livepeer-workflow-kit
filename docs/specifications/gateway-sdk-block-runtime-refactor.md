@@ -1,11 +1,10 @@
 # Livepeer Roboflow Runtime Convergence Specification
 
-Status: Proposed  
+Status: Adopted — authorized by Decision 021 — Runtime Convergence
+(2026-08-17)  
 Supersedes: the Gateway-SDK-only block-runtime refactor draft  
 Related decisions: Decision 015 — Proportional Rigor and Decision 020 — SDK
 Parity and Agent Spend Autonomy  
-Required authorizing decision: Decision 021 — Runtime Convergence (to be
-created before implementation)  
 Scope: `livepeer-workflow-kit` authoring, Roboflow execution, Livepeer blocks,
 provider transports, and the agent skill
 
@@ -519,112 +518,226 @@ demonstrate a smaller shared contract.
 
 ## 10. Migration Plan
 
-### Step 0 — Align direction and preserve history
+The migration is divided into phases. Each phase is one agent-sized work
+packet with an explicit done-when exit, and the exit tests land in the same
+change as the implementation. Phases 1 through 4 are strictly sequential.
+Phases 5 and 6 may run in parallel after Phase 4. Phase 7 requires every
+earlier phase; Phase 8 is last. The phase list below is the only progress
+tracking; these migration phases are unrelated to the historical
+`gates/phase-N` ladder, which stays frozen.
 
-- Preserve the current dirty tree with one immutable archival commit, bundle,
-  or equivalent snapshot before structural edits. Do not block convergence on
-  retroactively polishing the historical tree into a review narrative.
-- Create Decision 021 as the one short authorizing convergence decision. It
-  adopts Section 2, amends the roadmap, and marks the executor/session/provider
-  clauses of Decisions 004, 005, 007, 010 through 012, and 020 superseded. It
-  adds no gate, evidence schema, or review ladder.
+### Phase 0 — Align direction and preserve history (complete)
+
+- Preserve the dirty tree with one immutable archival baseline.
+  Done: baseline commits `47f9da8..0ac9707` on `main`.
+- Create Decision 021 as the one short authorizing convergence decision,
+  superseding the executor/session/provider clauses of Decisions 004, 005,
+  007, 010 through 012, and 020.
+  Done: `decisions/021-runtime-convergence.md`.
 - Amend the roadmap, product overview/specification, `AGENTS.md`, and
-  `CLAUDE.md` to use the product boundary in Section 2.
-- Freeze new phase gates, evidence schemas, recorded-provider modes, and
-  application recipes during convergence.
-- Preserve genuine external spend, settlement, and credential-safety evidence;
-  archive other milestone ceremony away from the core development path.
+  `CLAUDE.md` to the Section 2 product boundary.
+  Done: supersession banners and rewritten instructions, commit `c672867`.
+- Standing rules for the remaining phases: freeze new phase gates, evidence
+  schemas, recorded-provider modes, and application recipes; preserve genuine
+  external spend, settlement, and credential-safety evidence as immutable
+  history.
 
-### Step 1 — Prove the vertical execution spine
+### Phase 1 — Generic executor and native passthrough
 
-- Implement only the minimum accurate manifests needed for two Livepeer blocks.
-- Run one ordinary graph containing a stock block and those two Livepeer blocks
-  through stock Roboflow with normal selector propagation.
-- Create the minimum generic executor, conditional runtime injection, shared
-  limits, drivers, and transport wiring needed for that graph; do not preserve
-  one-block admission assumptions.
-- Prove native-only passthrough and the mixed graph before polishing the full
-  catalog or migrating every capability.
+Scope:
 
-### Step 2 — Make execution generally Roboflow-native
-
-- Introduce one thin stock-Roboflow workflow executor.
-- Delegate native-only graphs directly without constructing Livepeer state.
-- Create/inject dependencies through documented Roboflow initialization
-  parameters only for graphs containing Livepeer blocks.
-- Remove the hard-coded text-completion graph profile.
-- Make pack invocation resolve into this same executor.
+- Introduce one thin stock-Roboflow workflow executor behind `run --workflow`.
+- Load portable workflow JSON without rewriting it into a kit-specific graph
+  representation.
+- Delegate native-only graphs directly to stock Roboflow with no Livepeer
+  state, factory call, provider flags, or kit-specific allowlist/denylist.
+- Remove the one-block text-completion admission profile from execution.
 - Return normal Roboflow outputs before any optional recording layer.
 
-### Step 3 — Complete the authoring surface
+Done when:
 
-- Add installed `blocks` and `describe-block` JSON commands for the installed
-  Roboflow environment.
-- Generate their results from actual registered block manifests and bindings.
-- Repair static validation so every advertised golden passes without run-time
-  provider options and native blocks receive no kit-specific restrictions.
+- A native-only graph runs through `run --workflow` with no Livepeer options
+  and no Livepeer runtime construction.
+- A representative native-only workflow produces equivalent declared outputs
+  with the Livepeer plugin absent and present.
+- The executor accepts any graph the installed stock Roboflow environment
+  accepts.
+
+### Phase 2 — `RunLimits`, `LivepeerRuntime`, and the text driver
+
+This phase completes the vertical execution spine and is the risk
+concentrator: it is where the design meets stock Roboflow initialization
+mechanics. If those mechanics cannot support conditional injection as
+specified, amend this specification before any later phase proceeds.
+
+Scope:
+
+- Implement `RunLimits` (Section 5.4, closed inventory, mechanically
+  enforced) and `LivepeerRuntime` (Section 5.5) with one package-owned
+  runtime factory.
+- Inject the runtime through documented stock Roboflow initialization
+  parameters only when the graph contains Livepeer blocks; inject once,
+  close once.
+- Enforce at the factory boundary that `gateway_sdk` requires a positive
+  caller-declared `max_price_wei`; fail closed before graph execution.
+- Move chat payload construction and response normalization into an
+  OpenAI-compatible text-completion driver; bind the existing
+  text-completion block to it.
+- Implement only the minimum accurate manifests needed for the blocks this
+  phase uses.
+
+Done when:
+
+- One ordinary graph containing at least one stock block and two Livepeer
+  text-completion blocks executes through the stock engine with normal
+  selector propagation.
+- Both Livepeer blocks share one authorization maximum and deadline, and the
+  next over-budget authorization is rejected before signer I/O.
+- Concurrent Livepeer blocks update the shared counter safely.
+- `LivepeerRuntime` closes exactly once on success, failure, timeout, and
+  cancellation, and a Livepeer block invoked without a runtime fails with
+  `livepeer_runtime_missing`.
+
+### Phase 3 — Transcription driver and transport cleanup
+
+Scope:
+
+- Move PCM preparation and the realtime WebSocket transcription protocol into
+  an audio-transcription driver; bind the audio transcription block to it.
+- Define the minimal driver and application-client interfaces required by the
+  existing text and transcription protocols; add primitives only when one of
+  these two concrete implementations requires them.
+- Remove task/application switches, capability-module imports, and domain
+  protocol code from the Gateway SDK transport.
+- Remove process-global or private-SDK monkeypatching; use official public
+  SDK behavior or fail clearly when a required primitive does not exist.
+
+Done when:
+
+- The Gateway SDK transport contains no task, block, model, or
+  known-application branching and imports no capability or block modules.
+- Transcription executes through its driver over the shared runtime inside a
+  mixed graph.
+- A synthetic third driver executes through the runtime without any provider
+  or transport edit (representative test).
+
+### Phase 4 — Endpoint parity
+
+Scope:
+
+- Route endpoint execution through the same capability drivers and
+  normalized outputs.
+- Compose domain output and namespaced provider metadata per Section 7 for
+  both providers.
+
+Done when:
+
+- The same mixed workflow runs through `endpoint` and `gateway_sdk` without
+  changing its declared block inputs or domain outputs.
+- Representative success and failure cases produce the same task-block domain
+  schema on both providers, with provider-specific metadata confined to its
+  namespace.
+
+### Phase 5 — Authoring surface
+
+May run in parallel with Phase 6 after Phase 4.
+
+Scope:
+
+- Add installed `blocks` and `describe-block` JSON commands generated from
+  the actual installed Roboflow registry, block manifests, and Livepeer
+  bindings (Section 5.2).
+- Repair static validation: Livepeer portability rules apply only to Livepeer
+  blocks, and no credentials, provider, budget, or timeout is ever required.
 - Choose one block discriminator convention and migrate aliases explicitly.
 
-### Step 4 — Converge `RunLimits`, drivers, and provider transports
+Done when:
 
-- Create one `RunLimits` before preparation or provider work begins in a mixed
-  graph.
-- Create one `LivepeerRuntime` per graph execution containing Livepeer blocks.
-- Inject it once and close it once.
-- Ensure concurrent Livepeer blocks share the Gateway authorization counter and
-  deadline safely.
-- Keep the closed inventory in Section 5.4 mechanically enforced.
-- Define the minimal driver and application-client interfaces required by the
-  existing text and transcription protocols.
-- Move text payload/result behavior into a text-completion driver.
-- Move PCM preparation and realtime transcription protocol behavior into an
-  audio-transcription driver.
-- Remove task/application switches and domain imports from Gateway transport.
-- Route endpoint execution through the same drivers and normalized outputs.
-- Remove process-global or private-SDK monkeypatching; use official public SDK
-  behavior or fail clearly when a required primitive does not exist.
-- Require the positive Gateway authorization maximum at the runtime-factory
-  boundary.
+- Every advertised golden completes `build -> validate` in a clean
+  installation with no run-time provider options.
+- A clean-installed blind agent can discover exact block schemas, including
+  executable provider bindings and actionable non-executable reasons, without
+  reading repository source.
+- Stock and third-party blocks appear in the catalog without being treated as
+  Livepeer capabilities.
 
-### Step 5 — Consolidate construction and convenience commands
+### Phase 6 — Construction and convenience consolidation
 
-- Keep one runtime/provider factory.
-- Delete block-local, CLI-local, and adapter-local provider constructors.
-- Make `transcribe` and `analyze` wrappers over the installed block drivers.
-- Make missing provider configuration and missing driver compatibility distinct
-  actionable errors.
+May run in parallel with Phase 5 after Phase 4.
 
-### Step 6 — Remove superseded architecture
+Scope:
 
-- Delete or reduce `finite_workflow.py` to the new generic executor; no canary
+- Keep exactly one runtime/provider construction location; delete
+  block-local, CLI-local, and adapter-local provider constructors.
+- Make `transcribe` and `analyze` convenience wrappers over the installed
+  block drivers and shared runtime.
+- Make missing provider configuration and missing driver compatibility
+  distinct actionable errors.
+
+Done when:
+
+- One provider/runtime construction location remains in the package.
+- Direct commands and authored workflows using the same driver produce
+  equivalent capability results and report the same underlying safe codes.
+
+### Phase 7 — Deletion sweep
+
+Requires all earlier phases.
+
+Scope:
+
+- Delete or reduce `finite_workflow.py` to the Phase 1 executor; no canary
   profile remains.
-- Remove `SessionRuntime` from the core `run` path.
-- Remove pack-id and recipe-name branches from generic CLI/runtime modules.
-- Remove the decorative recipe registry unless it becomes a separately owned,
-  externally installable application extension.
+- Remove `SessionRuntime` from the core `run` path; packs resolve to workflow
+  JSON plus optional default inputs on the one executor and select no other
+  runtime.
+- Remove pack-id and recipe-name branches from generic CLI/runtime modules;
+  remove the recipe registry unless it becomes a separately owned, externally
+  installable application extension.
 - Remove legacy source/capture/session blocks from default `load_blocks()`;
   place genuinely required compatibility blocks in an explicitly named
   compatibility plugin.
-- Remove direct provider implementations, duplicated clients, dead framework
-  modules, and recorded product providers that are not small test fixtures.
-- Remove `runner` from the production provider enum and normal CLI/skill path;
-  retain only ordinary endpoint configuration or test-private substitutes.
+- Remove `runner` from the production provider enum and the normal CLI/skill
+  path; retain only ordinary endpoint configuration or test-private
+  substitutes.
+- Remove recorded product providers that are not small test fixtures,
+  duplicated clients, and dead framework modules.
 - Remove `testing_tier`, `t2_eligible`, phase, gate, and evidence vocabulary
   from public CLI and block results.
 
-### Step 7 — Rewrite the skill around the happy path
+Done when:
 
-The main skill flow is:
+- The Section 11 "Convergence and proportionality" criteria pass: superseded
+  paths are absent rather than retained behind compatibility branches, the
+  provider surface is exactly `endpoint` and `gateway_sdk`, and net core
+  runtime/provider LOC is negative.
+- The full offline suite is green with the deletions in place.
+
+### Phase 8 — Skill rewrite
+
+Last; requires the finished CLI surface.
+
+Scope:
+
+- Rewrite the skill around the happy path:
 
 ```text
 blocks -> author/build -> validate -> run -> read outputs
 ```
 
-For native-only graphs, this flow contains no provider setup. When a graph uses
-Livepeer blocks, provider guidance explains only that endpoint uses configured
-API access and Gateway SDK additionally requires a native authorization
-maximum. The normal skill path describes the shared maximum and timeout in no
-more than two sentences and does not teach ledger internals.
+- For native-only graphs the flow contains no provider setup. When a graph
+  uses Livepeer blocks, provider guidance explains only that endpoint uses
+  configured API access and Gateway SDK additionally requires a native
+  authorization maximum, described with the timeout in no more than two
+  sentences.
+- Remove ledger, tier, milestone, and decision vocabulary from the skill and
+  its references; the CLI is the block catalog, not a hand-maintained list.
+
+Done when:
+
+- A clean-installed agent following only the skill discovers blocks, authors
+  a mixed workflow, validates it, and runs it, using at most the four
+  primary commands before reading outputs.
 
 ## 11. Acceptance Criteria
 
