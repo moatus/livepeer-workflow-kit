@@ -34,6 +34,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 \
     libgstreamer1.0-0 \
     libgstreamer-plugins-base1.0-0 \
+    libnginx-mod-rtmp \
+    nginx \
     gstreamer1.0-tools \
     gstreamer1.0-plugins-base \
     gstreamer1.0-plugins-good \
@@ -59,6 +61,7 @@ COPY scripts ./scripts
 COPY tests ./tests
 COPY references/raspberry_ninja ./references/raspberry_ninja
 COPY references/roboflow-inference ./references/roboflow-inference
+COPY docker/nginx-rtmp.conf /etc/nginx/livepeer-rtmp.conf
 COPY docker/entrypoint.sh /usr/local/bin/livepeer-poc
 RUN chmod +x /usr/local/bin/livepeer-poc
 

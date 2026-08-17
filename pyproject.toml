@@ -6,18 +6,85 @@ build-backend = "setuptools.build_meta"
 name = "roboflow-livepeer-blocks"
 version = "0.1.0"
 description = "Livepeer Open Clearinghouse audio transcription block for Roboflow Workflows."
-requires-python = ">=3.10"
+requires-python = ">=3.12,<3.13"
 dependencies = [
+  "aiohttp>=3.9,<4",
   "fastapi>=0.110",
   "httpx>=0.25",
   "pydantic>=2",
+  "python-dotenv~=1.2.2",
+  "pyyaml>=6",
   "python-multipart>=0.0.9",
   "uvicorn>=0.29",
   "websockets>=13.0,<16.0",
+  "inference==1.2.11",
+  "livepeer-gateway>=1.0,<2",
 ]
 
-[tool.setuptools]
-packages = ["roboflow_livepeer_blocks"]
+[project.scripts]
+livepeer-roboflow = "livepeer_roboflow.entrypoint:main"
+
+[tool.setuptools.packages.find]
+include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*"]
+
+[tool.setuptools.data-files]
+"share/livepeer-agent-media" = ["runners.toml", ".env.example"]
+"share/livepeer-agent-media/capability-manifests" = ["capability-manifests/*.json"]
+"share/livepeer-agent-media/gateway-sdk-primary/evidence" = [
+  "gates/gateway-sdk-primary/evidence/m0-sdk-canary.json",
+  "gates/gateway-sdk-primary/evidence/m0-sdk-inspection.json",
+  "gates/gateway-sdk-primary/evidence/m3-reviewed-application-contract.json",
+]
+"share/livepeer-agent-media/example-workflows" = ["example-workflows/*.json"]
+"share/livepeer-agent-media/fixtures/m4" = ["fixtures/m4/*.json"]
+"share/livepeer-agent-media/fixtures/gateway-sdk-transcription" = [
+  "fixtures/gateway-sdk-transcription/*.json",
+]
+"share/livepeer-agent-media/production-workflows" = ["production-workflows/*.json"]
+"share/livepeer-agent-media/workflow-packs/meeting-memory" = [
+  "workflow-packs/meeting-memory/pack.yaml",
+  "workflow-packs/meeting-memory/workflow.json",
+  "workflow-packs/meeting-memory/README.md",
+]
+"share/livepeer-agent-media/workflow-packs/meeting-memory/examples" = [
+  "workflow-packs/meeting-memory/examples/run.md",
+]
+"share/livepeer-agent-media/workflow-packs/auto-clipper" = [
+  "workflow-packs/auto-clipper/pack.yaml",
+  "workflow-packs/auto-clipper/workflow.json",
+  "workflow-packs/auto-clipper/README.md",
+]
+"share/livepeer-agent-media/workflow-packs/auto-clipper/examples" = [
+  "workflow-packs/auto-clipper/examples/run.md",
+]
+"share/livepeer-agent-media/graph-templates/screen-understanding-path" = [
+  "graph-templates/screen-understanding-path/template.yaml",
+]
+"share/livepeer-agent-media/schemas/descriptors" = ["schemas/descriptors/*.json"]
+"share/livepeer-agent-media/schemas/events" = ["schemas/events/*.json"]
+"share/livepeer-agent-media/schemas/artifacts" = ["schemas/artifacts/*.json"]
+"share/livepeer-agent-media/schemas/search" = ["schemas/search/*.json"]
+"share/livepeer-agent-media/schemas/packs" = ["schemas/packs/*.json"]
+"share/livepeer-agent-media/schemas/capabilities" = ["schemas/capabilities/*.json"]
+"share/livepeer-agent-media/schemas/cli" = ["schemas/cli/*.json"]
+"share/livepeer-agent-media/skills/livepeer-workflow-construction" = [
+  "skills/livepeer-workflow-construction/SKILL.md",
+]
+"share/livepeer-agent-media/skills/livepeer-workflow-construction/agents" = [
+  "skills/livepeer-workflow-construction/agents/*.yaml",
+]
+"share/livepeer-agent-media/skills/livepeer-workflow-construction/references" = [
+  "skills/livepeer-workflow-construction/references/*.md",
+]
+"share/livepeer-agent-media/skills/livepeer-auto-clipper" = [
+  "skills/livepeer-auto-clipper/SKILL.md",
+]
+"share/livepeer-agent-media/skills/livepeer-auto-clipper/agents" = [
+  "skills/livepeer-auto-clipper/agents/*.yaml",
+]
+"share/livepeer-agent-media/skills/livepeer-auto-clipper/references" = [
+  "skills/livepeer-auto-clipper/references/*.md",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

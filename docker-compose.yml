@@ -13,10 +13,10 @@ services:
       NEMO_DIARIZED_RUNNER_URL: ${NEMO_DIARIZED_RUNNER_URL:-http://audio-diarized-transcription-runner:8080}
       FLORENCE2_RUNNER_URL: ${FLORENCE2_RUNNER_URL:-}
       LIVEPEER_VISION_BACKEND: ${LIVEPEER_VISION_BACKEND:-livepeer_remote}
-      LIVEPEER_VISION_CAPABILITY: ${LIVEPEER_VISION_CAPABILITY:-openai:vision}
-      LIVEPEER_VISION_OFFERING: ${LIVEPEER_VISION_OFFERING:-florence-2-large}
+      LIVEPEER_VISION_CAPABILITY: ${LIVEPEER_VISION_CAPABILITY:-}
+      LIVEPEER_VISION_OFFERING: ${LIVEPEER_VISION_OFFERING:-}
       LOCAL_AUDIO_INGEST_URL: ${LOCAL_AUDIO_INGEST_URL:-http://local-audio-ingest:8876}
-      VDO_SIGNALING_SERVER_URL: ${VDO_SIGNALING_SERVER_URL:-wss://vdo-signaling-bridge:9443}
+      VDO_SIGNALING_SERVER_URL: ${VDO_SIGNALING_SERVER_URL:-wss://livepeer-ingest:9443}
       DISABLE_VERSION_CHECK: "true"
       METRICS_ENABLED: "false"
       CORE_MODEL_GAZE_ENABLED: "false"
@@ -62,12 +62,34 @@ services:
       - ./:/workspace/livepeer
       - ./artifacts:/workspace/livepeer/artifacts
 
+  livepeer-ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: livepeer-roboflow-transcription-poc:local
+    command: ["ingest", "--host", "0.0.0.0", "--vdo-port", "9443", "--rtmp-port", "1935", "--cert-dir", "/workspace/livepeer-runtime/certs/vdo-signaling-bridge"]
+    environment:
+      PYTHONPATH: /workspace/livepeer:/workspace/livepeer/references/roboflow-inference
+      WORKFLOWS_PLUGIN_ONLY_CORE: "true"
+      WORKFLOWS_PLUGINS: roboflow_livepeer_blocks
+      VDO_SIGNALING_SERVER_URL: wss://livepeer-ingest:9443
+    ports:
+      - "9443:9443"
+      - "1935:1935"
+    networks:
+      default:
+        aliases:
+          - vdo-signaling-bridge
+    volumes:
+      - ./:/workspace/livepeer
+      - livepeer-ingest-certs:/workspace/livepeer-runtime/certs
+
   vdo-signaling-bridge:
     build:
       context: .
       dockerfile: Dockerfile
     image: livepeer-roboflow-transcription-poc:local
-    command: ["vdo-bridge", "--host", "0.0.0.0", "--port", "9443"]
+    command: ["ingest", "--host", "0.0.0.0", "--vdo-port", "9443", "--rtmp-port", "1935", "--cert-dir", "/workspace/livepeer-runtime/certs/vdo-signaling-bridge"]
     environment:
       PYTHONPATH: /workspace/livepeer:/workspace/livepeer/references/roboflow-inference
       WORKFLOWS_PLUGIN_ONLY_CORE: "true"
@@ -75,9 +97,10 @@ services:
       VDO_SIGNALING_SERVER_URL: wss://vdo-signaling-bridge:9443
     ports:
       - "9443:9443"
+      - "1935:1935"
     volumes:
       - ./:/workspace/livepeer
-      - ./artifacts:/workspace/livepeer/artifacts
+      - livepeer-ingest-certs:/workspace/livepeer-runtime/certs
 
   audio-diarized-transcription-runner:
     profiles:
@@ -167,6 +190,7 @@ services:
               capabilities: [gpu]
 
 volumes:
+  livepeer-ingest-certs:
   audio-diarized-transcription-model-cache:
   audio-diarized-transcription-nemo-cache:
   audio-diarized-transcription-runner-work:
