@@ -1,0 +1,4 @@
+interface:
+  display_name: "Livepeer Auto-Clipper"
+  short_description: "Create verified captioned vertical clips"
+  default_prompt: "Use $livepeer-auto-clipper to turn this recording into captioned shorts and return verified artifacts."

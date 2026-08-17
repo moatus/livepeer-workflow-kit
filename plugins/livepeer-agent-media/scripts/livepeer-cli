@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Locate or install the packaged livepeer-roboflow CLI, then execute it.
+
+The plugin bundle may carry a wheel under ``wheels/``. Packaging systems may
+instead install that wheel alongside the plugin, or point this launcher at a
+wheel with ``LIVEPEER_ROBOFLOW_ARTIFACT``. No source checkout is required.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import venv
+
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+MANAGED_ROOT = Path(
+    os.environ.get(
+        "LIVEPEER_AGENT_MEDIA_HOME",
+        Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+        / "livepeer-agent-media",
+    )
+).expanduser()
+MANAGED_VENV = MANAGED_ROOT / "venv"
+
+
+def _venv_python() -> Path:
+    return MANAGED_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _module_available(python: str | Path) -> bool:
+    probe = subprocess.run(
+        [
+            str(python),
+            "-c",
+            "import importlib,sys;"
+            "importlib.import_module('livepeer_roboflow.cli');"
+            "sys.exit(0)",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return probe.returncode == 0
+
+
+def _artifact() -> Path | None:
+    explicit = os.environ.get("LIVEPEER_ROBOFLOW_ARTIFACT")
+    if explicit:
+        candidate = Path(explicit).expanduser().resolve()
+        if candidate.is_file() and candidate.suffix == ".whl":
+            return candidate
+        raise RuntimeError(
+            "LIVEPEER_ROBOFLOW_ARTIFACT must name a packaged .whl file"
+        )
+    wheels = sorted((PLUGIN_ROOT / "wheels").glob("*.whl"))
+    if len(wheels) > 1:
+        product = [
+            wheel
+            for wheel in wheels
+            if wheel.name.startswith(("livepeer_workflow_kit-", "livepeer_roboflow-"))
+        ]
+        wheels = product
+    if len(wheels) == 1:
+        return wheels[0]
+    if len(wheels) > 1:
+        raise RuntimeError(
+            "plugin contains multiple product wheels; set "
+            "LIVEPEER_ROBOFLOW_ARTIFACT to the intended wheel"
+        )
+    return None
+
+
+def _install(artifact: Path) -> Path:
+    MANAGED_ROOT.mkdir(parents=True, exist_ok=True)
+    python = _venv_python()
+    if not python.is_file():
+        venv.EnvBuilder(with_pip=True, clear=False).create(MANAGED_VENV)
+    command = [
+        str(python),
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--find-links",
+        str(artifact.parent),
+    ]
+    if os.environ.get("LIVEPEER_AGENT_MEDIA_OFFLINE", "").lower() in {
+        "1",
+        "true",
+        "yes",
+    }:
+        command.append("--no-index")
+    # The default product wheel owns the full public workflow runtime:
+    # installed-stock Inference, the official Gateway SDK, and dotenv.
+    command.append(str(artifact))
+    # Keep first-run installation noise off stdout so a forwarded ``--json``
+    # command still produces exactly one CLI JSON document.
+    completed = subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"could not install packaged CLI wheel (pip exit {completed.returncode})"
+        )
+    if not _module_available(python):
+        raise RuntimeError("packaged wheel installed without livepeer_roboflow")
+    return python
+
+
+def _command() -> list[str]:
+    explicit_command = os.environ.get("LIVEPEER_ROBOFLOW_COMMAND")
+    if explicit_command:
+        resolved = shutil.which(explicit_command) or explicit_command
+        if Path(resolved).is_file():
+            return [resolved]
+        raise RuntimeError(
+            "LIVEPEER_ROBOFLOW_COMMAND does not name an executable file"
+        )
+
+    installed = shutil.which("livepeer-roboflow")
+    if installed:
+        return [installed]
+
+    explicit_python = os.environ.get("LIVEPEER_ROBOFLOW_PYTHON")
+    if explicit_python and _module_available(explicit_python):
+        return [explicit_python, "-m", "livepeer_roboflow"]
+
+    managed_python = _venv_python()
+    if managed_python.is_file() and _module_available(managed_python):
+        return [str(managed_python), "-m", "livepeer_roboflow"]
+
+    if _module_available(sys.executable):
+        return [sys.executable, "-m", "livepeer_roboflow"]
+
+    artifact = _artifact()
+    if artifact is not None:
+        python = _install(artifact)
+        return [str(python), "-m", "livepeer_roboflow"]
+
+    raise RuntimeError(
+        "livepeer-roboflow is not installed and the plugin has no bundled "
+        "wheel; install the packaged Python artifact or set "
+        "LIVEPEER_ROBOFLOW_ARTIFACT"
+    )
+
+
+def _emit_failure(message: str) -> None:
+    args = sys.argv[1:]
+    if "--json" in args:
+        command = next((arg for arg in args if not arg.startswith("-")), "bootstrap")
+        print(
+            json.dumps(
+                {
+                    "schema_version": "livepeer.cli.v1",
+                    "command": command,
+                    "ok": False,
+                    "result": None,
+                    "error": {
+                        "type": "cli_unavailable",
+                        "message": message,
+                        "actions": [
+                            "install the packaged livepeer-roboflow wheel",
+                            "or set LIVEPEER_ROBOFLOW_ARTIFACT to that wheel",
+                        ],
+                    },
+                },
+                sort_keys=True,
+            )
+        )
+    else:
+        print(f"livepeer-agent-media: {message}", file=sys.stderr)
+
+
+def main() -> int:
+    try:
+        command = _command()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        _emit_failure(str(exc))
+        return 127
+    os.execv(command[0], [*command, *sys.argv[1:]])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

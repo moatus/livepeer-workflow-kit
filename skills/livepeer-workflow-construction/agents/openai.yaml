@@ -1,3 +1,4 @@
-display_name: Livepeer Workflow Construction
-short_description: Compose Livepeer media workflows from raw blocks and run authored workflow JSON.
-default_prompt: Use this skill to design a Livepeer media workflow from the requested inputs and outputs, compose the needed blocks, run the authored workflow, and report artifacts.
+interface:
+  display_name: "Livepeer Workflow Construction"
+  short_description: "Build and run auditable media workflows"
+  default_prompt: "Use $livepeer-workflow-construction to process this media through the installed JSON CLI and return verified artifacts."
