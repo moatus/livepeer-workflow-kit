@@ -1,0 +1,19 @@
+{
+  "schema_version": "livepeer.gate_evidence.v1",
+  "evidence_id": "replace-with-catalog-observation-id",
+  "tier": "T2",
+  "scope": "endpoint-capability-proof",
+  "status": "external_blocked",
+  "captured_at": "replace-with-runtime-UTC-timestamp",
+  "secret_free": true,
+  "blocker": {
+    "code": "loc_no_compatible_vision_offering",
+    "catalog_checked": true,
+    "compatible_offering_count": 0,
+    "paid_call_attempted": false,
+    "requested_task": "image_understanding",
+    "catalog_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "observed_at": "2026-07-27T12:00:00Z",
+    "resume_command": "refresh LOC discovery and rerun only after one compatible vision offering appears"
+  }
+}

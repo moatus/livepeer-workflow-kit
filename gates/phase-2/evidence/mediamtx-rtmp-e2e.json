@@ -1,0 +1,86 @@
+{
+  "actual_execution": true,
+  "adapter": {
+    "adapter_id": "mediamtx",
+    "audio_branch_observed": true,
+    "fanout_adapter_id": "ffmpeg-fanout",
+    "plan_valid": true,
+    "start_observed": true,
+    "upstream_start_count": 1,
+    "video_branch_observed": true
+  },
+  "binary": {
+    "binary_sha256": "7dd8b247dac4105fa938fbae6222ebfe6e7889cdcfba219d65ea88144153c3c0",
+    "checksum_source": "selected.sha256",
+    "checksum_verified": true,
+    "downloaded_by_gate": false,
+    "release_archive": "mediamtx_v1.19.2_linux_amd64.tar.gz",
+    "release_archive_sha256": "f9c601cc303ceca8fad2883917b022882672c5bc56311e92dbceb16e5f20c60c",
+    "version": "v1.19.2"
+  },
+  "captured_at": "2026-07-20T02:32:19Z",
+  "cleanup": {
+    "adapter_stopped": true,
+    "orphan_processes": 0,
+    "publisher_stopped": true
+  },
+  "evidence_id": "phase2-local-mediamtx_rtmp_e2e-v1",
+  "evidence_kind": "mediamtx_rtmp_e2e",
+  "execution": {
+    "config_generated": true,
+    "control_api_path": "live/phase2/source",
+    "control_api_path_published": true,
+    "control_api_ready": true,
+    "local_only": true
+  },
+  "fixture": {
+    "duration_seconds": 5.0,
+    "has_audio": true,
+    "has_video": true,
+    "known_markers_seconds": [
+      1.0,
+      3.0
+    ],
+    "sha256": "a8c4b548b7857bcdd27ea2db819589c658fb303aa8d1f4ce747692513dcba012"
+  },
+  "observations": {
+    "audio_marker_sample_offsets": [
+      13120,
+      62080,
+      94080
+    ],
+    "audio_samples": 126976,
+    "decoded_video_frames": 210,
+    "duration_seconds": 7.936,
+    "pts_tracker": {
+      "audio_sample_count": 126976,
+      "audio_span_count": 122,
+      "clock_source": "ffmpeg_filter_pts",
+      "origin_input_pts_seconds": 0.0,
+      "video_frame_count": 209
+    },
+    "timestamped_audio_samples": 126976,
+    "untimestamped_tail_samples": 0,
+    "video_frames": 209,
+    "video_marker_frame_indices": [
+      0,
+      90,
+      150
+    ]
+  },
+  "producer": {
+    "dependencies": {
+      "livepeer_roboflow/ingest/pts.py": "212d139cc584166a6bd3a3feadc5cafad905ae8daddd6aef81ac4423a1640d18"
+    },
+    "path": "scripts/run_phase2_local_evidence.py",
+    "sha256": "eff3fbf0c87a249558f8695dd09b9159442349a0b1231663b706e16714e15b5a"
+  },
+  "publisher": {
+    "binary": "ffmpeg",
+    "publish_uri": "rtmp://127.0.0.1:1935/live/phase2/source",
+    "returncode": 0
+  },
+  "schema_version": "livepeer.phase2_evidence.v1",
+  "secret_free": true,
+  "status": "passed"
+}

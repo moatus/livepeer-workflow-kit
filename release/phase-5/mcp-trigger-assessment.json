@@ -1,0 +1,10 @@
+{
+  "schema_version": "livepeer.mcp_trigger_assessment.v1",
+  "assessed_phase": 5,
+  "trigger_met": false,
+  "hosted_or_shellless_agent_evidence": [],
+  "partner_mcp_requirement_evidence": [],
+  "implementation_added": false,
+  "decision": "deferred",
+  "reason": "No roadmap trigger evidence is present; the skill plus stable JSON CLI remains the agent API."
+}

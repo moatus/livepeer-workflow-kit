@@ -1,0 +1,63 @@
+{
+  "schema_version": "livepeer.phase5_foundation_live_e2e.v1",
+  "status": "passed",
+  "example": true,
+  "observed_at": "2026-07-19T00:00:00Z",
+  "base_url": "https://replace-with-deployed-foundation-host.example",
+  "operator": "Livepeer Foundation",
+  "deployment_approval_reference": "replace-with-approved-deployment-reference",
+  "expected_catalog_sha256": "f3c596a3545713806cfec176be2dd724b79a972b707ecadb38a5fdda1398023a",
+  "catalog_sha256": "f3c596a3545713806cfec176be2dd724b79a972b707ecadb38a5fdda1398023a",
+  "requests": {
+    "health": {
+      "path": "/healthz",
+      "status_code": 200,
+      "response_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "search": {
+      "path": "/v1/search",
+      "status_code": 200,
+      "schema_version": "livepeer.discovery.search.v1",
+      "response_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "resolve": {
+      "path": "/v1/resolve",
+      "status_code": 200,
+      "schema_version": "livepeer.discovery.resolve.v1",
+      "response_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "freshness": {
+      "path": "/v1/discovery/freshness",
+      "status_code": 200,
+      "response_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+  },
+  "resolved_access_paths": [
+    "endpoint",
+    "gateway_sdk"
+  ],
+  "catalog_profile_ids": [
+    "replace-with-api-profile-id"
+  ],
+  "declared_resource_count": 1,
+  "all_declared_resources_verified": true,
+  "resources": [
+    {
+      "api_profile_id": "replace-with-api-profile-id",
+      "kind": "markdown",
+      "url": "https://replace-with-deployed-foundation-host.example/v1/guides/profile",
+      "status_code": 200,
+      "declared_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "fetched_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    }
+  ],
+  "dynamic_freshness": {
+    "populated": true,
+    "capability_count": 1,
+    "age_ms": 1,
+    "max_age_ms": 60000,
+    "dynamic_overlay_observed": true,
+    "path_specific_availability_verified": true
+  },
+  "secret_free": true
+}

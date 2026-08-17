@@ -1,0 +1,33 @@
+{
+  "schema_version": "livepeer.gateway_sdk_primary.m5_readiness_documentation_fixes.v1",
+  "milestone": "M5",
+  "status": "offline_documentation_correction",
+  "captured_at": "2026-08-16T00:00:00Z",
+  "base_readiness_sha256": "33abd9ce42600f75f166d19d98aab088f9ec8cb2715010903ec9ceedbc9d5b9d",
+  "historical_evidence_immutable": true,
+  "corrections": [
+    {
+      "fact_id": "SDK-M5R-RV-D001",
+      "result": "fixed",
+      "summary": "T3 treats the USD ceiling as reporting-only for wei absent authoritative conversion evidence and requires a user-confirmed native ceiling, explicit timeout, and exact fresh observation."
+    },
+    {
+      "fact_id": "SDK-M5R-RV-D002",
+      "result": "fixed",
+      "summary": "The illustrative shipped-CLI command carries the binding native ceiling, explicit timeout, and route observation while retaining one operation, one token, zero temperature, zero retries, and no fallback."
+    }
+  ],
+  "superseded_source_sha256": {
+    "../proposal/livepeer-agent-media-gateway-sdk-integration-spec.md": "842ac0ddf36f6d7f9b5988112de24fb7ea1040af1742df9c5e773149f754395f",
+    "gates/gateway-sdk-primary/run_m5_readiness.py": "8c3b391b178b310cff7c2f488b29371862d99eb2e1342bd6d76c1cc3a86537a4"
+  },
+  "current_source_sha256": {
+    "../proposal/livepeer-agent-media-gateway-sdk-integration-spec.md": "4070ec095d4d2170d983ebfe3677d1ddad6bc86883b82874494116c1fb962a4d",
+    "gates/gateway-sdk-primary/run_m5_readiness.py": "2f863191aff9d5267cbd75e04b115632e86d070b3506fcbc8f536ae68cd357dc"
+  },
+  "network_performed": false,
+  "credentials_loaded": false,
+  "paid_application_jobs": 0,
+  "payment_observed": false,
+  "authorization_suspended": true
+}

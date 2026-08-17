@@ -1,0 +1,124 @@
+{
+  "schema_version": "livepeer.gateway_sdk_primary.m4_evidence.v1",
+  "milestone": "M4",
+  "status": "satisfied",
+  "evidence_class": "offline_t0_t1_clean_installed",
+  "captured_at": "2026-08-16T00:00:00Z",
+  "golden_sha256": "91b42465982ad783a8f24c2faed5e70bee7d5227e99931846bfb3795b581cf8f",
+  "source_sha256": {
+    "AGENTS.md": "28fd1c1964a1dc19e7c91b87e5c9986872ab4d96441294c6604c6c1bab1227ea",
+    "CLAUDE.md": "dca6b98d694361994477052b1961e66dc35607e5ab0b214b6f294f68660023fd",
+    "docs/operations/finite-text-completion-workflow.md": "69b0081f687a8bb93f467577b4dd40ff1013b78f77cbadd3f31f6e5853807a7a",
+    "example-workflows/index.json": "105a9bde5f627016e6b13b7c087bb2b11287f3a670adfe8d5468cee53051ca39",
+    "example-workflows/text-completion-single-block.json": "91b42465982ad783a8f24c2faed5e70bee7d5227e99931846bfb3795b581cf8f",
+    "fixtures/m4/text-completion-recorded.json": "61d9f6618cb5d40aee126faf8de105e8c00d4073a71af4baa9cd0e28688129e1",
+    "gates/gateway-sdk-primary/run_m3.py": "6605a406f09e5fe3a7e360ab333bb54b3a1119d4cf90b5d5744ed18a0ac9e421",
+    "gates/gateway-sdk-primary/run_m4.py": "2ced4e1d39b2f41f80cd614512ab8bb41f8e4deed34736dee0eb3081ac732b5f",
+    "livepeer_roboflow/capabilities/adapters.py": "a226a1dbf81817b2413cdb318ebdb2b0a72e020dc10f5541130db43b2e31113d",
+    "livepeer_roboflow/capabilities/registry.py": "5c3a439a5aa1b78a75ae08bd783e0f824712af890a909e6fcfe25a5729a0e689",
+    "livepeer_roboflow/capabilities/text_completion.py": "0be12640300bbeb6ba98b8cb4609bb66c82cfb57eebd153cc85e2850ac5a4e0e",
+    "livepeer_roboflow/cli.py": "1b4f82123257eb10d88928a00d4fe11f4baf2e8ecbb7c9810f0db1d47ed3a054",
+    "livepeer_roboflow/cli_contract.py": "f33b162e96217acad99e2514f27ae864384080eed8c3c51a7c1bae340ff2a947",
+    "livepeer_roboflow/finite_workflow.py": "12b81b13d28700e4038aaabcb0ad517ffb339716158654f4de0cd44750332ed4",
+    "pyproject.toml": "e7a66bab149e972d487169d24de7d88eec556c7eddbbdfaab22a82121fd01806",
+    "roboflow_livepeer_blocks/__init__.py": "6429dc19692e5378f93379d2b8ce854c735fc9211bfcadd2ab658628909ec7cf",
+    "roboflow_livepeer_blocks/authoring.py": "a33e94a20b263827fb06b0875dfc2607b2513160a7561eb0cb92130eeff677a2",
+    "roboflow_livepeer_blocks/text_completion.py": "d80d5a75f953d9522f6b233df34d45afb4c274fffa0df8961a902623f8134970",
+    "scripts/build_phase3_plugin.py": "322aacabba990500b90091233efbd3eed4010390b57b5f9f2857fc6eb3eb56d0",
+    "skills/livepeer-workflow-construction/SKILL.md": "beea280771a9301add2b14989e01a71a75bd271e9be8918b8c01c240aa455e28",
+    "skills/livepeer-workflow-construction/references/authoring-cookbook.md": "cc571a5eb9423eb78343b4d7793d5dcdd5969fef061496ba0d8635abc3918294",
+    "skills/livepeer-workflow-construction/references/cli-contract.md": "d98695be49c6751988aed2259033f740f22167a11c1ffcbce99a06273fa8fa3d",
+    "tests/test_gateway_sdk_m4.py": "2857dbcf91e81b35b6701a0950bb2ffa7541e52fc8f90c0e35912dc97df914b6"
+  },
+  "facts": [
+    {
+      "id": "M4-F001",
+      "claim": "Exactly one registered task-named Roboflow block owns livepeer_text_completion@v1; no provider or model identity appears in its discriminator."
+    },
+    {
+      "id": "M4-F002",
+      "claim": "The block is a thin wrapper over the M3 TextCompletionCapabilityAdapter; semantic recursive validation rejects credential-shaped names/defaults, URLs, and SDK, signer, payment, discovery, reservation, settlement, session, or provider-internal fields before provider selection."
+    },
+    {
+      "id": "M4-F003",
+      "claim": "Offline capabilities/search exposes the block type, exact required input/output schemas, single-shot bound, expected price unit, and executable=false until M3 fresh-observation checks pass."
+    },
+    {
+      "id": "M4-F004",
+      "claim": "WorkflowBuilder and the checksummed text-completion-single-block golden use standard Roboflow WorkflowParameter, selector, step, and JsonField shapes and pass installed plugin loading/parser validation."
+    },
+    {
+      "id": "M4-F005",
+      "claim": "The stable livepeer.cli.v1 run --workflow surface accepts only declared repeatable KEY=JSON_VALUE inputs, requires explicit provider and max-cost-usd, rejects mismatch, and exposes an explicit shipped --recorded-local runner T0/T1 mode with no fallback or production/T2 credit."
+    },
+    {
+      "id": "M4-F006",
+      "claim": "Finite execution persists secret-free workflow/result/events/status/metadata/artifact/search outputs with deterministic workflow, per-input, combined-input, result, and artifact hashes plus bounded usage and authoritative provider metadata."
+    },
+    {
+      "id": "M4-F007",
+      "claim": "A temporary installed kit wheel and installed stock Roboflow distribution execute the documented public --recorded-local CLI command outside every checkout with no reference path on sys.path; the stock wheel and its source provenance are hash-bound."
+    },
+    {
+      "id": "M4-F008",
+      "claim": "Malformed, cyclic, unregistered, provider-incompatible, undeclared, invalid, oversized, compound-key/default-secret, and hostile control-claim cases fail with stable typed summaries; stock graph compilation/cycle detection precedes adapter construction and response persistence."
+    },
+    {
+      "id": "M4-F009",
+      "claim": "The clean-shell gate rebuilds sdist, source wheel, sdist wheel, and plugin offline with PIP_NO_INDEX=1, proves payload parity, directly requires the M1/M2/M3 gates plus M0 import/tests, and runs cumulative M0-M4 plus the canonical suite with no M0-M4 baseline failure."
+    },
+    {
+      "id": "M4-F010",
+      "claim": "M3 contracts remain regressions, no live or external activity is claimed, and Gateway SDK Primary M5 remains absent."
+    }
+  ],
+  "external_activity": {
+    "env_file_reads": 0,
+    "external_network_calls": 0,
+    "live_discovery_calls": 0,
+    "model_requests": 0,
+    "paid_requests": 0,
+    "package_index_calls": 0,
+    "browser_actions": 0,
+    "wallet_mutations": 0,
+    "account_mutations": 0,
+    "publication_actions": 0,
+    "remote_runner_actions": 0
+  },
+  "validation_results": {
+    "cumulative_m0_m4": {
+      "passed": 1339,
+      "failed": 0
+    },
+    "canonical_suite": {
+      "passed": 2177,
+      "skipped": 1,
+      "failed": 0
+    },
+    "offline_artifacts": {
+      "source_wheel": "872502253fa328722ce7f0f309871aa6cb800860713af8b6c1edfaaa1222b12e",
+      "sdist_wheel": "9ac2731d53094ee6eef3e2ba4085122fb18ee959003008ec98eb12ded8214a78",
+      "plugin": "eb501a1adc9ad988d8768d3b434a7e4be927b8d0df0674999e7d5ac792288614"
+    },
+    "installed_stock_t1": {
+      "inference_version": "1.2.11",
+      "operation_count": 1,
+      "workflow_sha256": "46d3c295a6052a47e745a616028483d69bcad6c068c26907f0f08ab902dc7858",
+      "inputs_sha256": "db4caf520ffff6c7edcaf6539f9c1507c16ac1244447356f25cecb86b9d14c88",
+      "result_sha256": "d43f7794b6819ec37f35545303f2117b04717df8b7051deb8cff160eccd7b261",
+      "stock_wheel_sha256": "9384531473a183fe28556bd50bdb0538d9ef2a2a222279c4332fbf83b4fd296a",
+      "stock_provenance": {
+        "build_input": "temporary copy excluding .git/build/dist/cache files",
+        "distribution": "inference",
+        "installed_module_outside_checkout": true,
+        "reference_checkout_on_pythonpath": false,
+        "source_pyproject_sha256": "54cc0ea619d8101cc07a46a384f75f2ae18353df07551635e09c399cf2dc5875",
+        "source_snapshot": "livepeer-roboflow/references/roboflow-inference",
+        "source_snapshot_sha256": "20cede4434e78f30e9665eafb205a279f216ee88c7c13d53d40ffd9d9f97ecbd",
+        "version": "1.2.11"
+      }
+    }
+  },
+  "baseline_failures": [],
+  "m5_status": "absent"
+}

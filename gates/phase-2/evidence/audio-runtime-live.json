@@ -1,0 +1,45 @@
+{
+  "schema_version": "livepeer.phase2_supporting_evidence.v1",
+  "evidence_id": "phase2-runtime-audio-loc-20260719",
+  "status": "passed",
+  "secret_free": true,
+  "real_network": true,
+  "implementation": "livepeer_roboflow.ingest.RuntimeAudioTranscriptionRunner",
+  "provider": "endpoint",
+  "requested_transport": "loc_ws_realtime",
+  "observed_transport": "loc_http_chunking_fallback",
+  "fallback_reason": "broker websocket path returned HTTP 404",
+  "fallback_primary_session_closed": true,
+  "audio": {
+    "fixture_duration_seconds": 6.016,
+    "pcm_sample_rate": 16000,
+    "sent_frame_count": 76,
+    "real_pcm_consumer": true,
+    "text_present": true
+  },
+  "usage": {
+    "actual_units": 6,
+    "max_total_units": 10,
+    "usage_metadata_present": true,
+    "payment_metadata_present": true
+  },
+  "events": {
+    "count": 10,
+    "types": [
+      "livepeer.realtime.websocket.handshake.failed",
+      "livepeer.realtime.websocket.handshake.prepared",
+      "payment.job.completed",
+      "payment.session.closed",
+      "payment.session.opened",
+      "session.snapshot",
+      "transcript.chunk.skipped",
+      "transcript.segment",
+      "transcript.session.finished",
+      "transcript.transport.fallback"
+    ]
+  },
+  "regressions_fixed_during_proof": [
+    "failed realtime reservations are explicitly closed before fallback",
+    "sub-250ms final PCM tails are recorded as skipped instead of opening a paid job"
+  ]
+}

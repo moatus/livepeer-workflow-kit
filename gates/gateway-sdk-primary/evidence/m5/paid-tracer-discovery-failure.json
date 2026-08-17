@@ -1,0 +1,134 @@
+{
+  "schema_version": "livepeer.gateway_sdk_primary.m5_paid_tracer_attempt.v1",
+  "milestone": "M5",
+  "terminal_result": "PAID_PROOF_FAILED_NO_RETRY",
+  "captured_at": "2026-08-16T14:18:31.797917Z",
+  "authorization": {
+    "single_application_job_authorized": true,
+    "application_authorization_consumed": false,
+    "retry_authorized": false,
+    "authorization_suspended_after_terminal_failure": true
+  },
+  "failure": {
+    "failure_code": "ambiguous_cheapest_candidate",
+    "failure_stage": "price_comparison",
+    "candidate_count_total": 2,
+    "candidate_count_exact_application": 2,
+    "candidate_count_eligible": 2,
+    "candidate_count_projected": 2,
+    "rejected_reason_counts": {},
+    "normalized_execution_modes": [
+      "single_shot"
+    ],
+    "price_dimension_set": [
+      {
+        "currency": "wei",
+        "unit": "seconds"
+      }
+    ],
+    "tied_cheapest_count": 2,
+    "cheapest_unique": false,
+    "candidate_identity_hashes": [
+      {
+        "candidate_identity_schema": "livepeer.gateway_sdk.candidate_identity.v1",
+        "candidate_identity_field_set": [
+          "url",
+          "application",
+          "execution_mode",
+          "price.value",
+          "price.currency",
+          "price.unit",
+          "orchestrator_url"
+        ],
+        "candidate_identity_hash": "0354f23ee70d0bdf3ad1791a071143d057d4004c47f14c8c3cbb7f13af237bdc"
+      },
+      {
+        "candidate_identity_schema": "livepeer.gateway_sdk.candidate_identity.v1",
+        "candidate_identity_field_set": [
+          "url",
+          "application",
+          "execution_mode",
+          "price.value",
+          "price.currency",
+          "price.unit",
+          "orchestrator_url"
+        ],
+        "candidate_identity_hash": "4a41f160b3a9426e8c72a50cb3773e828ccdadc07d8305c016a4f303459d9ca5"
+      }
+    ],
+    "observed_application_sha256": [
+      "7336986f7f16fcf1fbf2f140efc4c45131dc3cefc23559db3edbd8280442f1ce"
+    ]
+  },
+  "budget": {
+    "reporting_ceiling_usd": "0.01",
+    "user_stated_remaining_included_allowance_usd": "approximately 5",
+    "reporting_ratio_percent": "0.2",
+    "stop_threshold_percent": "1",
+    "eth_usd_conversion_inferred": false,
+    "native_price_value_retained": false,
+    "max_price_wei_computed": false,
+    "reason": "no uniquely cheapest route; execution budget calculation was not reached"
+  },
+  "external_activity": {
+    "credential_scopes": 1,
+    "shipped_live_command_count": 1,
+    "doctor_command_count": 1,
+    "logical_discovery_invocations": 1,
+    "http_request_count": null,
+    "run_command_count": 0,
+    "execution_preflight_discovery_invocations": 0,
+    "selection_performed": false,
+    "cursor_next_calls": 0,
+    "call_runner_calls": 0,
+    "application_request_performed": false,
+    "paid_application_jobs": 0,
+    "model_operations": 0,
+    "payment_operations": 0,
+    "payment_observed": false,
+    "provider_fallback": false,
+    "paid_retry_count": 0,
+    "sdk_challenge_additional_retries": 0,
+    "network_read_only_discovery_performed": true,
+    "external_mutations_performed": false
+  },
+  "commands": [
+    {
+      "sequence": 1,
+      "kind": "read_only_route_discovery",
+      "command": "livepeer-roboflow doctor --provider gateway_sdk --network-discovery --gateway-application vllm/qwen3-coder-30b --gateway-route-observation-output <ephemeral-route.json> --gateway-route-discovery-failure-output <ephemeral-failure.json> --json",
+      "returncode": 1,
+      "retry_count": 0
+    }
+  ],
+  "artifact_integrity": {
+    "doctor_stdout_sha256": "bda9cf226ca6083e6818f2999940a2bc46e925d559b41c00c5417ca4e3f45f23",
+    "discovery_failure_sha256": "b82b0416845f03d224ad801fd214f4ece1767563102135cad7d06335a5c6a66b",
+    "workflow_sha256": "91b42465982ad783a8f24c2faed5e70bee7d5227e99931846bfb3795b581cf8f",
+    "workflow_sourcemap_sha256": "620c83871bfcd2fb73a50afbd76abe21b4860aa8bc9947066f2f038957ad8935",
+    "reviewed_kit_wheel_sha256": "efd19700a6498ba130230086474713f3b18386dcf3d6057119c89e9171bafbec",
+    "reviewed_plugin_sha256": "b901a4565b4ed78cc4772ed9e3d4a8faaa9e75c8947cb742816f2686fa8b1f36",
+    "stock_roboflow_wheel_sha256": "913d8525dcca2011ca97e89a43d1eda027f530130e5f3ae97a2fd20c487fabd9",
+    "stock_roboflow_version": "1.2.11",
+    "gateway_sdk_version": "1.0.0",
+    "installed_outside_checkout": true,
+    "route_observation_created": false,
+    "failure_artifact_created": true,
+    "run_artifact_directory_created": false,
+    "secret_scan": "passed"
+  },
+  "fact_ids": [
+    "SDK-M5-LIVE-F001",
+    "SDK-M5-LIVE-F002",
+    "SDK-M5-LIVE-F003",
+    "SDK-M5-LIVE-F004",
+    "SDK-M5-LIVE-F005"
+  ],
+  "facts": {
+    "SDK-M5-LIVE-F001": "Exactly one shipped doctor command made one logical read-only SDK discovery invocation; HTTP fanout was not observable.",
+    "SDK-M5-LIVE-F002": "Two exact eligible single-shot candidates shared the cheapest comparable wei/seconds price, so selection failed closed without retaining the price value.",
+    "SDK-M5-LIVE-F003": "No workflow run, call_runner, application/model request, or payment operation occurred; paid_application_jobs is zero.",
+    "SDK-M5-LIVE-F004": "Credentials existed only within the terminated tracing-disabled subprocess and no credential value, raw URL, or raw identity was retained.",
+    "SDK-M5-LIVE-F005": "No retry or provider fallback occurred, and the one-job authorization is suspended after this terminal no-retry result."
+  }
+}

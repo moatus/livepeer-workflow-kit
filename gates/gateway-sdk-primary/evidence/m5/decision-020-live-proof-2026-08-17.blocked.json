@@ -1,0 +1,121 @@
+{
+  "schema_version": "livepeer.gateway_sdk.decision020_live_proof.v1",
+  "verdict": "LIVE_PRODUCT_PROOF_BLOCKED",
+  "captured_at": "2026-08-17T16:01:13.797Z",
+  "blind_product_run": {
+    "fresh_working_directory": "/tmp/livepeer-decision020-blind.dz8FrJ",
+    "checkout_on_sys_path": false,
+    "python_version": "3.12.3",
+    "cli_version": "0.1.0",
+    "plugin_version": "0.3.0",
+    "caller_environment_clean": true,
+    "dotenv_loaded_by_product": true,
+    "live_run_command_count": 1,
+    "separate_discovery_command_count": 0,
+    "doctor_command_count": 0,
+    "provider_fallback": false
+  },
+  "package_hashes": {
+    "plugin_zip_sha256": "f4338399671ec8bc0843623ff81d9f09182eb2e62207d73696673781b27b409b",
+    "wheel_sha256": "d15ca9b82e0f05a13dbc9d2cf06b40feb738140b11595d745b131d23583c8924",
+    "bundle_manifest_sha256": "cc81bd2cdc42195c33d521e558611579ae8357148507f06d2c7e9c122a0edb63",
+    "installed_skill_sha256": "5f400221bd3ff37ef4f767d27f66327f044c62d09c73197a08b5e1b09feba590"
+  },
+  "workflow": {
+    "authored_sha256": "4e16a35849e35159f3c09c262e4ca40c247436f4a47c32b0154f86654438306b",
+    "materialized_file_sha256": "463b7bcc6afab08e7aa95a40b3ac57f8df7d61636fc89496b98fb56d5a9f38c3",
+    "runtime_workflow_sha256": "e5a7d271f483e223e2b209bbdd84baba490adf191c15c9f8eec0d03be81dc771",
+    "step_count": 1,
+    "stock_validation": "passed",
+    "validation_result_sha256": "3dad96473010499f3051fa929a850a8ee1a7b353f7e0770b36e7a881ba11343c"
+  },
+  "command": [
+    "python3.12",
+    "-m",
+    "livepeer_roboflow",
+    "run",
+    "--workflow",
+    "decision020-workflow.json",
+    "--input",
+    "prompt=\"Reply with OK.\"",
+    "--input",
+    "provider=\"gateway_sdk\"",
+    "--provider",
+    "gateway_sdk",
+    "--max-price-wei",
+    "300000000000",
+    "--timeout-seconds",
+    "5",
+    "--session-dir",
+    "/tmp/livepeer-decision020-blind.dz8FrJ/live-session",
+    "--json"
+  ],
+  "outcome": {
+    "exit_code": 1,
+    "state": "failed",
+    "stage": "finite_workflow.gateway_sdk_step_execution",
+    "public_error_class": "StepExecutionError",
+    "public_error_code": null,
+    "public_error": "gateway SDK operation failed",
+    "operation_count": 0,
+    "event_count": 1,
+    "event_types": [
+      "workflow.run.started"
+    ],
+    "sdk_candidate_count": null,
+    "sdk_request_count": null,
+    "sdk_signer_request_count": null,
+    "sdk_counts_status": "not_observable",
+    "full_stdout_json_valid": false,
+    "stdout_prefix_bytes_before_json_envelope": 3888,
+    "retry_performed": false,
+    "classified_as_upstream_runner_exhaustion": false
+  },
+  "cost": {
+    "max_price_wei": "300000000000",
+    "authorized_wei": {
+      "status": "unknown",
+      "value": null
+    },
+    "paid_wei": {
+      "status": "unknown",
+      "value": null
+    },
+    "padded_per_unit_wei": null,
+    "preflight_worst_case_wei": null,
+    "per_unit_enforcement": "unknown",
+    "total_bound_enforcement": "unknown",
+    "usd": {
+      "status": "unknown",
+      "actual": null,
+      "source": null
+    },
+    "settlement_status": "unknown"
+  },
+  "artifact_hashes": {
+    "run_stdout_sha256": "b3b60c72615502567936e070e40d82f33f863d7157f66422dccc3b6867a8007f",
+    "session_status_sha256": "6331460eeb770dea85105696373c327b40012c15930d205644631441d6e0c84b",
+    "session_events_sha256": "574328aef0ec1ae42d0dfb0578e91c752335f45a1aca1f8690446d4b8852d19a",
+    "session_workflow_sha256": "463b7bcc6afab08e7aa95a40b3ac57f8df7d61636fc89496b98fb56d5a9f38c3",
+    "operation_artifact_sha256": null,
+    "result_artifact_sha256": null
+  },
+  "network_and_external_activity": {
+    "install_activity": "normal declared dependency resolution through the public package index",
+    "intended_live_activity": "official SDK discovery and SDK-native candidate, application, signer refresh, and metered-tick activity only as required within the shared native ledger and timeout",
+    "observed_live_request_counts": "not exposed by the public failure result",
+    "cross_provider_fallback": false,
+    "website_or_account_mutation": false,
+    "publishing": false,
+    "deployment": false,
+    "wallet_mutation": false,
+    "media_or_vision_activity": false,
+    "m6_activity": false
+  },
+  "secret_scan": {
+    "temporary_artifact_files_scanned": 9,
+    "exact_credential_value_matches": 0,
+    "raw_url_occurrences": 0,
+    "credential_assignment_occurrences": 0
+  }
+}

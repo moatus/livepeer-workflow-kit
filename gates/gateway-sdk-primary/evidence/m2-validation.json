@@ -1,0 +1,182 @@
+{
+  "application_request_performed": false,
+  "application_request_scope": "live_external_only",
+  "artifact_bindings": {
+    "build_adapter": "build/lib/livepeer_roboflow/capabilities/adapters.py",
+    "build_adapter_sha256": "a226a1dbf81817b2413cdb318ebdb2b0a72e020dc10f5541130db43b2e31113d",
+    "build_exports": "build/lib/livepeer_roboflow/capabilities/__init__.py",
+    "build_exports_sha256": "74c624cac53f4b7ba631807a51aa2429ad9b229ce435e2bc8589ba6085bc06f5",
+    "build_offline_compat": "build/lib/livepeer_roboflow/capabilities/gateway_sdk_offline.py",
+    "build_offline_compat_sha256": "715c525e920e262cf5d77f88aa48bce11efcdb7eb35e363ab41569b4f9e62670",
+    "content_checks": {
+      "accepted_phase2_producer_unchanged": true,
+      "call_session_shim_absent": true,
+      "close_session_shim_absent": true,
+      "exports_source_equals_build_lib": true,
+      "exports_source_equals_wheel": true,
+      "legacy_method_reflection_shim_absent": true,
+      "offline_compat_source_equals_build_lib": true,
+      "offline_compat_source_equals_wheel": true,
+      "session_method_reflection_absent": true,
+      "source_equals_build_lib": true,
+      "source_equals_wheel": true,
+      "zero_payment_challenge_retries": true
+    },
+    "phase2_producer": "scripts/run_phase2_provider_evidence.py",
+    "phase2_producer_sha256": "f09b00e780bd8b701c94dfad8db36931705df5ee8b28700b81ef46b933694179",
+    "plugin_archive": "dist/phase3-plugin/livepeer-agent-media-plugin-0.3.0.zip",
+    "plugin_archive_sha256": "eb501a1adc9ad988d8768d3b434a7e4be927b8d0df0674999e7d5ac792288614",
+    "source_adapter": "livepeer_roboflow/capabilities/adapters.py",
+    "source_adapter_sha256": "a226a1dbf81817b2413cdb318ebdb2b0a72e020dc10f5541130db43b2e31113d",
+    "source_exports": "livepeer_roboflow/capabilities/__init__.py",
+    "source_exports_sha256": "74c624cac53f4b7ba631807a51aa2429ad9b229ce435e2bc8589ba6085bc06f5",
+    "source_offline_compat": "livepeer_roboflow/capabilities/gateway_sdk_offline.py",
+    "source_offline_compat_sha256": "715c525e920e262cf5d77f88aa48bce11efcdb7eb35e363ab41569b4f9e62670",
+    "wheel_adapter_sha256": "a226a1dbf81817b2413cdb318ebdb2b0a72e020dc10f5541130db43b2e31113d",
+    "wheel_exports_sha256": "74c624cac53f4b7ba631807a51aa2429ad9b229ce435e2bc8589ba6085bc06f5",
+    "wheel_member": "livepeer-agent-media/wheels/roboflow_livepeer_blocks-0.1.0-py3-none-any.whl",
+    "wheel_offline_compat_sha256": "715c525e920e262cf5d77f88aa48bce11efcdb7eb35e363ab41569b4f9e62670",
+    "wheel_sha256": "872502253fa328722ce7f0f309871aa6cb800860713af8b6c1edfaaa1222b12e"
+  },
+  "build": {
+    "build_backend": "setuptools.build_meta",
+    "build_python": "3.11",
+    "package_index_access": false,
+    "reproducible_archive": true
+  },
+  "external_network_performed": false,
+  "clean_shell_gate_performed": true,
+  "live_discovery_performed": false,
+  "loopback_protocol_performed": true,
+  "loopback_application_request_performed": true,
+  "milestone": "M2",
+  "paid_operation_performed": false,
+  "payment_fixture": {
+    "actual_payment": false,
+    "account_or_wallet_access": false,
+    "fixture_material_only": true,
+    "fixed_price_payment_session_is_none": true,
+    "manifest_identity_hashed": true,
+    "free_single_shot_payment_observed": false,
+    "reserved_echo_payment_observed": false,
+    "provider_lifecycle_class": "functional_sdk_payment",
+    "runner_request_count": 2,
+    "sdk_402_exchange_exercised": true,
+    "signer_issuance_count": 1
+  },
+  "residual_blockers": [
+    {
+      "code": "sdk_reserved_metered_primitive_unavailable",
+      "scope": "metered reserved sessions only",
+      "summary": "livepeer-gateway 1.0 does not expose one ergonomic public primitive that both reserves an exact discovered candidate with a zero additional-challenge bound and transfers ongoing funding ownership to LiveRunnerSession; public LivePaymentSession/run_payments pieces may be product-composed later, while M2 fails closed without private SDK fields"
+    }
+  ],
+  "schema_version": "livepeer.gateway_sdk.m2_validation.v1",
+  "sdk_baseline": {
+    "distribution": "livepeer-gateway",
+    "source": "../livepeer-python-gateway",
+    "version": "1.0.0"
+  },
+  "validation_facts": [
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "../livepeer-python-gateway/src/livepeer_gateway/__init__.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "The provider core uses only SDK 1.x package-exported runner_selector, call_runner, LiveRunnerInstance, LiveRunnerCallResult, LiveRunnerSession, and LiveRunnerSession.aclose primitives.",
+      "id": "SDK-M2-PUBLIC-API-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "Execution mode is resolved from attributable profile metadata and typed discovery candidates; absent, conflicting, or incompatible modes fail closed.",
+      "id": "SDK-M2-MODE-RESOLUTION-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "Single-shot execution calls one LiveRunnerInstance, retains no session, and reports cleanup as not applicable without fabricating a reservation.",
+      "id": "SDK-M2-SINGLE-SHOT-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "Fixed-price reserved execution creates the exported LiveRunnerSession and awaits session.aclose exactly once on success, error, timeout, cancellation, and cleanup failure paths.",
+      "id": "SDK-M2-RESERVED-CLEANUP-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "Real LiveRunnerCallResult JSON and raw content/content_type are normalized into JSON-safe data with safe hashes and no raw SDK, payment, or credential objects.",
+      "id": "SDK-M2-RESULT-NORMALIZATION-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "A real-SDK adversarial runner fixture proves provider metadata and lifecycle state are authoritative: forged payment/Decision-013/receipt/settlement, session/cleanup, fallback/retry, candidate/application/price, retained and identity claims are recursively confined under data.non_authoritative_runner_claims while legitimate application data remains accessible; endpoint extensions remain compatible and registry fields win conflicts.",
+      "id": "SDK-M2-SAFE-METADATA-001"
+    },
+    {
+      "evidence_paths": ["gates/gateway-sdk-primary/run_m2.py", "scripts/run_phase2_provider_evidence.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "The executable M2 gate invokes the exact documented python3 command in a scrubbed environment without PYTHONPATH, PYTHONHOME, or a virtual environment and requires direct accepted Phase 2 offline parity to execute successfully.",
+      "id": "SDK-M2-CLEAN-SHELL-GATE-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "Missing or unsupported price units, absent comparable wei ceilings, and exceeded unit or total bounds stop before an application operation.",
+      "id": "SDK-M2-BUDGET-PREFLIGHT-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "Product paid retry count is zero, the SDK receives max_payment_challenge_retries=0, an ambiguous first-candidate failure is not tried on a second candidate, and provider fallback is false.",
+      "id": "SDK-M2-ZERO-RETRY-NO-FALLBACK-001"
+    },
+    {
+      "evidence_paths": ["tests/test_gateway_sdk_m1.py", "tests/test_gateway_sdk_m2.py", "livepeer_roboflow/capabilities/gateway_sdk.py"],
+      "fact": "M1 composite/decomposed credential, signer/discovery trust-domain, protected-option, and recursive-redaction contracts remain enforced by the M2 transport.",
+      "id": "SDK-M2-M1-TRUST-REGRESSION-001"
+    },
+    {
+      "evidence_paths": ["tests/test_gateway_sdk_m2.py"],
+      "fact": "Real SDK 1.0 local HTTP fixtures under a non-loopback egress guard cover discovery, JSON/raw single-shot results, safe candidate rejection, an inert 402 exchange, fixed reservation/application/stop lifecycle, error, timeout, cancellation, cleanup failure, and no fallback.",
+      "id": "SDK-M2-LOCAL-PROTOCOL-T1-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "A real-SDK fixed-price 402 fixture performs two runner requests and one signer issuance; its non-empty public LiveRunnerCallResult.session_id differs from the absent JSON data session identity, only its manifest SHA-256 is emitted, and the class remains functional_sdk_payment with decision_013_verified=false.",
+      "id": "SDK-M2-FIXED-402-PAYMENT-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "Public SDK payment observation is true only when payment_session is non-null or a non-empty result session_id differs from a defensively normalized JSON data session_id; loopback cases prove challenged payment, free single-shot none, and ordinary reserved-session echo none without persisting raw identities.",
+      "id": "SDK-M2-PAYMENT-OBSERVATION-002"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py", "../livepeer-python-gateway/src/livepeer_gateway/live_runner.py"],
+      "fact": "Budget preflight reproduces the SDK's Decimal 1.012 discovery-price padding and compares the exact padded authorization ceiling, with pass/fail boundary fixtures.",
+      "id": "SDK-M2-PADDED-AUTHORIZATION-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "provider_metadata.application comes from the selected LiveRunnerInstance.app public field, and a conflict with the resolved entry fails before a runner call.",
+      "id": "SDK-M2-CANDIDATE-APPLICATION-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "livepeer_roboflow/capabilities/gateway_sdk_offline.py", "build/lib/livepeer_roboflow/capabilities/adapters.py", "build/lib/livepeer_roboflow/capabilities/gateway_sdk_offline.py", "dist/phase3-plugin/livepeer-agent-media-plugin-0.3.0.zip", "gates/gateway-sdk-primary/run_m2.py"],
+      "fact": "Final source, build/lib, embedded wheel, and plugin archive hashes are bound; packaged SDK-native adapters are byte-identical, enforce max_payment_challenge_retries=0, omit the pre-1.0 reflection shim, and the separate offline compatibility module is byte-identical across artifacts.",
+      "id": "SDK-M2-PACKAGE-PARITY-001"
+    },
+    {
+      "evidence_paths": ["scripts/run_phase2_provider_evidence.py", "gates/phase-2/evidence/capability-provider-parity.json", "gates/phase-2/evidence/loc-capability-catalog.json", "tests/test_phase2_provider_evidence.py"],
+      "fact": "The accepted Phase 2 producer remains byte-for-byte at its evidence-bound f09b00... revision; its historical fixture callbacks enter a separate explicit offline compatibility boundary and no Phase 2 evidence or producer hash was rewritten.",
+      "id": "SDK-M2-PHASE2-PROVENANCE-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/gateway_sdk_offline.py", "scripts/run_phase2_provider_evidence.py", "tests/test_phase2_provider_evidence.py", "tests/test_phase1_loc_paid_import.py", "gates/gateway-sdk-primary/run_m2.py"],
+      "fact": "The M2 gate directly executes the accepted producer's deterministic _offline_gateway_parity path and the Phase 1 importer suite; the Decision-003 compatibility facade is callback-only while sdk= and from_installed_sdk return the SDK-native production transport directly with no SDK method-name reflection.",
+      "id": "SDK-M2-PHASE2-OFFLINE-COMPAT-001"
+    },
+    {
+      "evidence_paths": ["docs/operations/gateway-sdk-provider-core.md", "docs/proposals/livepeer-gateway-metered-reservation-ergonomics.md", "livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m2.py"],
+      "fact": "SDK 1.0 lacks one exact-candidate/session-owned metered reservation primitive, although public LivePaymentSession/run_payments pieces can be product-composed; M2 remains fail-closed and uses no SDK private field or false cleanup claim.",
+      "id": "SDK-M2-METERED-RESERVATION-BLOCKER-001"
+    },
+    {
+      "evidence_paths": ["docs/proposals/livepeer-gateway-metered-reservation-ergonomics.md", "docs/operations/gateway-sdk-provider-core.md", "../proposal/livepeer-agent-media-gateway-sdk-integration-spec.md"],
+      "fact": "A focused SDK issue/patch proposal is prepared but not published, presents an ergonomic upstream primitive and public-API product composition alternatives, creates no Decision 014 in M2, and requires that decision before M6 only if product-owned metered funding is deferred.",
+      "id": "SDK-M2-UPSTREAM-PROPOSAL-001"
+    }
+  ]
+}

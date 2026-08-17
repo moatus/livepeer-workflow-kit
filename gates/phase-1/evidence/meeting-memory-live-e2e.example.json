@@ -1,0 +1,157 @@
+{
+  "schema_version": "livepeer.gate_evidence.v1",
+  "evidence_kind": "phase1_meeting_memory_live_e2e",
+  "evidence_id": "replace-with-producer-output",
+  "captured_at": "replace-with-runtime-UTC-timestamp",
+  "composed_at": "replace-with-producer-UTC-timestamp",
+  "tier": "T2",
+  "scope": "meeting-memory-merged-pack",
+  "status": "pending",
+  "secret_free": true,
+  "real_network": true,
+  "human_interaction_required": false,
+  "producer": "scripts/run_meeting_memory_live_runner_e2e.py",
+  "pack": "meeting-memory",
+  "workflow": {
+    "path": "workflow-packs/meeting-memory/workflow.json",
+    "sha256": "replace-with-current-workflow-sha256",
+    "unmodified_during_run": false
+  },
+  "validate": {
+    "passed": false,
+    "command": "validate",
+    "capture": {
+      "schema_version": "livepeer.cli.v1",
+      "command": "validate",
+      "ok": false,
+      "result": {},
+      "error": "replace with the producer capture"
+    }
+  },
+  "doctor": {
+    "passed": false,
+    "command": "doctor",
+    "live_remote_probes": false,
+    "required_capabilities_ready": [],
+    "capture": {
+      "schema_version": "livepeer.cli.v1",
+      "command": "doctor",
+      "ok": false,
+      "result": {},
+      "error": "replace with the producer capture"
+    }
+  },
+  "execution": {
+    "merged_canonical_repo": false,
+    "interface": "livepeer-roboflow CLI",
+    "command": "run-session",
+    "real_audio_inference": false,
+    "real_vision_inference": false,
+    "runtime_supervised": false,
+    "provider": "endpoint",
+    "session_id": "",
+    "source": {
+      "agent_drivable": true,
+      "name": "",
+      "sha256": "replace-with-source-sha256",
+      "bytes": 0,
+      "duration_seconds": 0,
+      "stream_types": [
+        "audio",
+        "video"
+      ]
+    },
+    "installed_product": {},
+    "capture": {
+      "schema_version": "livepeer.cli.v1",
+      "command": "run-session",
+      "ok": false,
+      "result": {},
+      "error": "replace with the producer capture"
+    }
+  },
+  "session": {
+    "state": "pending",
+    "degraded": false,
+    "degradation_reasons": [],
+    "declared_artifact_count": 0,
+    "materialized_artifact_count": 0,
+    "missing_artifact_count": 0,
+    "degradation_policy_satisfied": false,
+    "status_sha256": "replace-with-status-sha256",
+    "events_sha256": "replace-with-events-sha256",
+    "artifact_manifest_sha256": "replace-with-manifest-sha256",
+    "workflow_result_sha256": "replace-with-result-sha256",
+    "search_index_sha256": "replace-with-search-sha256",
+    "runtime_budget": {}
+  },
+  "assertions": {
+    "events_schema_valid": false,
+    "event_ordering_valid": false,
+    "artifact_manifest_complete": false,
+    "artifact_checksums_present": false,
+    "usage_metadata_present": false,
+    "payment_metadata_present": false,
+    "budget_enforcement_observed": false
+  },
+  "budget": {
+    "bounded": true,
+    "actual_units": 1,
+    "max_units": 1,
+    "max_cost_usd": 0,
+    "modalities": {
+      "vision": {
+        "schema_version": "livepeer.paid_vision_t2.v1",
+        "paid": true,
+        "real_network": true,
+        "provider": "endpoint",
+        "capability": "openai:vision",
+        "offering": "replace-with-discovered-compatible-offering",
+        "catalog_selection": {
+          "catalog_compatibility_verified": true,
+          "catalog_selection_method": "livepeer_modules.choose_image_understanding",
+          "interaction_mode": "http-reqresp@v0",
+          "accepts_image_input": true,
+          "image_generation": false,
+          "text_only": false,
+          "selected_capability": "openai:vision",
+          "selected_offering": "replace-with-discovered-compatible-offering"
+        },
+        "operation": "screen_understanding",
+        "input_kind": "extracted_frame",
+        "model_input_kind": "image",
+        "video_uploaded_to_model": false,
+        "input_count": 1,
+        "operation_count": 1,
+        "job_count": 1,
+        "job_ids": [
+          "replace-with-one-sanitized-job-id"
+        ],
+        "actual_units": 1,
+        "max_total_units": 1,
+        "input": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bytes": 4096,
+          "width": 320,
+          "height": 180
+        },
+        "extraction": {
+          "frame_count": 1,
+          "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "frame_index": 0
+        },
+        "sampling": {
+          "requested_duration_seconds": 5,
+          "requested_max_fps": 0.2,
+          "requested_frame_ceiling": 1
+        }
+      }
+    }
+  },
+  "counts": {
+    "events": 0,
+    "artifacts": 0,
+    "search_documents": 0
+  },
+  "artifacts": []
+}

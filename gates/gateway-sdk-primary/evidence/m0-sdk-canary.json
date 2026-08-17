@@ -1,0 +1,122 @@
+{
+  "application": "vllm/qwen3-coder-30b",
+  "artifact_hashes": [],
+  "budget": {
+    "account_plan": "owner_sandbox",
+    "included_allowance_usd": "5.00",
+    "payment_method_present": false,
+    "per_operation_max_cost_usd": null,
+    "spend_confirmation_recorded_before_network": false,
+    "status": "historical_account_boundary_only"
+  },
+  "capability": "text.completion",
+  "capture_time_status": "not_recorded_in_source_spec",
+  "captured_at": null,
+  "cleanup": {
+    "basis": "advertised_single_shot_no_retained_live_session",
+    "not_applicable": true
+  },
+  "decision_013_verified": false,
+  "discovery": {
+    "advertised_mode": "single-shot",
+    "advertised_price": {
+      "currency": "wei",
+      "unit": "seconds",
+      "value": "50170360905"
+    },
+    "raw_document_persisted": false,
+    "runner_count": 9
+  },
+  "dynamic_discovery": true,
+  "execution_layer": "sdk",
+  "execution_mode": "single_shot",
+  "expected_operation_count": 1,
+  "identity_hash_status": "not_preserved_by_prior_sanitized_record",
+  "observed_operation_count": 1,
+  "orchestrator_identity_hash": null,
+  "payment_evidence_class": "functional_sdk_payment",
+  "payment_observed": true,
+  "producer": "scripts/import_gateway_sdk_canary_evidence.py",
+  "producer_version": "1",
+  "provider_lifecycle": {
+    "request_state": "complete",
+    "sdk_challenge_additional_retries": 0
+  },
+  "python_version": "3.12",
+  "real_network": true,
+  "request_bounds": {
+    "max_tokens": 1,
+    "prompt_sha256": "43ec2ed7e4a09a05579219ce12af8d8dd4093f98ea82fc37ec4ee4dbea66b978",
+    "prompt_utf8_bytes": 14,
+    "temperature": 0
+  },
+  "result_hash": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+  "result_hash_basis": "utf8_normalized_completion_text",
+  "runner_identity_hash": null,
+  "schema_version": "livepeer.gateway_sdk.canary_evidence.v1",
+  "scope": {
+    "classification": "functional_sdk_transport_evidence",
+    "decision_013_receipt_proven": false,
+    "image_first_vision_proven": false,
+    "media_capability_proven": false,
+    "persistent_session_cleanup_proven": false,
+    "workflow_kit_provider_proven": false
+  },
+  "sdk_distribution": "livepeer-gateway",
+  "sdk_version": "1.0.0",
+  "secret_scan": {
+    "decoded_signer_data_persisted": false,
+    "passed": true,
+    "payment_headers_persisted": false,
+    "raw_provider_objects_persisted": false,
+    "raw_token_persisted": false,
+    "recursive": true,
+    "runner_urls_persisted": false,
+    "scanner": "scripts.evidence_trust.assert_secret_free"
+  },
+  "source": {
+    "authority": "proposal/livepeer-agent-media-gateway-sdk-integration-spec.md#validated-baseline",
+    "last_reconciled": "2026-08-15",
+    "sanitized_source_sha256": "487d29fbcb596a2afb8fd8aaf0ad6cdb75dcc2fc5a3b576bfb2b514b0c7523ca"
+  },
+  "usage": {
+    "client_elapsed_seconds": "2.337",
+    "completion_tokens": 1,
+    "network_fee_usd": "0.000944123411",
+    "prompt_tokens": 12,
+    "provider_billed_seconds": 10
+  },
+  "validation_facts": [
+    {
+      "fact": "livepeer-gateway 1.0.0 ran on Python 3.12",
+      "id": "SDK-M0-ENV-001",
+      "validated": true
+    },
+    {
+      "fact": "SDK discovery returned 9 runners and the expected single-shot application/price class",
+      "id": "SDK-M0-DISCOVERY-001",
+      "validated": true
+    },
+    {
+      "fact": "one short prompt requested and observed exactly one completion token in one operation",
+      "id": "SDK-M0-BOUNDS-001",
+      "validated": true
+    },
+    {
+      "fact": "provider request state was complete with no additional SDK challenge retry",
+      "id": "SDK-M0-LIFECYCLE-001",
+      "validated": true
+    },
+    {
+      "fact": "only allowlisted safe fields and hashes are durable",
+      "id": "SDK-M0-SANITIZATION-001",
+      "validated": true
+    },
+    {
+      "fact": "evidence is transport-only and proves neither Workflow Kit/media nor Decision 013",
+      "id": "SDK-M0-SCOPE-001",
+      "validated": true
+    }
+  ],
+  "workflow_hash": null
+}

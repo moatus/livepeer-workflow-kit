@@ -1,0 +1,52 @@
+{
+  "schema_version": "livepeer.gateway_sdk.m3_application_contract.v1",
+  "review_status": "static_compatible_unverified",
+  "task": "text.completion",
+  "application": "vllm/qwen3-coder-30b",
+  "request_profile": "openai.chat-completions@v1",
+  "response_profile": "openai.chat-completion@v1",
+  "expected_execution_mode": "single_shot",
+  "expected_price_unit": "seconds",
+  "live_refresh_required": true,
+  "observation_max_age_seconds": 300,
+  "observation_future_skew_seconds": 30,
+  "current_route_claimed": false,
+  "current_availability_claimed": false,
+  "current_price_claimed": false,
+  "reviewed_request_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["model", "messages", "max_tokens", "temperature", "stream"],
+    "properties": {
+      "model": {"const": "vllm/qwen3-coder-30b"},
+      "messages": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["role", "content"],
+          "properties": {
+            "role": {"const": "user"},
+            "content": {"type": "string", "maxUtf8Bytes": 256}
+          }
+        }
+      },
+      "max_tokens": {"type": "integer", "minimum": 1, "maximum": 16, "default": 1},
+      "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0},
+      "stream": {"const": false}
+    }
+  },
+  "evidence_bindings": {
+    "historical_canary": "gates/gateway-sdk-primary/evidence/m0-sdk-canary.json",
+    "read_only_inspection": "gates/gateway-sdk-primary/evidence/m0-sdk-inspection.json",
+    "request_producer": "scripts/probe_gateway_sdk.py#run_paid_canary",
+    "integration_spec": "../proposal/livepeer-agent-media-gateway-sdk-integration-spec.md#validated-baseline"
+  },
+  "review_notes": [
+    "M0 evidence binds this exact application to a one-operation non-streaming request with max_tokens=1 and temperature=0.",
+    "The M0 producer constructs model, one user message, max_tokens, temperature, and stream=false before SDK selection.",
+    "This review is not a current route, availability, capture-time, or price observation; offline M3 discovery remains non-executable until a credentialed exact route observation no older than 300 seconds and no more than 30 seconds in the future is supplied."
+  ]
+}

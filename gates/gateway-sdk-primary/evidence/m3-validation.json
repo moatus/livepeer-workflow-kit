@@ -1,0 +1,210 @@
+{
+  "schema_version": "livepeer.gateway_sdk.m3_validation.v1",
+  "milestone": "M3",
+  "scope": "bounded provider-neutral direct text.completion canary only",
+  "task_identity": "text.completion",
+  "reserved_block_discriminator": "livepeer_text_completion@v1",
+  "m4_block_implemented": true,
+  "post_m4_block_registration_count": 1,
+  "env_sourced": false,
+  "external_network_performed": false,
+  "loopback_protocol_performed": true,
+  "live_discovery_performed": false,
+  "live_application_request_performed": false,
+  "paid_operation_performed": false,
+  "model_container_started": false,
+  "browser_performed": false,
+  "wallet_or_account_mutated": false,
+  "package_index_accessed": false,
+  "sdk": {
+    "distribution": "livepeer-gateway",
+    "version": "1.0.0",
+    "python": "3.12"
+  },
+  "request_bounds": {
+    "prompt_utf8_bytes_max": 256,
+    "max_tokens_min": 1,
+    "max_tokens_max": 16,
+    "max_tokens_default": 1,
+    "temperature_min": 0,
+    "temperature_max": 2,
+    "temperature_default": 0,
+    "stream": false,
+    "operation_count": 1,
+    "timeout_seconds_max": 30,
+    "product_retry_count": 0,
+    "sdk_max_payment_challenge_retries": 0,
+    "provider_fallback": false,
+    "observation_max_age_seconds": 300,
+    "observation_future_skew_seconds": 30
+  },
+  "application_contract": {
+    "application": "vllm/qwen3-coder-30b",
+    "request_profile": "openai.chat-completions@v1",
+    "response_profile": "openai.chat-completion@v1",
+    "method": "POST",
+    "path_binding": "discovery_runner_url",
+    "model_binding": "application",
+    "streaming": false
+  },
+  "artifact_bindings": {
+    "application_manifest": "capability-manifests/gateway-sdk-text-completion.json",
+    "application_manifest_sha256": "3344c8dd766e3f99a41e2c2a058e61d2c9233090ea3c2528caa546f8dc5953c4",
+    "build_adapter": "build/lib/livepeer_roboflow/capabilities/adapters.py",
+    "build_adapter_sha256": "a226a1dbf81817b2413cdb318ebdb2b0a72e020dc10f5541130db43b2e31113d",
+    "build_cli_contract": "build/lib/livepeer_roboflow/cli_contract.py",
+    "build_cli_contract_sha256": "f33b162e96217acad99e2514f27ae864384080eed8c3c51a7c1bae340ff2a947",
+    "build_exports": "build/lib/livepeer_roboflow/capabilities/__init__.py",
+    "build_exports_sha256": "74c624cac53f4b7ba631807a51aa2429ad9b229ce435e2bc8589ba6085bc06f5",
+    "build_profile": "build/lib/livepeer_roboflow/capabilities/text_completion.py",
+    "build_profile_sha256": "0be12640300bbeb6ba98b8cb4609bb66c82cfb57eebd153cc85e2850ac5a4e0e",
+    "build_registry": "build/lib/livepeer_roboflow/capabilities/registry.py",
+    "build_registry_sha256": "5c3a439a5aa1b78a75ae08bd783e0f824712af890a909e6fcfe25a5729a0e689",
+    "m0_canary_provenance": "gates/gateway-sdk-primary/evidence/m0-sdk-canary.json",
+    "m0_canary_provenance_sha256": "2b5e3fe3490689856e0986f3fdad844ffb933fdf172bafb8cb1d0c1ef019727a",
+    "m0_inspection_provenance": "gates/gateway-sdk-primary/evidence/m0-sdk-inspection.json",
+    "m0_inspection_provenance_sha256": "a3c9591f172af248e44e374fe59459738a1da0c7c4b744ede10be35b9a46c6dd",
+    "m3_gate": "gates/gateway-sdk-primary/run_m3.py",
+    "m3_gate_sha256": "6605a406f09e5fe3a7e360ab333bb54b3a1119d4cf90b5d5744ed18a0ac9e421",
+    "m3_tests": "tests/test_gateway_sdk_m3.py",
+    "m3_tests_sha256": "c04da60c6734397fc4a3e688b85c374963549d2bef5d432945043001707fd468",
+    "operations": "docs/operations/gateway-sdk-text-completion-canary.md",
+    "operations_sha256": "1ad7fbdccaeab9c8450de67773e89e81bc82536f03e38a50500c7a7d170f3274",
+    "package_metadata": "pyproject.toml",
+    "package_metadata_sha256": "e7a66bab149e972d487169d24de7d88eec556c7eddbbdfaab22a82121fd01806",
+    "parity": {
+      "adapter_source_equals_build": true,
+      "adapter_source_equals_wheel": true,
+      "cli_contract_source_equals_build": true,
+      "cli_contract_source_equals_wheel": true,
+      "exports_source_equals_build": true,
+      "exports_source_equals_wheel": true,
+      "m0_canary_source_equals_wheel": true,
+      "m0_inspection_source_equals_wheel": true,
+      "manifest_source_equals_wheel": true,
+      "plugin_embeds_current_wheel": true,
+      "profile_source_equals_build": true,
+      "profile_source_equals_wheel": true,
+      "registry_source_equals_build": true,
+      "registry_source_equals_wheel": true,
+      "reviewed_contract_source_equals_wheel": true
+    },
+    "plugin_archive": "dist/phase3-plugin/livepeer-agent-media-plugin-0.3.0.zip",
+    "plugin_archive_sha256": "eb501a1adc9ad988d8768d3b434a7e4be927b8d0df0674999e7d5ac792288614",
+    "plugin_wheel_member": "livepeer-agent-media/wheels/roboflow_livepeer_blocks-0.1.0-py3-none-any.whl",
+    "plugin_wheel_sha256": "872502253fa328722ce7f0f309871aa6cb800860713af8b6c1edfaaa1222b12e",
+    "reviewed_application_contract": "gates/gateway-sdk-primary/evidence/m3-reviewed-application-contract.json",
+    "reviewed_application_contract_sha256": "de2b9508e15e5203beb7a5095f44c8b54d4c730705e8ccb990e35a5d79344d9a",
+    "source_adapter": "livepeer_roboflow/capabilities/adapters.py",
+    "source_adapter_sha256": "a226a1dbf81817b2413cdb318ebdb2b0a72e020dc10f5541130db43b2e31113d",
+    "source_cli_contract": "livepeer_roboflow/cli_contract.py",
+    "source_cli_contract_sha256": "f33b162e96217acad99e2514f27ae864384080eed8c3c51a7c1bae340ff2a947",
+    "source_exports": "livepeer_roboflow/capabilities/__init__.py",
+    "source_exports_sha256": "74c624cac53f4b7ba631807a51aa2429ad9b229ce435e2bc8589ba6085bc06f5",
+    "source_profile": "livepeer_roboflow/capabilities/text_completion.py",
+    "source_profile_sha256": "0be12640300bbeb6ba98b8cb4609bb66c82cfb57eebd153cc85e2850ac5a4e0e",
+    "source_registry": "livepeer_roboflow/capabilities/registry.py",
+    "source_registry_sha256": "5c3a439a5aa1b78a75ae08bd783e0f824712af890a909e6fcfe25a5729a0e689",
+    "wheel": "dist/roboflow_livepeer_blocks-0.1.0-py3-none-any.whl",
+    "wheel_application_manifest_member": "roboflow_livepeer_blocks-0.1.0.data/data/share/livepeer-agent-media/capability-manifests/gateway-sdk-text-completion.json",
+    "wheel_sha256": "872502253fa328722ce7f0f309871aa6cb800860713af8b6c1edfaaa1222b12e"
+  },
+  "validation_facts": [
+    {
+      "id": "SDK-M3-TASK-PROFILE-001",
+      "fact": "The public provider-neutral task identity is exactly text.completion and its typed direct adapter is exported.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/text_completion.py", "livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-BOUNDS-001",
+      "fact": "Prompt, token, temperature, stream, operation, timeout, retry, and fallback inputs are finite and fail before any operation when invalid.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/text_completion.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-APPLICATION-CONTRACT-001",
+      "fact": "The exact OpenAI-compatible application body is selected from a reviewed application contract and selected LiveRunnerInstance.app identity, never from model-name guessing.",
+      "evidence_paths": ["capability-manifests/gateway-sdk-text-completion.json", "livepeer_roboflow/capabilities/text_completion.py", "livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-DISCOVERY-001",
+      "fact": "Discovery exposes reviewed application, expected mode/price unit, request profile, reserved block discriminator, schemas, bounds, executable, and a stable reason without representing static compatibility as a current route.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/registry.py", "livepeer_roboflow/capabilities/text_completion.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-DIRECT-T0-001",
+      "fact": "A deterministic recorded/stub direct adapter makes exactly one bounded call and produces the provider-neutral envelope.",
+      "evidence_paths": ["tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-REAL-SDK-T1-001",
+      "fact": "Official SDK 1.0 runs against ephemeral loopback discovery, signer, and application fixtures, sends the exact bounded JSON body once, and never contacts a non-loopback address.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-NORMALIZATION-001",
+      "fact": "One successful completion normalizes text, optional finish reason/model/token usage, operation_count=1, content type, and safe raw JSON while retaining M2 authoritative provider/payment/session metadata.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/text_completion.py", "livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-CANONICAL-RAW-HASH-001",
+      "fact": "The persisted data.raw document is defined first and both data.raw_sha256 and provider_metadata.response_sha256 equal the SHA-256 of its deterministic canonical JSON bytes under independent test and clean-shell gate recomputation.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/text_completion.py", "tests/test_gateway_sdk_m3.py", "gates/gateway-sdk-primary/run_m3.py"]
+    },
+    {
+      "id": "SDK-M3-FAIL-CLOSED-001",
+      "fact": "Malformed/non-chat, streaming, oversized, multi-operation, inconsistent-usage, and provider-control-shaped results use response-malformed/normalization taxonomy and are rejected without durable hostile response content; runner application claims remain non-authoritative.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/text_completion.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-ZERO-RETRY-NO-FALLBACK-001",
+      "fact": "The product retry count is zero, the SDK additional payment-challenge retry count is zero, one operation is permitted, and provider fallback is false on success, error, and timeout.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "livepeer_roboflow/capabilities/text_completion.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-SECRET-SAFETY-001",
+      "fact": "Nested hostile responses and loopback signer/discovery secrets do not enter normalized results, evidence, logs, or package metadata; accepted response credential-shaped fields are redacted before data.raw persists or either response hash is computed.",
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m3.py", "scripts/evidence_trust.py"]
+    },
+    {
+      "id": "SDK-M3-CLI-REDACTION-001",
+      "fact": "livepeer.cli.v1 semantically normalizes snake, kebab, dotted/spaced, Pascal/camel, acronym-transition, and fused lowercase keys; only shape-valid known token counters/schema, compact token/count/bound/hash variants, *_token_count, and usage mappings are exempt, while bare JWT/JWTs and every other token/tokens/secret suffix or X-Token form, credential-like key, passphrase, credential header, authorization, and cookie is recursively redacted before persistence and hashing.",
+      "evidence_paths": ["livepeer_roboflow/cli_contract.py", "tests/test_gateway_sdk_m3.py", "tests/test_cli_phase3.py"]
+    },
+    {
+      "id": "SDK-M3-DISCOVERY-FRESHNESS-001",
+      "fact": "Static reviewed compatibility plus credentials remains compatible_unverified/configured_unverified and executable=false with no current route claims; only an exact credentialed timezone-aware read-only observation whose capture time is at most 300 seconds old and no more than 30 seconds future can become compatible_observed, with supplier fresh=true necessary but insufficient and deterministic boundary reasons for every rejection.",
+      "evidence_paths": ["capability-manifests/gateway-sdk-text-completion.json", "gates/gateway-sdk-primary/evidence/m3-reviewed-application-contract.json", "livepeer_roboflow/capabilities/text_completion.py", "tests/test_gateway_sdk_m3.py"]
+    },
+    {
+      "id": "SDK-M3-M4-BOUNDARY-001",
+      "fact": "Post-M4, livepeer_text_completion@v1 is registered exactly once by LivepeerTextCompletionV1; the wrapper preserves and delegates through the independently satisfied bounded M3 adapter contract without changing M3 retries, freshness, normalization, payment, or provider semantics.",
+      "evidence_paths": ["capability-manifests/gateway-sdk-text-completion.json", "tests/test_gateway_sdk_m3.py", "gates/gateway-sdk-primary/run_m3.py"]
+    },
+    {
+      "id": "SDK-M3-PACKAGE-PARITY-001",
+      "fact": "Source, build/lib, standalone wheel, and plugin-embedded wheel are hash-bound and byte-identical for the M3 profile, adapter, registry, exports, CLI contract, application manifest, reviewed contract, and sanitized M0 provenance documents.",
+      "evidence_paths": ["gates/gateway-sdk-primary/run_m3.py", "dist/roboflow_livepeer_blocks-0.1.0-py3-none-any.whl", "dist/phase3-plugin/livepeer-agent-media-plugin-0.3.0.zip"]
+    },
+    {
+      "id": "SDK-M3-CLEAN-SHELL-001",
+      "fact": "The documented M3 command recursively passes in a scrubbed shell without PYTHONPATH, PYTHONHOME, virtual environment, or credential variables.",
+      "evidence_paths": ["gates/gateway-sdk-primary/run_m3.py", "gates/gateway-sdk-primary/README.md"]
+    },
+    {
+      "id": "SDK-M3-M0-M2-REGRESSION-001",
+      "fact": "The M3 gate reruns the executable M2 and M1 gates plus the M0 importer and contract suite without weakening any accepted contract.",
+      "evidence_paths": ["gates/gateway-sdk-primary/run_m3.py", "gates/gateway-sdk-primary/run_m2.py", "gates/gateway-sdk-primary/run_m1.py", "tests/test_gateway_sdk_m0.py"]
+    },
+    {
+      "id": "SDK-M3-EXTERNAL-ACTIVITY-001",
+      "fact": "M3 sources no .env, performs no external Livepeer/PymtHouse request, payment, model call, browser activity, wallet/account mutation, model startup, publication, or package-index access.",
+      "evidence_paths": ["gates/gateway-sdk-primary/run_m3.py", "docs/operations/gateway-sdk-text-completion-canary.md"]
+    }
+  ],
+  "residual_risks": [
+    "live T2-B requires separate explicit authorization and was not run",
+    "M4 registration is post-M3 and does not alter the bounded M3 adapter contract",
+    "text completion proves neither media/vision parity nor Decision 013 settlement",
+    "M2 metered reserved sessions remain fail-closed pending the existing pre-M6 decision boundary"
+  ]
+}

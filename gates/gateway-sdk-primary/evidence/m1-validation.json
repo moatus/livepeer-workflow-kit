@@ -1,0 +1,77 @@
+{
+  "application_request_performed": false,
+  "milestone": "M1",
+  "network_performed": false,
+  "paid_operation_performed": false,
+  "python_policy": {
+    "gateway_sdk_minimum": "3.12",
+    "kit_minimum": "3.11",
+    "python_3_11_actual_interpreter_available": true,
+    "python_3_11_evidence_class": "clean_install_import_and_cli_plus_ast_syntax",
+    "python_3_11_import_executed": true,
+    "python_3_11_provider_behavior": "gateway_sdk unavailable with unsupported_python"
+  },
+  "schema_version": "livepeer.gateway_sdk.m1_validation.v1",
+  "validation_facts": [
+    {
+      "evidence_paths": ["pyproject.toml", "tests/test_gateway_sdk_m1.py", "gates/gateway-sdk-primary/evidence/m1-clean-install.json"],
+      "fact": "The kit requires Python 3.11+, while the gateway extra installs SDK 1.x only on Python 3.12+; a clean Python 3.11.15 target imports the kit/CLI and reports gateway_sdk as actionable unsupported_python.",
+      "id": "SDK-M1-PYTHON-POLICY-001"
+    },
+    {
+      "evidence_paths": ["pyproject.toml", "plugins/livepeer-agent-media/scripts/livepeer-cli", "gates/gateway-sdk-primary/evidence/m1-clean-install.json"],
+      "fact": "Wheel and plugin installation request livepeer-gateway>=1.0,<2 on Python 3.12+ without the unrelated gateway client.",
+      "id": "SDK-M1-DEPENDENCY-METADATA-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/gateway_sdk.py", "tests/test_gateway_sdk_m1.py"],
+      "fact": "Composite tokens are parsed only by the official public parse_token boundary and are not retained in resolved config.",
+      "id": "SDK-M1-COMPOSITE-TOKEN-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/gateway_sdk.py", "livepeer_roboflow/capabilities/adapters.py", "tests/test_gateway_sdk_m1.py"],
+      "fact": "An official composite token with signer_headers=None is accepted and represented as an empty in-memory mapping.",
+      "id": "SDK-M1-COMPOSITE-OPTIONAL-HEADERS-002"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_capability_adapters.py", "tests/test_gateway_sdk_m1.py"],
+      "fact": "Signer and explicit discovery headers remain separate trust domains and provider-owned fields cannot be overridden.",
+      "id": "SDK-M1-TRUST-BOUNDARIES-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/adapters.py", "tests/test_capability_adapters.py"],
+      "fact": "Nested, list-contained, and hyphenated provider-owned invocation options fail before reservation.",
+      "id": "SDK-M1-PROTECTED-OPTIONS-002"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/gateway_sdk.py", "tests/test_gateway_sdk_m1.py", "skills/livepeer-workflow-construction/references/provider-capabilities.md", "gates/gateway-sdk-primary/evidence/m1-clean-install.json"],
+      "fact": "Without an explicit discovery URL, signer headers are confined by the official SDK to the signer-origin /discover-orchestrators route and never forwarded to an independent discovery origin or application.",
+      "id": "SDK-M1-SIGNER-ORIGIN-DISCOVERY-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/cli_contract.py", "livepeer_roboflow/capabilities/gateway_sdk.py", "tests/test_gateway_sdk_m1.py"],
+      "fact": "Credential-origin conflicts fail closed and nested diagnostic values are recursively redacted.",
+      "id": "SDK-M1-CONFLICTS-REDACTION-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/cli.py", "livepeer_roboflow/capabilities/gateway_sdk.py", "tests/test_gateway_sdk_m1.py"],
+      "fact": "Gateway doctor emits the five specified stable states with presence/source-only configuration reporting.",
+      "id": "SDK-M1-DOCTOR-STATES-001"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/capabilities/gateway_sdk.py", "tests/test_gateway_sdk_m1.py", "skills/livepeer-workflow-construction/references/cli-contract.md"],
+      "fact": "Unsupported Python or SDK availability is externally_blocked and actionable even when gateway configuration is absent.",
+      "id": "SDK-M1-AVAILABILITY-PROMINENCE-002"
+    },
+    {
+      "evidence_paths": ["livepeer_roboflow/cli.py", "tests/test_gateway_sdk_m1.py"],
+      "fact": "Doctor is local by default; explicit network discovery never selects a runner or performs application/payment work.",
+      "id": "SDK-M1-NO-DIAGNOSTIC-SIDE-EFFECT-001"
+    },
+    {
+      "evidence_paths": ["plugins/livepeer-agent-media/.codex-plugin/plugin.json", "plugins/livepeer-agent-media/scripts/livepeer-cli", "skills/livepeer-workflow-construction/references/installation.md", "gates/gateway-sdk-primary/evidence/m1-clean-install.json"],
+      "fact": "The plugin bootstrap and installed guidance use the same Python 3.11 kit and Python 3.12 gateway-extra policy.",
+      "id": "SDK-M1-PLUGIN-POLICY-001"
+    }
+  ]
+}

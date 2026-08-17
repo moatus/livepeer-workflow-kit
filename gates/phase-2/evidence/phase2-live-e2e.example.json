@@ -1,0 +1,219 @@
+{
+  "schema_version": "livepeer.phase2_evidence.v1",
+  "evidence_kind": "phase2_live_e2e",
+  "evidence_id": "replace-me",
+  "status": "example",
+  "secret_free": true,
+  "tier": "T2",
+  "real_network": true,
+  "human_interaction_required": false,
+  "workflow": {
+    "path": "workflow-packs/meeting-memory/workflow.json",
+    "sha256": "replace-with-64-lowercase-hex",
+    "stock_sha256": "replace-with-64-lowercase-hex",
+    "session_sha256": "replace-with-64-lowercase-hex",
+    "unmodified": true
+  },
+  "execution": {
+    "stock_inference_pipeline_ok": true,
+    "session_runtime_ok": true,
+    "real_audio_inference": true,
+    "real_vision_inference": true,
+    "runtime_supervised": true
+  },
+  "ingest_tier_coverage": [
+    {
+      "tier": 1,
+      "source_type": "file",
+      "agent_drivable": true,
+      "passed": true,
+      "execution": {
+        "paid_units": {
+          "vision": {
+            "schema_version": "livepeer.paid_vision_t2.v1",
+            "paid": true,
+            "real_network": true,
+            "provider": "endpoint",
+            "capability": "openai:vision",
+            "offering": "replace-with-discovered-compatible-offering",
+            "catalog_selection": {
+              "catalog_compatibility_verified": true,
+              "catalog_selection_method": "livepeer_modules.choose_image_understanding",
+              "interaction_mode": "http-reqresp@v0",
+              "accepts_image_input": true,
+              "image_generation": false,
+              "text_only": false,
+              "selected_capability": "openai:vision",
+              "selected_offering": "replace-with-discovered-compatible-offering"
+            },
+            "operation": "screen_understanding",
+            "input_kind": "extracted_frame",
+            "model_input_kind": "image",
+            "video_uploaded_to_model": false,
+            "input_count": 1,
+            "operation_count": 1,
+            "job_count": 1,
+            "job_ids": [
+              "tier-1-sanitized-job-id"
+            ],
+            "actual_units": 1,
+            "max_total_units": 1,
+            "payment_metadata_present": true,
+            "input": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 4096,
+              "width": 320,
+              "height": 180
+            },
+            "extraction": {
+              "frame_count": 1,
+              "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "frame_index": 0
+            },
+            "sampling": {
+              "requested_duration_seconds": 5,
+              "requested_max_fps": 0.2,
+              "requested_frame_ceiling": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tier": 2,
+      "source_type": "command",
+      "agent_drivable": true,
+      "passed": true,
+      "execution": {
+        "paid_units": {
+          "vision": {
+            "schema_version": "livepeer.paid_vision_t2.v1",
+            "paid": true,
+            "real_network": true,
+            "provider": "endpoint",
+            "capability": "openai:vision",
+            "offering": "replace-with-discovered-compatible-offering",
+            "catalog_selection": {
+              "catalog_compatibility_verified": true,
+              "catalog_selection_method": "livepeer_modules.choose_image_understanding",
+              "interaction_mode": "http-reqresp@v0",
+              "accepts_image_input": true,
+              "image_generation": false,
+              "text_only": false,
+              "selected_capability": "openai:vision",
+              "selected_offering": "replace-with-discovered-compatible-offering"
+            },
+            "operation": "screen_understanding",
+            "input_kind": "extracted_frame",
+            "model_input_kind": "image",
+            "video_uploaded_to_model": false,
+            "input_count": 1,
+            "operation_count": 1,
+            "job_count": 1,
+            "job_ids": [
+              "tier-2-sanitized-job-id"
+            ],
+            "actual_units": 1,
+            "max_total_units": 1,
+            "payment_metadata_present": true,
+            "input": {
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "bytes": 4096,
+              "width": 320,
+              "height": 180
+            },
+            "extraction": {
+              "frame_count": 1,
+              "source_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "frame_index": 0
+            },
+            "sampling": {
+              "requested_duration_seconds": 5,
+              "requested_max_fps": 0.2,
+              "requested_frame_ceiling": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "tier": 3,
+      "source_type": "rtmp",
+      "agent_drivable": true,
+      "passed": true,
+      "execution": {
+        "paid_units": {
+          "vision": {
+            "schema_version": "livepeer.paid_vision_t2.v1",
+            "paid": true,
+            "real_network": true,
+            "provider": "endpoint",
+            "capability": "openai:vision",
+            "offering": "replace-with-discovered-compatible-offering",
+            "catalog_selection": {
+              "catalog_compatibility_verified": true,
+              "catalog_selection_method": "livepeer_modules.choose_image_understanding",
+              "interaction_mode": "http-reqresp@v0",
+              "accepts_image_input": true,
+              "image_generation": false,
+              "text_only": false,
+              "selected_capability": "openai:vision",
+              "selected_offering": "replace-with-discovered-compatible-offering"
+            },
+            "operation": "screen_understanding",
+            "input_kind": "extracted_frame",
+            "model_input_kind": "image",
+            "video_uploaded_to_model": false,
+            "input_count": 1,
+            "operation_count": 1,
+            "job_count": 1,
+            "job_ids": [
+              "tier-3-sanitized-job-id"
+            ],
+            "actual_units": 1,
+            "max_total_units": 1,
+            "payment_metadata_present": true,
+            "input": {
+              "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "bytes": 4096,
+              "width": 320,
+              "height": 180
+            },
+            "extraction": {
+              "frame_count": 1,
+              "source_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+              "frame_index": 0
+            },
+            "sampling": {
+              "requested_duration_seconds": 5,
+              "requested_max_fps": 0.2,
+              "requested_frame_ceiling": 1
+            }
+          }
+        }
+      }
+    }
+  ],
+  "contract_assertions": {
+    "events_schema_valid": true,
+    "event_ordering_valid": true,
+    "artifact_manifest_complete": true,
+    "artifact_checksums_valid": true,
+    "usage_metadata_present": true,
+    "payment_metadata_present": true,
+    "budget_enforcement_observed": true,
+    "search_documents_present": true
+  },
+  "counts": {
+    "events": 1,
+    "artifacts": 1,
+    "search_documents": 1,
+    "work_units": 1
+  },
+  "artifacts": [
+    {
+      "name": "example.json",
+      "sha256": "replace-with-64-lowercase-hex"
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "schema_version": "livepeer.gateway_sdk_primary.m5_diagnostic_readiness.v1",
+  "milestone": "M5",
+  "status": "diagnostic_ready_authorization_suspended",
+  "captured_at": "2026-08-16T00:00:00Z",
+  "base_readiness_sha256": "33abd9ce42600f75f166d19d98aab088f9ec8cb2715010903ec9ceedbc9d5b9d",
+  "documentation_supplement_sha256": "fe45bdbff28e7f6aa26a0a834b61acd8c8c2ce8dfde295763fcb24a9a848b8d4",
+  "recovered_stdout_sha256": "7ff23a0f99a52804f779679ca3796066ba56a300d2c70ba38af67b0d35313f4a",
+  "deterministic_diagnostic_sha256": "a88b38b47cf222420cc62e61b30e27d1b90a17261baff083118c8d6521bbe85d",
+  "fact_ids": [
+    "SDK-M5DP-F001",
+    "SDK-M5DP-F002",
+    "SDK-M5DP-F003",
+    "SDK-M5DP-F004",
+    "SDK-M5DP-F005",
+    "SDK-M5DP-F006",
+    "SDK-M5DP-F007",
+    "SDK-M5DP-F008",
+    "SDK-M5DP-F009",
+    "SDK-M5DP-F010",
+    "SDK-M5DP-F011",
+    "SDK-M5DP-F012",
+    "SDK-M5DP-F013",
+    "SDK-M5DP-F014"
+  ],
+  "facts": {
+    "SDK-M5DP-F001": "The CLI error envelope retains only a validated route-discovery failure result.",
+    "SDK-M5DP-F002": "Success and failure outputs are distinct, atomic, reparsed, and mutually exclusive.",
+    "SDK-M5DP-F003": "The failure schema is an exact allowlist with recursive privacy validation.",
+    "SDK-M5DP-F004": "Foreign applications are filtered before strict eligible-candidate validation.",
+    "SDK-M5DP-F005": "Non-target execution modes are counted and excluded before price comparison.",
+    "SDK-M5DP-F006": "Malformed eligible candidates abort the complete route without price dimensions.",
+    "SDK-M5DP-F007": "Mixed eligible price dimensions fail closed and expose dimensions only.",
+    "SDK-M5DP-F008": "Equal cheapest eligible prices remain ambiguous and are never identity-tie-broken.",
+    "SDK-M5DP-F009": "Every path uses total, exact-application, eligible, and projected candidate counters.",
+    "SDK-M5DP-F010": "Unreviewed applications are retained only as SHA-256 values.",
+    "SDK-M5DP-F011": "Failure artifacts are rejected by the route-observation consumer.",
+    "SDK-M5DP-F012": "Write and reparse failures have stable codes with no raw path or inner error.",
+    "SDK-M5DP-F013": "All failure paths attest zero selection, application, payment, cursor, and runner calls.",
+    "SDK-M5DP-F014": "The adversarial diagnostic fixture has a deterministic canonical SHA-256."
+  },
+  "immutable_historical_sha256": {
+    "preflight-manifest.json": "d21d67ce7c2fa9761872cb99d6390314523a62b09318bdcc7464f3c010d28bbc",
+    "preflight-blocked.json": "f81ca55f6cde3ea951495c0069c9e35213d34eee658c6c7bd678f3970fa40a88",
+    "readiness-validation.json": "33abd9ce42600f75f166d19d98aab088f9ec8cb2715010903ec9ceedbc9d5b9d",
+    "readiness-documentation-fixes.json": "fe45bdbff28e7f6aa26a0a834b61acd8c8c2ce8dfde295763fcb24a9a848b8d4",
+    "discovery-only-blocked.json": "81670c4ae9d7cece98eac363c9cecf257bedf89cb018396eaf274dfe682358c6"
+  },
+  "superseded_source_sha256": {
+    "gates/gateway-sdk-primary/run_m1.py": "6e9cd8d966d74afcd21a6d41bc2164148c237d0390cfea00ea3126a06064fecc",
+    "gates/gateway-sdk-primary/run_m2.py": "db4464fe067535d02e0c92f60e34c9a2f252645665c463d3dd18641395fdcf36",
+    "gates/gateway-sdk-primary/run_m3.py": "45c5da5d332e1d6cdabfb1de27fa6fea4bdd3c2cee2ad9b143e82a5937f522c4",
+    "gates/gateway-sdk-primary/run_m4.py": "94613d88a305a66bf5e667c49a41d94f45dd6339582cc55960e30da0371ae63c",
+    "gates/gateway-sdk-primary/run_m5_readiness.py": "2f863191aff9d5267cbd75e04b115632e86d070b3506fcbc8f536ae68cd357dc",
+    "livepeer_roboflow/capabilities/gateway_sdk.py": "345005d70b497773bf93870520aec8cbb250efd3ecffa8b30ea8d5f6090c5238",
+    "livepeer_roboflow/cli.py": "e1bc810f3247a673dd3e45d0a2f4b128f5d46bcae7f733f087fa79a608a4d334",
+    "livepeer_roboflow/finite_workflow.py": "69c4cd00ae9daee2fbad31a945de36db5865e4f93c2a2082298b20a4b28498c7",
+    "tests/test_gateway_sdk_m5_readiness.py": "e94a711dd5ac55cd849c4035a2d1af9fef2e44c8c234b0d610ace5e9e346f0ca"
+  },
+  "current_source_sha256": {
+    "gates/gateway-sdk-primary/run_m1.py": "09e7ad231b970525e70be21cdc56da5c0aa1db86e6c07642f3cc0fb6258c5137",
+    "gates/gateway-sdk-primary/run_m2.py": "7c6eaa8c133c12115dc3e043e9e39c6521aa888848aebd12b3358d6e4bb3c565",
+    "gates/gateway-sdk-primary/run_m3.py": "0e9316c63e54bc60b5ea400260d83f3159b718598d6eddb4c49ebcd1b99f281e",
+    "gates/gateway-sdk-primary/run_m4.py": "81b9df5824e55ce5b93211e16b6de5302f9ed9c7cae012e56714818b1188f38d",
+    "gates/gateway-sdk-primary/run_m5_readiness.py": "b092300b8b7a481a89f01e1e250108221d012f57faff16e8207ea7419750a0b5",
+    "livepeer_roboflow/capabilities/gateway_sdk.py": "7f273ba0dd6dd06b8ea1f1d650254e5877a5b20c995c1e16be9e8d4f77ac82d6",
+    "livepeer_roboflow/cli.py": "a76d5c28cf3e8eec8994de9825a716f83ca41682a11999dc8dbe4719c9c2cf36",
+    "livepeer_roboflow/finite_workflow.py": "0b2235ad66e465eda0a30d14888282ab27cdca41c8145c09eb16f6ba83f199d0",
+    "tests/test_gateway_sdk_m5_readiness.py": "9f72f2d6328e44841c4d91b9312eb41d0535b092c43daf4e06e28352399b66b6"
+  },
+  "added_source_sha256": {
+    "docs/operations/gateway-sdk-route-discovery-diagnostics.md": "a6e3f7847c0f0d8db9ed0e350f0291d33c00f96dd44e4ff3a98aef268ee70a05",
+    "gates/gateway-sdk-primary/run_m5_diagnostic.py": "b4f2f6b5564570be164a61370088b59c24a8573f38198e63f28669e039187100",
+    "schemas/cli/gateway-route-discovery-failure.v1.json": "768836cc8ef4dd0c99e4b936e318bff7240e3d594087625288b93f9ebe749bef",
+    "tests/test_gateway_sdk_m5_diagnostic.py": "1effe8a8810e2e6acc56a96fe6ae6251e2dafc8717b686e6c9591bf139d2251c"
+  },
+  "current_artifacts_sha256": {
+    "sdist": "b143035c6c0920bd9505729f4b146d72c7bd077a3be982411e8a5c7ba22cd950",
+    "source_wheel": "7e367546f634cd8e83d519a4129a512971df60bc6f1e86086f2202771758d0bd",
+    "sdist_wheel": "6342c64c65d054d2c5187cc5634a8afe900f404f73a87fa8eaacf8eeb502aef3",
+    "plugin": "4672ec3464ab167c7bfa00e201800c28e2bc5b122251e2c5df7324552f35d1b4"
+  },
+  "refreshed_bindings_sha256": {
+    "m2_artifact_bindings": "0337abc633ae791542c05fb4b85df8171deacc9c84263aec3598142452eb3810",
+    "m3_artifact_bindings": "d664c822ebbc1027e5bf2c903093cbd310888cbb1365d85bd41b54723aad09b8",
+    "m4_source_manifest": "9014b925b08607c188d16575e2c6dc100853596c25363c1720c9b7ee026eb7c5"
+  },
+  "network_performed": false,
+  "dns_performed": false,
+  "credentials_loaded": false,
+  "live_retry_performed": false,
+  "gateway_workflow_executed": false,
+  "application_or_model_operations": 0,
+  "payment_or_signer_operations": 0,
+  "paid_application_jobs": 0,
+  "payment_observed": false,
+  "authorization_suspended": true,
+  "user_ceiling_requestable": false,
+  "decision_013_verified": false,
+  "m6_started": false
+}

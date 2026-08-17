@@ -1,0 +1,60 @@
+{
+  "schema_version": "livepeer.gateway_sdk_primary.m5_charge_check.v1",
+  "milestone": "M5",
+  "status": "charge_check_inconclusive",
+  "captured_at": "2026-08-16T18:54:11.359Z",
+  "target": {
+    "window_sha256": "20e8a27402d7bcf9384c84c886b787d56293bef8834ea7e8e2055c843e0a91aa",
+    "query_sha256": "37a7115a5980309ce5127098a6f96df7ed5436f18c80d321f6bfcac453c4ce63",
+    "gateway_request_id_available": false,
+    "candidate_identity_prefix_retained_for_operator_correlation": true
+  },
+  "retained_failure_evidence": {
+    "path": "gates/gateway-sdk-primary/evidence/m5/paid-proof-runner-rejected-no-retry.json",
+    "sha256": "7de86ee4a61456274f8a259dc1d3c87712e173f38245781da433cdfd91c67c4c",
+    "failure_code": "runner_rejected",
+    "failure_stage": "single_shot_call_runner",
+    "failure_exception_type": "LivepeerHTTPError",
+    "http_status_retained": false,
+    "http_status": null,
+    "application_requests": 1,
+    "call_runner_calls": 1,
+    "payment_operation_count": null,
+    "payment_observed": false,
+    "settlement_observed": false,
+    "may_have_been_charged": true,
+    "charge_state": "unknown_after_call_runner_livepeer_http_error"
+  },
+  "usage_check": {
+    "surface": "official_pymthouse_usage_api",
+    "official_usage_auth_available": false,
+    "query_result": "official_usage_credentials_unavailable",
+    "logical_usage_invocations": 0,
+    "http_request_count": null,
+    "pagination_invocations": 0,
+    "aggregate_record_count": null,
+    "reviewed_application_record_count": null,
+    "status_counts": {},
+    "unresolved_charge": null,
+    "charge_observed": false,
+    "settlement_observed": false,
+    "deducted_usage_observed": false,
+    "remaining_allowance_exposed": false,
+    "remaining_allowance_usd_rounded": null,
+    "reason": "The scoped credential set lacks the documented app-matched usage authorization. The signer credential was not substituted, and no undocumented route was probed."
+  },
+  "external_activity": {
+    "credential_scope_invocations": 1,
+    "credentials_unloaded": true,
+    "official_documentation_network_reads": 1,
+    "account_usage_network_reads": 0,
+    "unknown_http_fanout": true,
+    "discovery_invocations": 0,
+    "application_requests": 0,
+    "runner_calls": 0,
+    "reservation_operations": 0,
+    "signer_operations": 0,
+    "payment_operations": 0,
+    "external_mutations": 0
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "blocker": {
+    "catalog_checked": true,
+    "catalog_evidence_id": "phase2-loc-catalog-20260728T081128Z",
+    "catalog_evidence_sha256": "5da736760b005640924ede1054411fcc9ac802cfbfb285d7e9c7474846f93549",
+    "catalog_sha256": "9f2c69eb41b249d50a28d3d708fa93e2e9504e8b5ea70ae845d0b7501e033a42",
+    "code": "loc_no_compatible_vision_offering",
+    "compatible_offering_count": 0,
+    "observed_at": "2026-07-28T08:11:28Z",
+    "paid_call_attempted": false,
+    "provider_receipt_authenticity": {
+      "reason_code": "no_provider_call_attempted",
+      "verification_status": "unavailable",
+      "verified": false
+    },
+    "requested_task": "image_understanding",
+    "resume_command": "refresh LOC discovery and rerun only after one compatible image-understanding offering appears"
+  },
+  "captured_at": "2026-07-28T08:11:28Z",
+  "endpoint": {
+    "budget_capped": false,
+    "paid_usage_observed": false,
+    "provider_receipt_authenticity": {
+      "reason_code": "no_provider_call_attempted",
+      "verification_status": "unavailable",
+      "verified": false
+    },
+    "real_network": false
+  },
+  "evidence_id": "phase2-provider-parity-20260728T081128Z",
+  "evidence_kind": "capability_provider_parity",
+  "gateway_sdk": {
+    "implementation_present": true,
+    "injected_transport_contract_passed": true,
+    "live_call": {
+      "attempted": false,
+      "budget_capped": false,
+      "capability_executed": false,
+      "payment_observed": false,
+      "real_network": false,
+      "session_cleaned_up": false,
+      "session_reserved": false,
+      "signer_credentials_used": false
+    },
+    "provider": "gateway_sdk",
+    "secret_redaction_passed": true,
+    "signer_envelope_contract_passed": true
+  },
+  "normalized_parity": {
+    "provider_specific_fields_confined": true,
+    "required_fields": [
+      "artifacts",
+      "capability",
+      "data",
+      "events",
+      "offering",
+      "provider",
+      "provider_metadata",
+      "session",
+      "status",
+      "usage"
+    ],
+    "schema_equal": true,
+    "semantic_contract_equal": true
+  },
+  "producer": {
+    "path": "scripts/run_phase2_provider_evidence.py",
+    "sha256": "f09b00e780bd8b701c94dfad8db36931705df5ee8b28700b81ef46b933694179",
+    "wrapper_substitution": false
+  },
+  "run_producer_started_at": null,
+  "run_spend_cap_confirmation": {},
+  "schema_version": "livepeer.phase2_evidence.v1",
+  "secret_free": true,
+  "status": "external_blocked"
+}

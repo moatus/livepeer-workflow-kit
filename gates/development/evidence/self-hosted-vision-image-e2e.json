@@ -1,0 +1,79 @@
+{
+  "assertions": {
+    "broker_binding_resolved": true,
+    "no_video_upload": true,
+    "one_operation": true,
+    "one_small_image": true,
+    "one_work_unit": true,
+    "paid_provider_claimed": false,
+    "portable_workflow_modified": false,
+    "roboflow_checkout_modified": false,
+    "runner_ready": true
+  },
+  "captured_at": "2026-07-28T02:44:45.462546+00:00",
+  "evidence_kind": "self_hosted_vision_image_e2e",
+  "execution": {
+    "actual_units": 1,
+    "command": [
+      "analyze",
+      "/work/.t3/userdata/tmp/provider-runs/runs/e137ab6d-a324-4cc8-9102-779c3d87bcd7/livepeer-self-hosted-vision-bk6y_i70/fixture.png",
+      "--provider",
+      "runner",
+      "--max-total-units",
+      "1",
+      "--runners-toml",
+      "/work/repos/livepeer/livepeer-workflow-kit/runners.toml",
+      "--offline",
+      "--json"
+    ],
+    "input_count": 1,
+    "interface": "livepeer.cli.v1",
+    "max_total_units": 1,
+    "operation": "image_understanding",
+    "operation_count": 1
+  },
+  "input": {
+    "bytes": 204,
+    "format": "png",
+    "generated_fixture": true,
+    "height": 64,
+    "kind": "small_image",
+    "model_input_kind": "image",
+    "sha256": "de8e62a98b430a25480244cf1f04ff8cd324e8348fdd3081dd365c258e4454b4",
+    "video_uploaded_to_model": false,
+    "width": 64
+  },
+  "producer": "scripts/run_self_hosted_vision_evidence.py",
+  "result": {
+    "model_input_kind": "image",
+    "nonempty": true,
+    "text_sha256": "7989d3be56d173b23328d4c5e4f33ba5940ac9ad8b3b0ee547331b59d995e01f",
+    "video_uploaded_to_model": false
+  },
+  "runner": {
+    "analyze_endpoint": "http://127.0.0.1:8081/v1/vision/analyze",
+    "capability": "florence-2",
+    "health_status": "ok",
+    "model_loaded": true,
+    "offering": "florence-2-large",
+    "task": "vision.screen_understanding",
+    "url": "http://127.0.0.1:8081"
+  },
+  "schema_version": "livepeer.self_hosted_vision_t1.v1",
+  "scope": {
+    "authoritative_phase_gate": false,
+    "execution_mode": "self_hosted_runner",
+    "external_livepeer_network": false,
+    "paid": false,
+    "paid_t2_satisfied": false,
+    "provider": "runner",
+    "supplementary_only": true,
+    "t2_eligible": false,
+    "testing_tier": "T1"
+  },
+  "status": "passed",
+  "usage": {
+    "images": 1,
+    "work_units": 1
+  }
+}

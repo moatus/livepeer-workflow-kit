@@ -1,0 +1,419 @@
+{
+  "evidence_id": "phase2-loc-catalog-20260728T081128Z",
+  "evidence_kind": "loc_capability_catalog",
+  "loc": {
+    "endpoint_path": "/v1/capabilities",
+    "http_status": 200,
+    "observed_at": "2026-07-28T08:11:28Z",
+    "offering_count": 13,
+    "offering_ids": [
+      "openai:audio-speech/kokoro",
+      "openai:audio-transcriptions/whisper-large-v3",
+      "openai:chat-completions/vllm-qwen3-coder-30b-default",
+      "openai:chat-completions/vllm-qwen3-coder-30b-stream",
+      "openai:chat-completions/vllm-qwen3.6-27b-default",
+      "openai:chat-completions/vllm-qwen3.6-27b-stream",
+      "openai:embeddings/nomic-embed-text-v2-moe:latest",
+      "openai:embeddings/nomic-embed-text:latest",
+      "openai:embeddings/qwen3-embedding:latest",
+      "openai:images-generations/black-forest-labs/FLUX.1-dev",
+      "video:transcode.abr/default",
+      "video:transcode.live/gateway-ingest",
+      "video:transcode.vod/default"
+    ],
+    "provenance": {
+      "discovery": "dynamic",
+      "pagination_advertised": false,
+      "raw_item_count": 8,
+      "source": "loc",
+      "unfiltered": true
+    },
+    "raw_catalog": {
+      "items": [
+        {
+          "name": "openai:audio-speech",
+          "offerings": [
+            {
+              "extra": {
+                "audio": {
+                  "task": "speech"
+                },
+                "backend_model": "hexgrad/Kokoro-82M",
+                "interaction_mode": "http-reqresp@v0",
+                "openai": {
+                  "model": "kokoro"
+                },
+                "provider": "openai-tts-runner",
+                "served_model_name": "kokoro",
+                "voices": {
+                  "aliases": {
+                    "alloy": "af_bella",
+                    "ash": "am_adam",
+                    "ballad": "bm_lewis",
+                    "coral": "bf_isabella",
+                    "echo": "am_michael",
+                    "fable": "bm_george",
+                    "nova": "af_sarah",
+                    "onyx": "am_adam",
+                    "sage": "bf_emma",
+                    "shimmer": "af_bella",
+                    "verse": "am_michael"
+                  },
+                  "default": "af_bella",
+                  "native": [
+                    "af_bella",
+                    "am_michael",
+                    "bm_george",
+                    "am_adam",
+                    "af_sarah",
+                    "bf_emma",
+                    "bf_isabella",
+                    "bm_lewis"
+                  ]
+                }
+              },
+              "id": "kokoro",
+              "price_per_work_unit_wei": "252000000000",
+              "work_unit": "characters"
+            }
+          ],
+          "work_unit": "characters"
+        },
+        {
+          "name": "openai:audio-transcriptions",
+          "offerings": [
+            {
+              "extra": {
+                "audio": {
+                  "task": "transcription"
+                },
+                "backend_model": "openai/whisper-large-v3",
+                "interaction_mode": "http-multipart@v0",
+                "openai": {
+                  "model": "whisper-large-v3"
+                },
+                "provider": "openai-audio-runner",
+                "served_model_name": "whisper-large-v3"
+              },
+              "id": "whisper-large-v3",
+              "price_per_work_unit_wei": "45000000000",
+              "work_unit": "seconds"
+            }
+          ],
+          "work_unit": "seconds"
+        },
+        {
+          "name": "openai:chat-completions",
+          "offerings": [
+            {
+              "extra": {
+                "backend_model": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+                "features": {
+                  "streaming": true
+                },
+                "interaction_mode": "http-reqresp@v0",
+                "openai": {
+                  "model": "Qwen3.6-27B"
+                },
+                "provider": "vllm",
+                "reasoning_parser": "qwen3",
+                "served_model_name": "Qwen3.6-27B",
+                "tool_call_parser": "qwen3_coder"
+              },
+              "id": "vllm-qwen3.6-27b-default",
+              "price_per_work_unit_wei": "830000000000",
+              "work_unit": "tokens"
+            },
+            {
+              "extra": {
+                "backend_model": "sakamakismile/Qwen3.6-27B-Text-NVFP4-MTP",
+                "features": {
+                  "streaming": true
+                },
+                "interaction_mode": "http-stream@v0",
+                "openai": {
+                  "model": "Qwen3.6-27B"
+                },
+                "provider": "vllm",
+                "reasoning_parser": "qwen3",
+                "served_model_name": "Qwen3.6-27B",
+                "tool_call_parser": "qwen3_coder"
+              },
+              "id": "vllm-qwen3.6-27b-stream",
+              "price_per_work_unit_wei": "830000000000",
+              "work_unit": "tokens"
+            },
+            {
+              "extra": {
+                "backend_model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+                "features": {
+                  "streaming": true
+                },
+                "interaction_mode": "http-reqresp@v0",
+                "openai": {
+                  "model": "qwen3-coder-30b"
+                },
+                "provider": "vllm",
+                "reasoning_parser": "qwen3",
+                "served_model_name": "qwen3-coder-30b",
+                "tool_call_parser": "qwen3_coder"
+              },
+              "id": "vllm-qwen3-coder-30b-default",
+              "price_per_work_unit_wei": "830000000000",
+              "work_unit": "tokens"
+            },
+            {
+              "extra": {
+                "backend_model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+                "features": {
+                  "streaming": true
+                },
+                "interaction_mode": "http-stream@v0",
+                "openai": {
+                  "model": "qwen3-coder-30b"
+                },
+                "provider": "vllm",
+                "reasoning_parser": "qwen3",
+                "served_model_name": "qwen3-coder-30b",
+                "tool_call_parser": "qwen3_coder"
+              },
+              "id": "vllm-qwen3-coder-30b-stream",
+              "price_per_work_unit_wei": "830000000000",
+              "work_unit": "tokens"
+            }
+          ],
+          "work_unit": "tokens"
+        },
+        {
+          "name": "video:transcode.abr",
+          "offerings": [
+            {
+              "extra": {
+                "interaction_mode": "http-reqresp@v0",
+                "provider": "abr-runner",
+                "video": {
+                  "codecs": [
+                    "h264",
+                    "hevc"
+                  ],
+                  "hardware": {
+                    "gpu_vendor": "nvidia"
+                  },
+                  "packaging": [
+                    "hls"
+                  ],
+                  "presets": [
+                    "abr-standard",
+                    "abr-premium",
+                    "abr-mobile",
+                    "abr-hevc"
+                  ],
+                  "task": "abr-transcode"
+                }
+              },
+              "id": "default",
+              "price_per_work_unit_wei": "4800000000000",
+              "work_unit": "jobs"
+            }
+          ],
+          "work_unit": "jobs"
+        },
+        {
+          "name": "video:transcode.live",
+          "offerings": [
+            {
+              "extra": {
+                "interaction_mode": "live-session-gateway-ingest@v0",
+                "provider": "live-runner",
+                "video": {
+                  "task": "live-gateway-ingest"
+                }
+              },
+              "id": "gateway-ingest",
+              "price_per_work_unit_wei": "1000000000000",
+              "work_unit": "output_seconds"
+            }
+          ],
+          "work_unit": "output_seconds"
+        },
+        {
+          "name": "video:transcode.vod",
+          "offerings": [
+            {
+              "extra": {
+                "interaction_mode": "http-reqresp@v0",
+                "provider": "transcode-runner",
+                "video": {
+                  "codecs": [
+                    "h264",
+                    "hevc"
+                  ],
+                  "hardware": {
+                    "gpu_vendor": "nvidia"
+                  },
+                  "packaging": [
+                    "mp4"
+                  ],
+                  "presets": [
+                    "h264-4k",
+                    "h264-1080p",
+                    "h264-720p",
+                    "h264-480p",
+                    "h264-360p",
+                    "hevc-4k",
+                    "hevc-1080p",
+                    "hevc-720p",
+                    "social-landscape",
+                    "social-vertical",
+                    "social-square",
+                    "archive-hevc",
+                    "proxy-edit"
+                  ],
+                  "task": "transcode"
+                }
+              },
+              "id": "default",
+              "price_per_work_unit_wei": "4800000000000",
+              "work_unit": "jobs"
+            }
+          ],
+          "work_unit": "jobs"
+        },
+        {
+          "name": "openai:images-generations",
+          "offerings": [
+            {
+              "extra": {
+                "backend_model": "black-forest-labs/FLUX.1-dev",
+                "interaction_mode": "http-reqresp@v0",
+                "openai": {
+                  "model": "black-forest-labs/FLUX.1-dev"
+                },
+                "provider": "openai-image-generation-runner",
+                "served_model_name": "black-forest-labs/FLUX.1-dev"
+              },
+              "id": "black-forest-labs/FLUX.1-dev",
+              "price_per_work_unit_wei": "12177000000000",
+              "work_unit": "images"
+            }
+          ],
+          "work_unit": "images"
+        },
+        {
+          "name": "openai:embeddings",
+          "offerings": [
+            {
+              "extra": {
+                "backend_model": "nomic-embed-text-v2-moe:latest",
+                "features": {
+                  "embeddings": true
+                },
+                "interaction_mode": "http-reqresp@v0",
+                "openai": {
+                  "model": "nomic-embed-text-v2-moe:latest"
+                },
+                "provider": "ollama",
+                "served_model_name": "nomic-embed-text-v2-moe:latest"
+              },
+              "id": "nomic-embed-text-v2-moe:latest",
+              "price_per_work_unit_wei": "10000000000",
+              "work_unit": "tokens"
+            },
+            {
+              "extra": {
+                "backend_model": "nomic-embed-text:latest",
+                "features": {
+                  "embeddings": true
+                },
+                "interaction_mode": "http-reqresp@v0",
+                "openai": {
+                  "model": "nomic-embed-text:latest"
+                },
+                "provider": "ollama",
+                "served_model_name": "nomic-embed-text:latest"
+              },
+              "id": "nomic-embed-text:latest",
+              "price_per_work_unit_wei": "6000000000",
+              "work_unit": "tokens"
+            },
+            {
+              "extra": {
+                "backend_model": "qwen3-embedding:latest",
+                "features": {
+                  "embeddings": true
+                },
+                "interaction_mode": "http-reqresp@v0",
+                "openai": {
+                  "model": "qwen3-embedding:latest"
+                },
+                "provider": "ollama",
+                "served_model_name": "qwen3-embedding:latest"
+              },
+              "id": "qwen3-embedding:latest",
+              "price_per_work_unit_wei": "6000000000",
+              "work_unit": "tokens"
+            }
+          ],
+          "work_unit": "tokens"
+        }
+      ]
+    },
+    "request_method": "GET",
+    "request_query": {},
+    "response_sha256": "9f2c69eb41b249d50a28d3d708fa93e2e9504e8b5ea70ae845d0b7501e033a42"
+  },
+  "merged": {
+    "capability_families": [
+      "chat",
+      "embeddings",
+      "image-generation",
+      "transcode",
+      "transcription",
+      "tts",
+      "vision"
+    ],
+    "conflict_policy_tested": true,
+    "dynamic_discovery": true,
+    "hardcoded_subset": false,
+    "offering_count": 18,
+    "offering_ids": [
+      "content.generate.storyboard/content.generate.storyboard",
+      "florence-2/florence-2-large",
+      "openai:audio-speech/kokoro",
+      "openai:audio-transcriptions/audio.transcribe.stream",
+      "openai:audio-transcriptions/whisper-large-v3",
+      "openai:chat-completions/vllm-qwen3-coder-30b-default",
+      "openai:chat-completions/vllm-qwen3-coder-30b-stream",
+      "openai:chat-completions/vllm-qwen3.6-27b-default",
+      "openai:chat-completions/vllm-qwen3.6-27b-stream",
+      "openai:embeddings/nomic-embed-text-v2-moe:latest",
+      "openai:embeddings/nomic-embed-text:latest",
+      "openai:embeddings/qwen3-embedding:latest",
+      "openai:images-generations/black-forest-labs/FLUX.1-dev",
+      "text.embed/text.embed",
+      "text.summarize/text.summarize",
+      "video:transcode.abr/default",
+      "video:transcode.live/gateway-ingest",
+      "video:transcode.vod/default"
+    ],
+    "source_provenance_preserved": true
+  },
+  "producer": {
+    "path": "scripts/run_phase2_provider_evidence.py",
+    "sha256": "f09b00e780bd8b701c94dfad8db36931705df5ee8b28700b81ef46b933694179",
+    "wrapper_substitution": false
+  },
+  "real_network": true,
+  "runners_toml": {
+    "offering_count": 4,
+    "offering_ids": [
+      "florence-2/florence-2-large",
+      "openai:audio-transcriptions/audio.transcribe.stream",
+      "text.embed/text.embed",
+      "text.summarize/text.summarize"
+    ]
+  },
+  "schema_version": "livepeer.phase2_evidence.v1",
+  "secret_free": true,
+  "status": "passed"
+}

@@ -21,7 +21,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=9443)
     parser.add_argument(
         "--cert-dir",
-        default=str(Path("artifacts") / "vdo-signaling-bridge-certs"),
+        default=str(Path(".livepeer") / "certs" / "vdo-signaling-bridge"),
     )
     parser.add_argument(
         "--cert-host",

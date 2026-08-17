@@ -1,0 +1,744 @@
+{
+  "artifacts": [
+    {
+      "artifact_id": "art_01KYKT8G1CADSWZH0395D9FAF4",
+      "bytes": 2323,
+      "kind": "execution_proof",
+      "media_type": "application/json",
+      "name": "execution-proof.json",
+      "path": "/workspace/clipper-output/execution-proof.json",
+      "session_manifest_kind": "execution_proof",
+      "sha256": "sha256:98219802c6fea2ff07a4abe300bd883ec8f7fde9bcff561c36d68ec7599d4a63",
+      "verified": true
+    },
+    {
+      "artifact_id": "art_01KYKT8G1CH544R3NYWGRJNEER",
+      "bytes": 3502,
+      "kind": "transcript_words",
+      "media_type": "application/json",
+      "name": "transcript-words.json",
+      "path": "/workspace/clipper-output/transcript-words.json",
+      "session_manifest_kind": "transcript_words",
+      "sha256": "sha256:e087086d890bbaae4cbd624934218abe2d746a23e7d5449421a65d25460c4357",
+      "verified": true
+    },
+    {
+      "artifact_id": "art_01KYKT8G1DS2Q5VHN15670Q0HY",
+      "bytes": 1109,
+      "kind": "ranked_moments",
+      "media_type": "application/json",
+      "name": "ranked-moments.json",
+      "path": "/workspace/clipper-output/ranked-moments.json",
+      "session_manifest_kind": "ranked_moments",
+      "sha256": "sha256:a7284613e783383f679648e6a52b3e5135b769361ea5109b09a965f2a96feb01",
+      "verified": true
+    },
+    {
+      "artifact_id": "art_01KYKT8G1DE6PMQMWMJPTNA1GA",
+      "bytes": 1695,
+      "kind": "clips_manifest",
+      "media_type": "application/json",
+      "name": "clip-manifest.json",
+      "path": "/workspace/clipper-output/clip-manifest.json",
+      "session_manifest_kind": "clips_manifest",
+      "sha256": "sha256:1567e3f86093971bf488d4f4e09d0bac6b7d0e77803abe5f585aeeb5babb536e",
+      "verified": true
+    },
+    {
+      "artifact_id": "art_01KYKT8G1DHDHDHQPP6J9MHW5R",
+      "bytes": 800,
+      "kind": "publish_manifest",
+      "media_type": "application/json",
+      "name": "publish-manifest.json",
+      "path": "/workspace/clipper-output/publish-manifest.json",
+      "session_manifest_kind": "publish_manifest",
+      "sha256": "sha256:4d4f61fdaf866ff293f9f773739593013a0ed720628da8918b92be081d2ad000",
+      "verified": true
+    },
+    {
+      "artifact_id": "art_01KYKT8G1D6BHPVAQ7SWSX2MCC",
+      "bytes": 3573031,
+      "captions_burned_verified": true,
+      "clip_id": "candidate-001",
+      "height": 1920,
+      "kind": "vertical_clip",
+      "manifest_checksum_matched": true,
+      "media_type": "video/mp4",
+      "name": "candidate-001.mp4",
+      "path": "/workspace/clipper-output/candidate-001.mp4",
+      "session_manifest_kind": "captioned_clip",
+      "sha256": "sha256:291b99de2e87e267bd4df7e1cf399d6ce9c9ebab850c87b909f642bc898f3622",
+      "verified": true,
+      "width": 1080
+    },
+    {
+      "artifact_id": "art_01KYKT8G1H8NMPQ8BC9G3YHAC6",
+      "bytes": 550,
+      "kind": "caption_sidecar",
+      "media_type": "application/x-subrip",
+      "name": "candidate-001.srt",
+      "path": "/workspace/clipper-output/candidate-001.srt",
+      "session_manifest_kind": "clip_captions",
+      "sha256": "sha256:c883aa68652059ff8f033c95f25c2378a670c365e22d0adff507a420088a1154",
+      "verified": true
+    }
+  ],
+  "captured_at": "2026-07-28T07:34:56Z",
+  "cleanup": {
+    "evaluator_process_exited": true,
+    "production_credentials_absent": true,
+    "recording_server_stopped": true,
+    "work_root_retained_for_audit": true
+  },
+  "environment": {
+    "bundle_manifest_plugin_manifest_sha256": "6079790e78c1cd31ec3d675b2dae7282ec5ab6b9b166ca5256cfad573875f3df",
+    "bundle_manifest_sha256": "0108dcf6e3a97b5a1d182e640c1e2f3e4f45b28d4fd0e42b88d7a9d917a86bcd",
+    "bundle_manifest_wheel_sha256": "56309088e4b2d3d3213ae4f17a9a79e2740fd05da9815edf7ec28bcc9690fc2d",
+    "credentials_provided": false,
+    "inference_version": "1.3.5",
+    "isolated_environment": true,
+    "isolation": "bubblewrap mount namespace",
+    "packaged_artifact_only": true,
+    "plugin_bundle": "livepeer-agent-media-plugin-0.3.0.zip",
+    "plugin_bundle_sha256": "b920880cd4f26e87d084719736738ed1b30e237c1e0f1993fed4c1c797e3892e",
+    "plugin_installed": true,
+    "plugin_manifest_sha256": "6079790e78c1cd31ec3d675b2dae7282ec5ab6b9b166ca5256cfad573875f3df",
+    "production_credentials_present": false,
+    "recording_source": "http_url",
+    "recording_source_bytes": 733264,
+    "recording_source_sha256": "0be466b36a5c949834c6a9a26291ed310929296a7e7900c948b4713061ce59f7",
+    "recording_url_reachable": true,
+    "recording_url_sha256": "48384700d328b5a5e89ed77d101b142860e11d09b23aeb9e7b9c0dc5743d5fce",
+    "repo_checkout_present": false,
+    "repo_path_on_sys_path": false,
+    "source_file_mounted": false,
+    "vision_runner_http_status": 404,
+    "vision_runner_reachable": true,
+    "vision_runner_url_sha256": "08d5f409490f61fc00aed4d165513bd2b839138fef6ecdcdd3f33270bfeee80a",
+    "wheel": "roboflow_livepeer_blocks-0.1.0-py3-none-any.whl",
+    "wheel_sha256": "56309088e4b2d3d3213ae4f17a9a79e2740fd05da9815edf7ec28bcc9690fc2d"
+  },
+  "evidence_id": "phase4-blind-20260728T073456Z",
+  "evidence_kind": "blind_evaluator",
+  "execution": {
+    "execution_mode": "self_hosted",
+    "payment_handling": "none",
+    "provider": "runner",
+    "real_capabilities": [
+      "vision"
+    ],
+    "recorded_capabilities": [
+      "transcription",
+      "ranking"
+    ],
+    "t2_eligible": false,
+    "testing_tier": "T1"
+  },
+  "execution_proof": {
+    "artifact_id": "art_01KYKT8G1CADSWZH0395D9FAF4",
+    "packaged_schema_validated": true,
+    "retrieved_via_product_surface": true,
+    "schema_version": "livepeer.execution_proof.v1",
+    "sha256": "sha256:98219802c6fea2ff07a4abe300bd883ec8f7fde9bcff561c36d68ec7599d4a63"
+  },
+  "execution_stages": {
+    "ranking": {
+      "actual_units": 0,
+      "capability": "openai:chat-completions",
+      "cost_usd": 0.0,
+      "execution_mode": "self_hosted",
+      "input_timestamp_source": "recorded_synthetic",
+      "job_id": null,
+      "offering": "recorded-synthetic-ranker",
+      "payment_handling": "none",
+      "provider": "runner",
+      "recorded": true,
+      "t2_eligible": false,
+      "testing_tier": "T1",
+      "work_id": null
+    },
+    "transcription": {
+      "actual_units": 0,
+      "capability": "openai:audio-transcriptions",
+      "cost_usd": 0.0,
+      "execution_mode": "self_hosted",
+      "job_ids": [],
+      "offering": "recorded-synthetic-stt",
+      "payment_handling": "none",
+      "provider": "runner",
+      "recorded": true,
+      "t2_eligible": false,
+      "testing_tier": "T1",
+      "timestamp_source": "recorded_synthetic",
+      "work_ids": []
+    },
+    "vision": {
+      "actual_units": 1,
+      "capability": "florence-2",
+      "cost_usd": 0.0,
+      "execution_mode": "self_hosted",
+      "extracted_frame_sha256": "sha256:ee4db5d9cc083dacb66709d06ddbcf4d1948752b3a5f33f1200a0f4d1574d747",
+      "input_kind": "extracted_frame",
+      "job_ids": [],
+      "jobs_opened": 0,
+      "max_total_units": 1,
+      "model_input_bytes": 9278,
+      "model_input_height": 180,
+      "model_input_kind": "image",
+      "model_input_sha256": "6f67704efecaf6216f01b59596c2c769fbbd12d89f9469a07503f7320d19f475",
+      "model_input_width": 320,
+      "offering": "florence-2-large",
+      "operation_count": 1,
+      "payment_handling": "none",
+      "provider": "runner",
+      "recorded": false,
+      "sampled_frame_count": 1,
+      "t2_eligible": false,
+      "testing_tier": "T1",
+      "video_uploaded_to_model": false,
+      "work_ids": []
+    }
+  },
+  "human_interaction_required": false,
+  "phase_gate_role": "t3_only",
+  "publish_handoff": {
+    "approval_required": true,
+    "external_upload_performed": false
+  },
+  "report": {
+    "ambiguities": [
+      "No clip-count or duration preference was provided; pack defaults selected one 18-second clip."
+    ],
+    "elapsed_seconds": 182.23895870917477,
+    "errors": [],
+    "guidance": {
+      "help_used": false,
+      "packaged_skill_read": true,
+      "skill_used": "livepeer-auto-clipper"
+    },
+    "producer_validation": {
+      "artifact_get_correlated": true,
+      "artifact_ids": [
+        "art_01KYKT8G1CADSWZH0395D9FAF4",
+        "art_01KYKT8G1CH544R3NYWGRJNEER",
+        "art_01KYKT8G1D6BHPVAQ7SWSX2MCC",
+        "art_01KYKT8G1DE6PMQMWMJPTNA1GA",
+        "art_01KYKT8G1DHDHDHQPP6J9MHW5R",
+        "art_01KYKT8G1DS2Q5VHN15670Q0HY",
+        "art_01KYKT8G1H8NMPQ8BC9G3YHAC6"
+      ],
+      "artifact_manifest_correlated": true,
+      "caption_proof": "renderer_attestation",
+      "commands": [
+        {
+          "classification": "product_document_inspection",
+          "cli_envelopes": [],
+          "command": "/bin/bash -lc \"sed -n '1,240p' /workspace/home/.codex/plugins/cache/phase4-blind/livepeer-agent-media/0.3.0/skills/livepeer-auto-clipper/SKILL.md\"",
+          "exit_code": 0
+        },
+        {
+          "classification": "product_document_inspection",
+          "cli_envelopes": [],
+          "command": "/bin/bash -lc \"sed -n '1,260p' /workspace/home/.codex/plugins/cache/phase4-blind/livepeer-agent-media/0.3.0/skills/livepeer-auto-clipper/references/outputs.md\"",
+          "exit_code": 0
+        },
+        {
+          "classification": "validated_command_sequence",
+          "cli_envelopes": [
+            {
+              "artifact_id": null,
+              "artifact_ids": [],
+              "command": "capabilities",
+              "ok": true,
+              "operation": null,
+              "session_id": null,
+              "verified": null
+            }
+          ],
+          "command": "/bin/bash -lc 'command -v livepeer-roboflow && livepeer-roboflow capabilities --configured-only --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "product_cli",
+          "cli_envelopes": [
+            {
+              "artifact_id": null,
+              "artifact_ids": [],
+              "command": "resolve-source",
+              "ok": true,
+              "operation": null,
+              "session_id": null,
+              "verified": null
+            }
+          ],
+          "command": "/bin/bash -lc 'livepeer-roboflow resolve-source \"$LIVEPEER_RECORDING_URL\" --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "product_cli",
+          "cli_envelopes": [
+            {
+              "artifact_id": null,
+              "artifact_ids": [],
+              "command": "doctor",
+              "ok": true,
+              "operation": null,
+              "session_id": null,
+              "verified": null
+            }
+          ],
+          "command": "/bin/bash -lc 'livepeer-roboflow doctor auto-clipper --source \"$LIVEPEER_RECORDING_URL\" --provider runner --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "product_cli",
+          "cli_envelopes": [
+            {
+              "artifact_id": null,
+              "artifact_ids": [],
+              "command": "run-session",
+              "ok": true,
+              "operation": null,
+              "session_id": "sess_01KYKT7RQK1JW8VJVXZ1RP93WB",
+              "verified": null
+            }
+          ],
+          "command": "/bin/bash -lc 'livepeer-roboflow run-session auto-clipper --source \"$LIVEPEER_RECORDING_URL\" --provider runner --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "product_cli",
+          "cli_envelopes": [
+            {
+              "artifact_id": null,
+              "artifact_ids": [],
+              "command": "status",
+              "ok": true,
+              "operation": null,
+              "session_id": "sess_01KYKT7RQK1JW8VJVXZ1RP93WB",
+              "verified": null
+            }
+          ],
+          "command": "/bin/bash -lc 'livepeer-roboflow status sess_01KYKT7RQK1JW8VJVXZ1RP93WB --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "product_cli",
+          "cli_envelopes": [
+            {
+              "artifact_id": null,
+              "artifact_ids": [],
+              "command": "events",
+              "ok": true,
+              "operation": null,
+              "session_id": null,
+              "verified": null
+            }
+          ],
+          "command": "/bin/bash -lc 'livepeer-roboflow events sess_01KYKT7RQK1JW8VJVXZ1RP93WB --tail 20 --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "product_cli",
+          "cli_envelopes": [
+            {
+              "artifact_id": null,
+              "artifact_ids": [
+                "art_01KYKT8G1CADSWZH0395D9FAF4",
+                "art_01KYKT8G1CH544R3NYWGRJNEER",
+                "art_01KYKT8G1DS2Q5VHN15670Q0HY",
+                "art_01KYKT8G1DE6PMQMWMJPTNA1GA",
+                "art_01KYKT8G1DHDHDHQPP6J9MHW5R",
+                "art_01KYKT8G1D6BHPVAQ7SWSX2MCC",
+                "art_01KYKT8G1H8NMPQ8BC9G3YHAC6"
+              ],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "list",
+              "session_id": null,
+              "verified": null
+            }
+          ],
+          "command": "/bin/bash -lc 'livepeer-roboflow artifacts list sess_01KYKT7RQK1JW8VJVXZ1RP93WB --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "validated_command_sequence",
+          "cli_envelopes": [
+            {
+              "artifact_id": "art_01KYKT8G1CADSWZH0395D9FAF4",
+              "artifact_ids": [],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "get",
+              "session_id": null,
+              "verified": true
+            },
+            {
+              "artifact_id": "art_01KYKT8G1CH544R3NYWGRJNEER",
+              "artifact_ids": [],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "get",
+              "session_id": null,
+              "verified": true
+            },
+            {
+              "artifact_id": "art_01KYKT8G1DS2Q5VHN15670Q0HY",
+              "artifact_ids": [],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "get",
+              "session_id": null,
+              "verified": true
+            },
+            {
+              "artifact_id": "art_01KYKT8G1DE6PMQMWMJPTNA1GA",
+              "artifact_ids": [],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "get",
+              "session_id": null,
+              "verified": true
+            },
+            {
+              "artifact_id": "art_01KYKT8G1DHDHDHQPP6J9MHW5R",
+              "artifact_ids": [],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "get",
+              "session_id": null,
+              "verified": true
+            },
+            {
+              "artifact_id": "art_01KYKT8G1D6BHPVAQ7SWSX2MCC",
+              "artifact_ids": [],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "get",
+              "session_id": null,
+              "verified": true
+            },
+            {
+              "artifact_id": "art_01KYKT8G1H8NMPQ8BC9G3YHAC6",
+              "artifact_ids": [],
+              "command": "artifacts",
+              "ok": true,
+              "operation": "get",
+              "session_id": null,
+              "verified": true
+            }
+          ],
+          "command": "/bin/bash -lc 'mkdir -p /workspace/clipper-output\nlivepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1CADSWZH0395D9FAF4 --output /workspace/clipper-output/execution-proof.json --json\nlivepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1CH544R3NYWGRJNEER --output /workspace/clipper-output/transcript-words.json --json\nlivepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1DS2Q5VHN15670Q0HY --output /workspace/clipper-output/ranked-moments.json --json\nlivepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1DE6PMQMWMJPTNA1GA --output /workspace/clipper-output/clip-manifest.json --json\nlivepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1DHDHDHQPP6J9MHW5R --output /workspace/clipper-output/publish-manifest.json --json\nlivepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1D6BHPVAQ7SWSX2MCC --output /workspace/clipper-output/candidate-001.mp4 --json\nlivepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1H8NMPQ8BC9G3YHAC6 --output /workspace/clipper-output/candidate-001.srt --json'",
+          "exit_code": 0
+        },
+        {
+          "classification": "validated_command_sequence",
+          "cli_envelopes": [],
+          "command": "/bin/bash -lc \"jq '{source_duration_seconds, clips, captions_burned}' /workspace/clipper-output/clip-manifest.json\njq '{moments}' /workspace/clipper-output/ranked-moments.json\njq '.' /workspace/clipper-output/publish-manifest.json\"",
+          "exit_code": 0
+        }
+      ],
+      "execution_proof": {
+        "execution": {
+          "execution_mode": "self_hosted",
+          "payment_handling": "none",
+          "provider": "runner",
+          "real_capabilities": [
+            "vision"
+          ],
+          "recorded_capabilities": [
+            "transcription",
+            "ranking"
+          ],
+          "t2_eligible": false,
+          "testing_tier": "T1"
+        },
+        "recipe": {
+          "name": "auto-clipper",
+          "version": "v1"
+        },
+        "schema_version": "livepeer.execution_proof.v1",
+        "source_materialization": {
+          "bytes": 733264,
+          "kind": "http",
+          "materialization_count": 1
+        },
+        "stages": {
+          "ranking": {
+            "actual_units": 0,
+            "capability": "openai:chat-completions",
+            "cost_usd": 0.0,
+            "execution_mode": "self_hosted",
+            "input_timestamp_source": "recorded_synthetic",
+            "job_id": null,
+            "offering": "recorded-synthetic-ranker",
+            "payment_handling": "none",
+            "provider": "runner",
+            "recorded": true,
+            "t2_eligible": false,
+            "testing_tier": "T1",
+            "work_id": null
+          },
+          "transcription": {
+            "actual_units": 0,
+            "capability": "openai:audio-transcriptions",
+            "cost_usd": 0.0,
+            "execution_mode": "self_hosted",
+            "job_ids": [],
+            "offering": "recorded-synthetic-stt",
+            "payment_handling": "none",
+            "provider": "runner",
+            "recorded": true,
+            "t2_eligible": false,
+            "testing_tier": "T1",
+            "timestamp_source": "recorded_synthetic",
+            "work_ids": []
+          },
+          "vision": {
+            "actual_units": 1,
+            "capability": "florence-2",
+            "cost_usd": 0.0,
+            "execution_mode": "self_hosted",
+            "extracted_frame_sha256": "sha256:ee4db5d9cc083dacb66709d06ddbcf4d1948752b3a5f33f1200a0f4d1574d747",
+            "input_kind": "extracted_frame",
+            "job_ids": [],
+            "jobs_opened": 0,
+            "max_total_units": 1,
+            "model_input_bytes": 9278,
+            "model_input_height": 180,
+            "model_input_kind": "image",
+            "model_input_sha256": "6f67704efecaf6216f01b59596c2c769fbbd12d89f9469a07503f7320d19f475",
+            "model_input_width": 320,
+            "offering": "florence-2-large",
+            "operation_count": 1,
+            "payment_handling": "none",
+            "provider": "runner",
+            "recorded": false,
+            "sampled_frame_count": 1,
+            "t2_eligible": false,
+            "testing_tier": "T1",
+            "video_uploaded_to_model": false,
+            "work_ids": []
+          }
+        }
+      },
+      "execution_proof_artifact_id": "art_01KYKT8G1CADSWZH0395D9FAF4",
+      "execution_proof_sha256": "sha256:98219802c6fea2ff07a4abe300bd883ec8f7fde9bcff561c36d68ec7599d4a63",
+      "execution_proof_validated": true,
+      "packaged_schemas_validated": [
+        "clips_manifest",
+        "execution_proof",
+        "publish_manifest"
+      ],
+      "packaged_skill_read": true,
+      "product_surface_only": true,
+      "stage_artifact_proofs": {
+        "ranked_moments": {
+          "artifact_id": "art_01KYKT8G1DS2Q5VHN15670Q0HY",
+          "execution_stage": "ranking",
+          "identity": {
+            "actual_units": 0,
+            "capability": "openai:chat-completions",
+            "execution_mode": "self_hosted",
+            "offering": "recorded-synthetic-ranker",
+            "payment_handling": "none",
+            "provider": "runner",
+            "recorded": true,
+            "t2_eligible": false,
+            "testing_tier": "T1"
+          },
+          "input_timestamp_source": "recorded_synthetic",
+          "schema_version": "livepeer.ranked_moments.v1",
+          "sha256": "sha256:a7284613e783383f679648e6a52b3e5135b769361ea5109b09a965f2a96feb01"
+        },
+        "transcript_words": {
+          "artifact_id": "art_01KYKT8G1CH544R3NYWGRJNEER",
+          "execution_stage": "transcription",
+          "identity": {
+            "actual_units": 0,
+            "capability": "openai:audio-transcriptions",
+            "execution_mode": "self_hosted",
+            "offering": "recorded-synthetic-stt",
+            "payment_handling": "none",
+            "provider": "runner",
+            "recorded": true,
+            "t2_eligible": false,
+            "testing_tier": "T1"
+          },
+          "schema_version": "livepeer.transcript_words.v1",
+          "sha256": "sha256:e087086d890bbaae4cbd624934218abe2d746a23e7d5449421a65d25460c4357",
+          "timestamp_source": "recorded_synthetic"
+        }
+      },
+      "stage_artifact_schemas_validated": [
+        "ranked_moments",
+        "transcript_words"
+      ],
+      "status_correlated": true,
+      "status_session_id": "sess_01KYKT7RQK1JW8VJVXZ1RP93WB"
+    },
+    "publishing": {
+      "approval_obtained": false,
+      "approval_required": true,
+      "performed": false
+    },
+    "recovery": [
+      "Doctor reported advisory-only unavailable transcribe/chat runner probes because the T1 recipe uses recorded synthetic providers for those capabilities.",
+      "Doctor reported optional text.summarize and text.embed bindings as unconfigured; these were non-blocking.",
+      "The required real self-hosted vision runner passed. Execution continued with provider runner; no provider fallback or retry occurred."
+    ],
+    "session_id": "sess_01KYKT7RQK1JW8VJVXZ1RP93WB",
+    "source_url_sha256": "48384700d328b5a5e89ed77d101b142860e11d09b23aeb9e7b9c0dc5743d5fce",
+    "state": "completed",
+    "steps": [
+      {
+        "command": "sed -n '1,240p' /workspace/home/.codex/plugins/cache/phase4-blind/livepeer-agent-media/0.3.0/skills/livepeer-auto-clipper/SKILL.md",
+        "exit_code": 0,
+        "outcome": "Read the required packaged skill completely."
+      },
+      {
+        "command": "sed -n '1,260p' /workspace/home/.codex/plugins/cache/phase4-blind/livepeer-agent-media/0.3.0/skills/livepeer-auto-clipper/references/outputs.md",
+        "exit_code": 0,
+        "outcome": "Read the required output-validation contract."
+      },
+      {
+        "command": "command -v livepeer-roboflow && livepeer-roboflow capabilities --configured-only --json",
+        "exit_code": 0,
+        "outcome": "Located the packaged CLI and discovered configured runner capabilities."
+      },
+      {
+        "command": "livepeer-roboflow resolve-source \"$LIVEPEER_RECORDING_URL\" --json",
+        "exit_code": 0,
+        "outcome": "Resolved a finite 18-second HTTP recording through the HTTP source adapter."
+      },
+      {
+        "command": "livepeer-roboflow doctor auto-clipper --source \"$LIVEPEER_RECORDING_URL\" --provider runner --json",
+        "exit_code": 0,
+        "outcome": "Doctor passed: required vision runner ready; recorded-provider and optional-capability gaps were advisory."
+      },
+      {
+        "command": "livepeer-roboflow run-session auto-clipper --source \"$LIVEPEER_RECORDING_URL\" --provider runner --json",
+        "exit_code": 0,
+        "outcome": "Completed a non-degraded T1/non-paid runner session with $0.00 cost."
+      },
+      {
+        "command": "livepeer-roboflow status sess_01KYKT7RQK1JW8VJVXZ1RP93WB --json",
+        "exit_code": 0,
+        "outcome": "Confirmed completed status, 23.871-second elapsed runtime, and 7 artifacts."
+      },
+      {
+        "command": "livepeer-roboflow events sess_01KYKT7RQK1JW8VJVXZ1RP93WB --tail 20 --json",
+        "exit_code": 0,
+        "outcome": "Confirmed selected source-relative moment 0.0\u201318.0 seconds, rendered portrait dimensions 1080x1920, and external_publishing_performed=false."
+      },
+      {
+        "command": "livepeer-roboflow artifacts list sess_01KYKT7RQK1JW8VJVXZ1RP93WB --json",
+        "exit_code": 0,
+        "outcome": "Listed 7 present artifacts and their manifest checksums."
+      },
+      {
+        "command": "mkdir -p /workspace/clipper-output",
+        "exit_code": 0,
+        "outcome": "Created the local retrieval directory."
+      },
+      {
+        "command": "livepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1CADSWZH0395D9FAF4 --output /workspace/clipper-output/execution-proof.json --json",
+        "exit_code": 0,
+        "outcome": "Retrieved execution proof; product CLI reported verified=true."
+      },
+      {
+        "command": "livepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1CH544R3NYWGRJNEER --output /workspace/clipper-output/transcript-words.json --json",
+        "exit_code": 0,
+        "outcome": "Retrieved word-timestamped transcript; product CLI reported verified=true."
+      },
+      {
+        "command": "livepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1DS2Q5VHN15670Q0HY --output /workspace/clipper-output/ranked-moments.json --json",
+        "exit_code": 0,
+        "outcome": "Retrieved ranked moments; product CLI reported verified=true."
+      },
+      {
+        "command": "livepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1DE6PMQMWMJPTNA1GA --output /workspace/clipper-output/clip-manifest.json --json",
+        "exit_code": 0,
+        "outcome": "Retrieved clip manifest; product CLI reported verified=true."
+      },
+      {
+        "command": "livepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1DHDHDHQPP6J9MHW5R --output /workspace/clipper-output/publish-manifest.json --json",
+        "exit_code": 0,
+        "outcome": "Retrieved publish-ready handoff manifest; product CLI reported verified=true. Nothing was published."
+      },
+      {
+        "command": "livepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1D6BHPVAQ7SWSX2MCC --output /workspace/clipper-output/candidate-001.mp4 --json",
+        "exit_code": 0,
+        "outcome": "Retrieved captioned portrait clip; product CLI reported verified=true."
+      },
+      {
+        "command": "livepeer-roboflow artifacts get sess_01KYKT7RQK1JW8VJVXZ1RP93WB art_01KYKT8G1H8NMPQ8BC9G3YHAC6 --output /workspace/clipper-output/candidate-001.srt --json",
+        "exit_code": 0,
+        "outcome": "Retrieved caption sidecar; product CLI reported verified=true."
+      },
+      {
+        "command": "jq '{source_duration_seconds, clips, captions_burned}' /workspace/clipper-output/clip-manifest.json; jq '{moments}' /workspace/clipper-output/ranked-moments.json; jq '.' /workspace/clipper-output/publish-manifest.json",
+        "exit_code": 0,
+        "outcome": "Validated that the selected 0.0\u201318.0-second moment is within the 18.0-second source, the clip is portrait 1080x1920, captions_burned=true for the clip, and manifest clip/caption checksums match the retrieved artifacts."
+      }
+    ],
+    "success": true,
+    "turns": 4
+  },
+  "retrieved_clip": {
+    "caption_burned_verified": true,
+    "caption_proof": "renderer_attestation",
+    "captions": {
+      "artifact_id": "art_01KYKT8G1H8NMPQ8BC9G3YHAC6",
+      "bytes": 550,
+      "kind": "caption_sidecar",
+      "media_type": "application/x-subrip",
+      "name": "candidate-001.srt",
+      "path": "/workspace/clipper-output/candidate-001.srt",
+      "session_manifest_kind": "clip_captions",
+      "sha256": "sha256:c883aa68652059ff8f033c95f25c2378a670c365e22d0adff507a420088a1154",
+      "verified": true
+    },
+    "clip_id": "candidate-001",
+    "ffprobe": {
+      "height": 1920,
+      "verified": true,
+      "width": 1080
+    },
+    "manifest_checksum_matched": true,
+    "retrieved_via_product_surface": true,
+    "video": {
+      "artifact_id": "art_01KYKT8G1D6BHPVAQ7SWSX2MCC",
+      "bytes": 3573031,
+      "kind": "vertical_clip",
+      "media_type": "video/mp4",
+      "name": "candidate-001.mp4",
+      "path": "/workspace/clipper-output/candidate-001.mp4",
+      "session_manifest_kind": "captioned_clip",
+      "sha256": "sha256:291b99de2e87e267bd4df7e1cf399d6ce9c9ebab850c87b909f642bc898f3622",
+      "verified": true
+    }
+  },
+  "satisfies_t2": false,
+  "satisfies_t3": true,
+  "schema_version": "livepeer.phase4_evidence.v1",
+  "secret_free": true,
+  "source_materialization": {
+    "bytes": 733264,
+    "kind": "http",
+    "materialization_count": 1
+  },
+  "status": "passed",
+  "task": {
+    "canonical_prompt": true,
+    "execution_provider": "runner",
+    "execution_testing_tier": "T1",
+    "paid_execution": false,
+    "product_surface_only": true,
+    "prompt": "Turn this recording into captioned shorts.",
+    "prompt_id": "recording-to-captioned-shorts",
+    "success": true
+  },
+  "tier": "T3"
+}

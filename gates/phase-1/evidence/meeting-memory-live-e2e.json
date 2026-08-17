@@ -1,0 +1,42 @@
+{
+  "schema_version": "livepeer.gate_evidence.v1",
+  "evidence_id": "phase1-1784497411",
+  "tier": "T2",
+  "scope": "meeting-memory-merged-pack",
+  "status": "passed",
+  "secret_free": true,
+  "real_network": true,
+  "pack": "meeting-memory",
+  "doctor": {
+    "passed": true,
+    "required_capabilities_ready": [
+      "audio.transcribe",
+      "vision.screen_understanding"
+    ]
+  },
+  "execution": {
+    "merged_canonical_repo": true,
+    "real_audio_inference": true,
+    "real_vision_inference": true,
+    "runtime_supervised": true,
+    "provider": "endpoint",
+    "media": {
+      "frame_name": "slide_0001.jpg",
+      "audio_name": "obs-test_netseg0000_1782229581.transcribe.wav"
+    }
+  },
+  "assertions": {
+    "events_schema_valid": true,
+    "artifact_manifest_complete": true,
+    "artifact_checksums_present": true,
+    "usage_metadata_present": true,
+    "budget_enforcement_observed": true
+  },
+  "counts": {
+    "events": 4,
+    "artifacts": 4,
+    "search_documents": 4,
+    "audio_work_units": 7,
+    "vision_work_units": 1
+  }
+}

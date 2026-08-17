@@ -1,0 +1,65 @@
+{
+  "schema_version": "livepeer.opencode_provider_draft.v1",
+  "status": "prepared_incomplete",
+  "submission_ready": false,
+  "published": false,
+  "approval_required": true,
+  "provider_id": "livepeer",
+  "display_name": "Livepeer",
+  "discovery": {
+    "environment_url": "LIVEPEER_FOUNDATION_DISCOVERY_URL",
+    "search_path": "/v1/search",
+    "resolve_path": "/v1/resolve",
+    "source_of_truth": "reviewed_api_profile_and_offering"
+  },
+  "endpoint": {
+    "base_url_environment": "LIVEPEER_OPEN_CLEARINGHOUSE_URL",
+    "api_key_environment": "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY",
+    "access_path": "endpoint"
+  },
+  "route_candidates": [
+    {
+      "task": "transcription",
+      "path": "/v1/audio/transcriptions",
+      "method": "POST",
+      "content_type": "multipart/form-data",
+      "verification_status": "foundation_profile_present",
+      "api_profile_id": "openai.audio-transcriptions.multipart@1"
+    },
+    {
+      "task": "chat",
+      "path": "/v1/chat/completions",
+      "method": "POST",
+      "content_type": "application/json",
+      "verification_status": "requires_foundation_profile_verification"
+    },
+    {
+      "task": "embeddings",
+      "path": "/v1/embeddings",
+      "method": "POST",
+      "content_type": "application/json",
+      "verification_status": "requires_foundation_profile_verification"
+    },
+    {
+      "task": "image_generation",
+      "path": "/v1/images/generations",
+      "method": "POST",
+      "content_type": "application/json",
+      "verification_status": "requires_foundation_profile_verification"
+    },
+    {
+      "task": "text_to_speech",
+      "path": "/v1/audio/speech",
+      "method": "POST",
+      "content_type": "application/json",
+      "verification_status": "requires_foundation_profile_verification"
+    }
+  ],
+  "blocking_requirements": [
+    "Every listed route must map to a reviewed Foundation API profile and at least one current offering.",
+    "The final models.dev payload must enumerate concrete offering identifiers and schemas.",
+    "The exact submission artifact must pass the deployed Foundation API T2 gate.",
+    "External submission requires explicit approval."
+  ],
+  "model_policy": "Never infer OpenAI compatibility from an opaque capability ID. Promote a candidate only after its reviewed Foundation API profile, offering, request schema, and response schema are verified."
+}

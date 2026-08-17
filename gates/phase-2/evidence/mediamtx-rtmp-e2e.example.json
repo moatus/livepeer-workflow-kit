@@ -1,0 +1,47 @@
+{
+  "schema_version": "livepeer.phase2_evidence.v1",
+  "evidence_kind": "mediamtx_rtmp_e2e",
+  "evidence_id": "replace-me",
+  "status": "example",
+  "secret_free": true,
+  "actual_execution": true,
+  "binary": {
+    "version": "v1.x.y",
+    "checksum_verified": true,
+    "downloaded_by_gate": false
+  },
+  "execution": {
+    "local_only": true,
+    "config_generated": true,
+    "control_api_ready": true,
+    "control_api_path_published": true
+  },
+  "fixture": {
+    "sha256": "replace-with-64-lowercase-hex",
+    "has_video": true,
+    "has_audio": true
+  },
+  "publisher": {
+    "binary": "ffmpeg",
+    "returncode": 0,
+    "publish_uri": "rtmp://127.0.0.1:1935/phase2/source"
+  },
+  "adapter": {
+    "adapter_id": "mediamtx",
+    "start_observed": true,
+    "plan_valid": true,
+    "video_branch_observed": true,
+    "audio_branch_observed": true,
+    "upstream_start_count": 1
+  },
+  "observations": {
+    "video_frames": 1,
+    "audio_samples": 16000,
+    "duration_seconds": 1
+  },
+  "cleanup": {
+    "adapter_stopped": true,
+    "publisher_stopped": true,
+    "orphan_processes": 0
+  }
+}

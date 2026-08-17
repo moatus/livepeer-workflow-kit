@@ -1,0 +1,53 @@
+{
+  "schema_version": "livepeer.phase3_evidence.v1",
+  "evidence_kind": "blind_evaluator",
+  "evidence_id": "replace-me",
+  "status": "example",
+  "secret_free": true,
+  "tier": "T3",
+  "human_interaction_required": false,
+  "environment": {
+    "isolated_environment": true,
+    "packaged_artifact_only": true,
+    "plugin_installed": true,
+    "credentials_provided": true,
+    "repo_checkout_present": false,
+    "repo_path_on_sys_path": false
+  },
+  "task": {
+    "canonical_prompt": true,
+    "success": true,
+    "product_surface_only": true
+  },
+  "report": {
+    "steps": [],
+    "ambiguities": [],
+    "errors": [],
+    "recovery": [],
+    "turns": 1,
+    "elapsed_seconds": 1,
+    "producer_validation": {
+      "product_surface_only": true,
+      "artifact_manifest_correlated": true,
+      "commands": [
+        {
+          "command": "replace-with-observed-product-command",
+          "exit_code": 0,
+          "classification": "product_cli",
+          "cli_envelopes": []
+        }
+      ]
+    }
+  },
+  "artifacts": [
+    {
+      "artifact_id": "replace-me",
+      "kind": "replace-me",
+      "name": "replace-me",
+      "path": "/workspace/replace-me",
+      "bytes": 1,
+      "sha256": "replace-with-64-lowercase-hex",
+      "verified": true
+    }
+  ]
+}

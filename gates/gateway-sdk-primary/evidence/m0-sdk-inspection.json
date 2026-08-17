@@ -1,0 +1,93 @@
+{
+  "application_request_performed": false,
+  "candidate_count": 2,
+  "candidates": [
+    {
+      "application": "vllm/qwen3-coder-30b",
+      "execution_mode": "single_shot",
+      "orchestrator_identity_hash": "123164d55d3d8d5b9d1f09b195765625943479ccac8fbce88dac48bbb319dd9c",
+      "price": {
+        "currency": "wei",
+        "unit": "seconds",
+        "value": "50235229712"
+      },
+      "raw_discovery_emitted": false,
+      "raw_urls_emitted": false,
+      "runner_identity_hash": "59b4cb9b9fc4f0305fd21814b94e8476926949a5ba255eef00423418fe905b31"
+    },
+    {
+      "application": "vllm/qwen3-coder-30b",
+      "execution_mode": "single_shot",
+      "orchestrator_identity_hash": "123164d55d3d8d5b9d1f09b195765625943479ccac8fbce88dac48bbb319dd9c",
+      "price": {
+        "currency": "wei",
+        "unit": "seconds",
+        "value": "50235229712"
+      },
+      "raw_discovery_emitted": false,
+      "raw_urls_emitted": false,
+      "runner_identity_hash": "e53b35fc5bcf8b403432d9c282b2129ddfa1dbbf9b719604b63ca41d4c5a70a5"
+    }
+  ],
+  "captured_at": "2026-08-16T01:19:04.689620Z",
+  "evidence_class": "read_only_sdk_discovery",
+  "expected_application": "vllm/qwen3-coder-30b",
+  "expected_application_found": true,
+  "inventory": {
+    "configuration": {
+      "configuration_fields_present": [
+        "LIVEPEER_GATEWAY_TOKEN"
+      ],
+      "discovery_endpoint_present": true,
+      "discovery_header_count": 0,
+      "orchestrator_count": 0,
+      "signer_endpoint_present": true,
+      "signer_header_count": 1,
+      "source_type": "composite_sdk_token",
+      "values_emitted": false
+    },
+    "public_api_present": [
+      "parse_token",
+      "discover_runners",
+      "runner_selector",
+      "call_runner",
+      "reserve_session",
+      "LiveRunnerCallResult",
+      "LiveRunnerInstance",
+      "LiveRunnerSession"
+    ],
+    "python": {
+      "executable_sha256": "f0d7a494a3f776233427cb85a7e198c7cf4913b50a203c6febc678cc4f5bf265",
+      "implementation": "CPython",
+      "version": "3.12.3"
+    },
+    "sdk": {
+      "distribution": "livepeer-gateway",
+      "importable": true,
+      "installed": true,
+      "requires_python": ">=3.12",
+      "supported_range": ">=1.0,<2",
+      "version": "1.0.0"
+    }
+  },
+  "mode": "discover_read_only",
+  "network_operation": "sdk_runner_discovery",
+  "network_performed": true,
+  "ok": true,
+  "paid_operation_performed": false,
+  "schema_version": "livepeer.gateway_sdk.inspect.v1",
+  "validation_facts": [
+    {
+      "id": "SDK-M0-INSTALLED-001",
+      "validated": true
+    },
+    {
+      "id": "SDK-M0-READONLY-DISCOVERY-001",
+      "validated": true
+    },
+    {
+      "id": "SDK-M0-NO-EXECUTION-001",
+      "validated": true
+    }
+  ]
+}

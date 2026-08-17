@@ -1,0 +1,38 @@
+{
+  "schema_version": "livepeer.phase5_evidence.v1",
+  "evidence_kind": "ecosystem_preparation",
+  "status": "passed",
+  "example": true,
+  "foundation": {
+    "search_schema_version": "livepeer.discovery.search.v1",
+    "fixture_sha256": "a62391def919ed9771eea4d15dbebf9325d1979702a26116a443d50096db01aa",
+    "catalog_sha256": "f3c596a3545713806cfec176be2dd724b79a972b707ecadb38a5fdda1398023a",
+    "strict_validation_passed": true,
+    "access_paths": ["endpoint", "gateway_sdk"],
+    "provenance_and_freshness_present": true
+  },
+  "storyboard": {
+    "block_type": "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
+    "golden_pattern_id": "storyboard-approved-recipe",
+    "execution_approval_required": true,
+    "cost_gate_auto_confirmed": false,
+    "external_publishing_performed": false
+  },
+  "release": {
+    "channels": ["pypi", "plugin_registry", "roboflow_community", "upstream_audio_kind", "opencode_models_dev"],
+    "all_drafts_prepared": true,
+    "external_actions_performed": false,
+    "approval_required": true,
+    "final_product_name_selected": false
+  },
+  "mcp": {
+    "trigger_met": false,
+    "implementation_added": false
+  },
+  "faceless_channel_engine": {
+    "status": "conditionally_deferred",
+    "skill_added": false,
+    "trigger_count": 6
+  },
+  "secret_free": true
+}

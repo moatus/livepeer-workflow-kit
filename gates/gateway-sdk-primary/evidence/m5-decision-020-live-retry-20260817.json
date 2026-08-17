@@ -1,0 +1,165 @@
+{
+  "schema_version": "livepeer.gateway_sdk.m5_live_proof.v1",
+  "captured_at": "2026-08-17T16:53:23Z",
+  "verdict": "UPSTREAM_RUNNERS_REJECTED",
+  "setup": {
+    "fresh_working_directory": "/tmp/livepeer-m5-blind-tsaNFG/work",
+    "checkout_on_sys_path": false,
+    "public_install": "python3.12 -m pip install --user --break-system-packages --no-warn-script-location ./roboflow_livepeer_blocks-0.1.0-py3-none-any.whl",
+    "pip_check": "passed",
+    "plugin_version": "0.3.0",
+    "cli_version": "0.1.0",
+    "official_gateway_sdk_version": "1.0.0",
+    "caller_workflow_or_gateway_variables_preset": false,
+    "credential_loading": "nearest_working_directory_dotenv",
+    "canonical_env_copy_byte_identical": true
+  },
+  "authoring": {
+    "source_kind": "new_path_authored_workflow",
+    "shipped_workflow_used": false,
+    "step_count": 1,
+    "block_type": "livepeer_text_completion@v1",
+    "prompt": "Reply with OK.",
+    "max_tokens": 1,
+    "temperature": 0,
+    "provider": "gateway_sdk",
+    "offline_list_search_capabilities_used": true,
+    "installed_stock_validation": "passed"
+  },
+  "authorization": {
+    "live_run_command_count": 1,
+    "timeout_seconds": 5,
+    "command_native_budget_wei": "300000000000",
+    "provider_fallback": false,
+    "retry_issued": false
+  },
+  "outcome": {
+    "cli_exit_code": 1,
+    "stdout_schema_version": "livepeer.cli.v1",
+    "stdout_json_document_count": 1,
+    "stdout_ok": false,
+    "error_code": "command_timeout",
+    "error_stage": "command_timeout",
+    "public_exception_class": "TimeoutError",
+    "http_status": null,
+    "retryable": false,
+    "may_have_been_charged": true,
+    "payment_observed": true,
+    "completed_operation_count": 0,
+    "session_id": "sess_01M08A6BPK25CNBM0C7FKYJQ18",
+    "session_state": "failed",
+    "event_count": 1,
+    "event_types": [
+      "workflow.run.started"
+    ],
+    "candidate_attempt_count": 2,
+    "candidate_attempts": [
+      {
+        "ordinal": 1,
+        "outcome": "runner_rejected",
+        "public_exception_class": "LivepeerHTTPError",
+        "http_status": 404,
+        "signer_authorization_attempts": 1
+      },
+      {
+        "ordinal": 2,
+        "outcome": "command_timeout",
+        "public_exception_class": null,
+        "http_status": null,
+        "signer_authorization_attempts": 2
+      }
+    ],
+    "observable_sdk_counts": {
+      "candidate_attempts": 2,
+      "signer_authorization_attempts": 2,
+      "runner_requests": {
+        "status": "unknown",
+        "value": null,
+        "source": "sdk_not_exposed"
+      }
+    },
+    "cost": {
+      "native": {
+        "authorized_wei": {
+          "status": "known",
+          "value": 100062703846
+        },
+        "paid_wei": {
+          "status": "unknown",
+          "value": null
+        },
+        "command_native_budget_wei": "300000000000",
+        "total_bound_enforcement": "cumulative_signer_ledger_and_timeout"
+      },
+      "usd": {
+        "status": "unknown",
+        "actual": null,
+        "source": null
+      }
+    }
+  },
+  "hashes": {
+    "package_wheel_sha256": "066db633d6bc2d038e7ca2cff8c19c4cd41a270ec54379e47e3d36c18aea44ed",
+    "authored_workflow_sha256": "6adcfcc645b9ff61afd1512c36a14e74b861005e5811578890ffaed511819ac0",
+    "built_workflow_sha256": "f085ace032aeeba958a1e0106e785582e64e70efa8a651435a189a5727c10c93",
+    "runtime_workflow_sha256": "b5d91bdcbc1b072c81b42f8aad7db584e81610c74557d22a3009a23f5a3b25ff",
+    "inputs_sha256": "54626005d6ab2b3582e0e83e826c78c59f9c808c8a8edaacbb3bcb1df4736964",
+    "stdout_envelope_sha256": "8c16c12eaa284d8266a8fa5997f55611fabf7d06e87d3374a849e5778473300c",
+    "operation_sha256": null,
+    "operation_hash_status": "unknown_no_completed_operation",
+    "session_status_sha256": "818399aa9f18c293de0f47b12ff92f3a3ca353218cc00c50e1167f76e11baa9e",
+    "session_event_log_sha256": "cc939593b29ef7c8c1caf731af448af8a2ccab5b3ad4fc1ea5f4dd9e8784fe2f",
+    "persisted_session_workflow_sha256": "f085ace032aeeba958a1e0106e785582e64e70efa8a651435a189a5727c10c93",
+    "artifact_sha256": [],
+    "artifact_hash_status": "none_produced"
+  },
+  "outage_packet": {
+    "classification": "upstream_candidate_rejection_and_timeout",
+    "safe_command": "python3.12 -m livepeer_roboflow run --workflow workflow.json --input prompt=<redacted-bounded-input> --input provider=\"gateway_sdk\" --provider gateway_sdk --max-price-wei 300000000000 --timeout-seconds 5 --json",
+    "session_id": "sess_01M08A6BPK25CNBM0C7FKYJQ18",
+    "public_failure_summary": "First SDK candidate returned LivepeerHTTPError HTTP 404 after one signer authorization; the second candidate reached the command timeout after the second cumulative signer authorization.",
+    "unknowns": [
+      "runner request count",
+      "native paid wei",
+      "USD actual",
+      "operation hash",
+      "artifact hashes"
+    ],
+    "requested_operator_action": "Review advertised application path availability for the 404 candidate and latency/health for the timed-out candidate before authorizing any retry.",
+    "redeployment_performed": false
+  },
+  "activity_attestation": {
+    "intended_external_activity": [
+      "public package-index dependency resolution during documented installation",
+      "official SDK discovery and candidate iteration inside the single run command",
+      "signer authorization requests bounded by the cumulative native ledger",
+      "one bounded text-completion operation if an upstream candidate accepted it"
+    ],
+    "observed_live_activity": [
+      "two SDK candidate attempts",
+      "two signer authorization attempts",
+      "one upstream HTTP 404 rejection",
+      "one command timeout"
+    ],
+    "website_or_account_mutation": false,
+    "wallet_change": false,
+    "publishing": false,
+    "deployment": false,
+    "media_or_vision_activity": false,
+    "m6_activity": false,
+    "cross_provider_fallback": false
+  },
+  "secret_scan": {
+    "credential_value_matches": 0,
+    "scanned": [
+      "authored workflow",
+      "built workflow",
+      "CLI stdout",
+      "CLI stderr",
+      "current-run session status",
+      "current-run event log",
+      "current-run persisted workflow",
+      "this proof artifact"
+    ]
+  }
+}
