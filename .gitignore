@@ -12,6 +12,11 @@ artifacts/
 __pycache__/
 *.py[cod]
 
+build/
+dist/
+sdist/
+*.egg-info/
+
 codedb.snapshot
 
 .env
