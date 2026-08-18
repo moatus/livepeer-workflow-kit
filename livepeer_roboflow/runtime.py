@@ -132,6 +132,25 @@ class PreparedTextCompletionCall:
     inputs: TextCompletionInputs
 
 
+@dataclass(frozen=True)
+class RuntimeDriverBinding:
+    capability_id: str
+    driver_id: str
+    providers: tuple[str, ...]
+    executability: Mapping[str, Mapping[str, Any]]
+
+    def catalog_metadata(self) -> dict[str, Any]:
+        return {
+            "capability_id": self.capability_id,
+            "driver_id": self.driver_id,
+            "providers": list(self.providers),
+            "executability": {
+                provider: dict(status)
+                for provider, status in self.executability.items()
+            },
+        }
+
+
 class TextCompletionApplicationClient(Protocol):
     application: str
 
@@ -218,6 +237,50 @@ class OpenAITextCompletionDriver:
                 "provider_fallback": False,
             },
         }
+
+
+_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
+    TEXT_COMPLETION_TASK: RuntimeDriverBinding(
+        capability_id=TEXT_COMPLETION_TASK,
+        driver_id=OpenAITextCompletionDriver.driver_id,
+        providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
+        executability={
+            ENDPOINT_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+            GATEWAY_SDK_PROVIDER: {
+                "executable": False,
+                "reason": "sdk_spend_ceiling_unavailable",
+            },
+        },
+    ),
+    "audio.transcription": RuntimeDriverBinding(
+        capability_id="audio.transcription",
+        driver_id=AudioTranscriptionDriver.driver_id,
+        providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
+        executability={
+            ENDPOINT_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+            GATEWAY_SDK_PROVIDER: {
+                "executable": False,
+                "reason": "sdk_persistent_spend_ceiling_unavailable",
+            },
+        },
+    ),
+}
+
+
+def runtime_driver_binding(capability_id: str) -> RuntimeDriverBinding | None:
+    """Return the runtime binding descriptor for an installed capability."""
+
+    return _RUNTIME_DRIVER_BINDINGS.get(str(capability_id or ""))
+
+
+def runtime_driver_bindings() -> Mapping[str, RuntimeDriverBinding]:
+    return dict(_RUNTIME_DRIVER_BINDINGS)
 
 
 class _UnconfiguredEndpointTextClient:
@@ -1003,8 +1066,11 @@ __all__ = [
     "GatewaySDKPersistentApplicationClient",
     "OpenAITextCompletionDriver",
     "RunLimits",
+    "RuntimeDriverBinding",
     "close_runtime_sync",
     "create_livepeer_runtime",
-    "validate_livepeer_runtime_options",
     "run_async_sync",
+    "runtime_driver_binding",
+    "runtime_driver_bindings",
+    "validate_livepeer_runtime_options",
 ]

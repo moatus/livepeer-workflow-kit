@@ -87,7 +87,7 @@
       "title": "Auto-Clipper Visual Context",
       "description": "Analyze recording frames through stock Roboflow while the session runtime owns transcription, moment ranking, cutting, portrait reframing, captions, and durable clip artifacts.",
       "workflow_path": "example-workflows/auto-clipper-context.json",
-      "sha256": "5f9c7a22a290261ab375931a130f1f796829ae733e83e6370b3d972c576c9c66",
+      "sha256": "8042cb46681731d017207b32aeb9e74fb0400c571b8e24d17fcced0bdac3f704",
       "canonical_source": "workflow-packs/auto-clipper/workflow.json",
       "audiences": [
         "example",
@@ -135,7 +135,7 @@
       "title": "Meeting Memory A/V",
       "description": "A source-agnostic frame workflow paired with runtime-owned audio transcription on the session timebase.",
       "workflow_path": "example-workflows/meeting-memory-av.json",
-      "sha256": "da9fb1b00f0ba7896fe130792b09221f3c65daba01fd5f4913685a31ee2b9543",
+      "sha256": "94ab2663a84ff9979d56367dc76090baa6dc9b599a0223a0e8ff84529e6600de",
       "canonical_source": "workflow-packs/meeting-memory/workflow.json",
       "production_path": "production-workflows/meeting-copilot-visual-audio-e2e-window.json",
       "audiences": [
@@ -184,7 +184,7 @@
       "title": "Portable Screen Understanding",
       "description": "Analyze frames supplied by stock Roboflow InferencePipeline without embedding source capture in the graph.",
       "workflow_path": "example-workflows/screen-understanding.json",
-      "sha256": "0824f95219a9ddb56998ce4849d9e886216cd094a80c0804783c6643905680b6",
+      "sha256": "65070ed435e1abd432f3a7765a07464b93ff4e2a6d787f81edb88271af272650",
       "audiences": [
         "example",
         "community"

@@ -212,7 +212,7 @@ def _is_safe_semantic_value(parts: tuple[str, ...], value: Any) -> bool:
         if isinstance(value, str):
             return bool(_TOKEN_SCHEMA_PATTERN.fullmatch(value))
         if isinstance(value, Mapping):
-            return _is_integer_schema(value)
+            return _is_integer_schema(value) or _is_non_secret_schema(value)
     return False
 
 
@@ -257,6 +257,13 @@ def _is_integer_schema(value: Mapping[Any, Any]) -> bool:
         return False
     numeric = [value.get(key) for key in ("minimum", "maximum", "default") if key in value]
     return all(type(item) is int and item >= 0 for item in numeric)
+
+
+def _is_non_secret_schema(value: Mapping[Any, Any]) -> bool:
+    try:
+        return redact(dict(value)) == dict(value)
+    except Exception:  # pragma: no cover - defensive shape check
+        return False
 
 
 def _redact_inline_assignment(match: re.Match[str]) -> str:

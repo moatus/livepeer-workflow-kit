@@ -295,7 +295,6 @@ SCREEN_UNDERSTANDING_PATH = GraphTemplate(
                 ("analysis_mode", "$param:analysis_mode"),
                 ("max_total_units", "$param:max_total_units"),
                 ("provider", "$input:provider"),
-                ("session_id", "$input:session_id"),
                 ("output_dir", "$input:output_dir"),
             ),
         ),

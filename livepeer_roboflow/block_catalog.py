@@ -1,0 +1,295 @@
+"""Generated installed block catalog for the public authoring surface."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from functools import lru_cache
+from typing import Any, Iterable, Mapping, Sequence
+
+from .capabilities import ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER
+from .finite_workflow import FiniteWorkflowError
+from .inference_environment import configure_workflow_only_inference
+from .runtime import runtime_driver_binding
+
+CATALOG_SCHEMA_VERSION = "livepeer.block_catalog.v1"
+DISCRIMINATOR_CONVENTION = (
+    "Canonical block discriminators are lowercase package-qualified strings of "
+    "the form '<block_source>/<task_name>@v<major>'; class-name aliases are "
+    "compatibility-only deprecated aliases."
+)
+LIVEPEER_BLOCK_SOURCE = "roboflow_livepeer_blocks"
+LIVEPEER_ORIGIN = "livepeer"
+
+_LIVEPEER_PROVIDERS = (ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER)
+_CONVERGED_BLOCK_CAPABILITIES = {
+    "roboflow_livepeer_blocks/livepeer_text_completion@v1": "text.completion",
+    "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1": "audio.transcription",
+}
+
+
+def list_installed_blocks(
+    *, dynamic_blocks: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
+    """Return catalog entries from the installed Roboflow block registry."""
+
+    return [
+        _block_catalog_entry(block)
+        for block in _describe_installed_blocks(dynamic_blocks=dynamic_blocks)
+    ]
+
+
+def describe_installed_block(
+    block_type: str, *, dynamic_blocks: Sequence[Any] = ()
+) -> dict[str, Any]:
+    """Return the catalog entry matching a canonical discriminator or alias."""
+
+    requested = str(block_type or "").strip()
+    if not requested:
+        raise FiniteWorkflowError(
+            "block_type_required", "describe-block requires a block discriminator"
+        )
+    for entry in list_installed_blocks(dynamic_blocks=dynamic_blocks):
+        aliases = {
+            str(item["discriminator"])
+            for item in entry.get("deprecated_aliases", [])
+            if isinstance(item, Mapping)
+        }
+        if requested == entry["discriminator"] or requested in aliases:
+            result = deepcopy(entry)
+            if requested in aliases:
+                result["matched_deprecated_alias"] = requested
+            return result
+    raise FiniteWorkflowError(
+        "block_type_unknown",
+        f"installed Roboflow registry does not expose block {requested!r}",
+    )
+
+
+def catalog_document(*, dynamic_blocks: Sequence[Any] = ()) -> dict[str, Any]:
+    blocks = list_installed_blocks(dynamic_blocks=dynamic_blocks)
+    return {
+        "catalog_schema_version": CATALOG_SCHEMA_VERSION,
+        "discriminator_convention": DISCRIMINATOR_CONVENTION,
+        "count": len(blocks),
+        "blocks": [_block_summary(block) for block in blocks],
+    }
+
+
+def is_livepeer_discriminator(block_type: str) -> bool:
+    """Return true only for installed Livepeer canonical discriminators or aliases."""
+
+    requested = str(block_type or "").strip()
+    if not requested:
+        return False
+    discriminators = livepeer_discriminators()
+    if discriminators:
+        return requested in discriminators
+    return requested.casefold().startswith(f"{LIVEPEER_BLOCK_SOURCE}/")
+
+
+@lru_cache(maxsize=1)
+def livepeer_discriminators() -> frozenset[str]:
+    result: set[str] = set()
+    try:
+        blocks = list_installed_blocks()
+    except (FiniteWorkflowError, ImportError, ModuleNotFoundError):
+        return frozenset()
+    for entry in blocks:
+        if entry.get("origin") != LIVEPEER_ORIGIN:
+            continue
+        result.add(str(entry["discriminator"]))
+        result.update(
+            str(alias["discriminator"])
+            for alias in entry.get("deprecated_aliases", [])
+            if isinstance(alias, Mapping)
+        )
+    return frozenset(result)
+
+
+def _describe_installed_blocks(*, dynamic_blocks: Sequence[Any]) -> Sequence[Any]:
+    configure_workflow_only_inference(plugin=LIVEPEER_BLOCK_SOURCE)
+    from inference.core.workflows.execution_engine.introspection.blocks_loader import (
+        describe_available_blocks,
+    )
+
+    return describe_available_blocks(list(dynamic_blocks)).blocks
+
+
+def _block_catalog_entry(block: Any) -> dict[str, Any]:
+    schema = deepcopy(dict(block.block_schema))
+    discriminator = str(block.manifest_type_identifier)
+    aliases = [str(item) for item in block.manifest_type_identifier_aliases]
+    source = str(block.block_source)
+    livepeer_block = _is_livepeer_block(block)
+    entry: dict[str, Any] = {
+        "discriminator": discriminator,
+        "version": str(schema.get("version") or ""),
+        "purpose": _purpose(schema, block),
+        "source": source,
+        "class": str(block.fully_qualified_block_class_name),
+        "origin": _origin(source, livepeer_block),
+        "deprecated_aliases": [
+            {
+                "discriminator": alias,
+                "canonical": discriminator,
+                "deprecated": True,
+                "reason": "canonical_discriminator_convention",
+            }
+            for alias in aliases
+        ],
+        "input_schema": _input_schema(schema),
+        "input_defaults": _input_defaults(schema),
+        "output_schema": _output_schema(block.outputs_manifest),
+    }
+    if livepeer_block:
+        entry["livepeer"] = _livepeer_metadata(discriminator, schema)
+    return entry
+
+
+def _block_summary(entry: Mapping[str, Any]) -> dict[str, Any]:
+    summary = {
+        "discriminator": entry["discriminator"],
+        "version": entry["version"],
+        "purpose": entry["purpose"],
+        "source": entry["source"],
+        "origin": entry["origin"],
+        "deprecated_aliases": deepcopy(list(entry.get("deprecated_aliases", []))),
+    }
+    if entry.get("origin") == LIVEPEER_ORIGIN:
+        summary["livepeer"] = deepcopy(dict(entry.get("livepeer", {})))
+    return summary
+
+
+def _is_livepeer_block(block: Any) -> bool:
+    """Return true only for blocks shipped by this package-owned plugin."""
+
+    class_name = str(getattr(block, "fully_qualified_block_class_name", ""))
+    return (
+        str(getattr(block, "block_source", "")) == LIVEPEER_BLOCK_SOURCE
+        and class_name.startswith(f"{LIVEPEER_BLOCK_SOURCE}.")
+    )
+
+
+def _origin(source: str, livepeer_block: bool) -> str:
+    if livepeer_block:
+        return LIVEPEER_ORIGIN
+    if source == LIVEPEER_ORIGIN:
+        return "third_party"
+    return source
+
+
+def _purpose(schema: Mapping[str, Any], block: Any) -> str:
+    for key in ("short_description", "description", "long_description", "name"):
+        value = schema.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return str(getattr(block, "human_friendly_block_name", "") or "").strip()
+
+
+def _input_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    properties = {
+        str(name): deepcopy(value)
+        for name, value in dict(schema.get("properties") or {}).items()
+        if name not in {"type", "name"}
+    }
+    required = [
+        str(item)
+        for item in schema.get("required", [])
+        if str(item) not in {"type", "name"}
+    ]
+    result: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": required,
+        "properties": properties,
+    }
+    defs = schema.get("$defs")
+    if isinstance(defs, Mapping):
+        result["$defs"] = deepcopy(dict(defs))
+    return result
+
+
+def _input_defaults(schema: Mapping[str, Any]) -> dict[str, Any]:
+    defaults: dict[str, Any] = {}
+    for name, property_schema in dict(schema.get("properties") or {}).items():
+        if name in {"type", "name"} or not isinstance(property_schema, Mapping):
+            continue
+        if "default" in property_schema:
+            defaults[str(name)] = deepcopy(property_schema["default"])
+    return defaults
+
+
+def _output_schema(outputs_manifest: Iterable[Any]) -> dict[str, Any]:
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for output in outputs_manifest:
+        name = str(getattr(output, "name"))
+        required.append(name)
+        kinds = []
+        for kind in getattr(output, "kind", []) or []:
+            if hasattr(kind, "model_dump"):
+                kinds.append(kind.model_dump())
+            elif hasattr(kind, "dict"):
+                kinds.append(kind.dict())
+            else:
+                kinds.append({"name": str(getattr(kind, "name", kind))})
+        properties[name] = {"kind": kinds}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": required,
+        "properties": properties,
+    }
+
+
+def _livepeer_metadata(discriminator: str, schema: Mapping[str, Any]) -> dict[str, Any]:
+    capability_id = _declared_capability_id(schema)
+    if not capability_id:
+        capability_id = _CONVERGED_BLOCK_CAPABILITIES.get(discriminator, "")
+    binding = runtime_driver_binding(capability_id)
+    if binding is None:
+        capability_id = capability_id or _capability_from_discriminator(discriminator)
+        return {
+            "origin_marker": LIVEPEER_ORIGIN,
+            "capability_id": capability_id,
+            "driver_id": None,
+            "providers": [],
+            "executability": {
+                provider: {
+                    "executable": False,
+                    "reason": "no_converged_driver_binding",
+                }
+                for provider in _LIVEPEER_PROVIDERS
+            },
+        }
+    return {
+        "origin_marker": LIVEPEER_ORIGIN,
+        **binding.catalog_metadata(),
+    }
+
+
+def _declared_capability_id(schema: Mapping[str, Any]) -> str:
+    capability_extra = schema.get("capability")
+    if not isinstance(capability_extra, Mapping):
+        return ""
+    return str(capability_extra.get("task") or capability_extra.get("capability") or "")
+
+
+def _capability_from_discriminator(discriminator: str) -> str:
+    stem = discriminator.rsplit("/", 1)[-1].split("@", 1)[0]
+    if stem.startswith("livepeer_"):
+        stem = stem[len("livepeer_") :]
+    return "livepeer." + stem.replace("_", ".")
+
+
+__all__ = [
+    "CATALOG_SCHEMA_VERSION",
+    "DISCRIMINATOR_CONVENTION",
+    "LIVEPEER_BLOCK_SOURCE",
+    "LIVEPEER_ORIGIN",
+    "catalog_document",
+    "describe_installed_block",
+    "is_livepeer_discriminator",
+    "list_installed_blocks",
+    "livepeer_discriminators",
+]

@@ -167,7 +167,6 @@ def test_screen_understanding_template_materializes():
     inputs = {
         "image": "$inputs.image",
         "provider": "$inputs.provider",
-        "session_id": "$inputs.session_id",
     }
     steps, source_map = SCREEN_UNDERSTANDING_PATH.materialize(
         "screen",
@@ -178,7 +177,6 @@ def test_screen_understanding_template_materializes():
     assert names == ["screen_00_screen_understanding"]
     assert steps[0]["image"] == "$inputs.image"
     assert steps[0]["provider"] == "$inputs.provider"
-    assert steps[0]["session_id"] == "$inputs.session_id"
     assert steps[0]["max_total_units"] == 1
     assert set(source_map.keys()) == set(names)
 

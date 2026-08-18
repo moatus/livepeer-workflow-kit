@@ -11,11 +11,6 @@
     },
     {
       "type": "WorkflowParameter",
-      "name": "session_id",
-      "default_value": ""
-    },
-    {
-      "type": "WorkflowParameter",
       "name": "output_dir",
       "default_value": ""
     },
@@ -30,7 +25,6 @@
       "type": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1",
       "name": "clip_context",
       "image": "$inputs.image",
-      "session_id": "$inputs.session_id",
       "output_dir": "$inputs.output_dir",
       "analysis_mode": "image_understanding",
       "max_total_units": 1,

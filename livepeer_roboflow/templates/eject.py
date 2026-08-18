@@ -265,7 +265,6 @@ def annotate_workflow(workflow: Mapping[str, Any]) -> SourceMapDict:
 _DEFAULT_INPUTS: List[Dict[str, Any]] = [
     {"type": "WorkflowImage", "name": "image"},
     {"type": "WorkflowVideoMetadata", "name": "video_metadata"},
-    {"type": "WorkflowParameter", "name": "session_id", "default_value": ""},
     {"type": "WorkflowParameter", "name": "output_dir", "default_value": ""},
     {"type": "WorkflowParameter", "name": "provider", "default_value": "endpoint"},
 ]
@@ -277,7 +276,6 @@ _DEFAULT_TEMPLATES: List[Dict[str, Any]] = [
         "inputs": {
             "image": "$inputs.image",
             "provider": "$inputs.provider",
-            "session_id": "$inputs.session_id",
             "output_dir": "$inputs.output_dir",
         },
         "params": {

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from .block_catalog import is_livepeer_discriminator
 from .cli_contract import redact
 from .finite_workflow import (
     FiniteWorkflowError,
@@ -22,10 +23,6 @@ from .runtime import close_runtime_sync
 from .runtime import create_livepeer_runtime as _create_livepeer_runtime
 from .runtime import validate_livepeer_runtime_options
 
-LIVEPEER_BLOCK_PREFIXES = (
-    "livepeer_",
-    "roboflow_livepeer_blocks/",
-)
 LIVEPEER_RUNTIME_INIT_PARAMETER = "roboflow_livepeer_blocks.livepeer_runtime"
 
 
@@ -82,7 +79,7 @@ def workflow_contains_livepeer_block(workflow: Mapping[str, Any]) -> bool:
         if not isinstance(step, Mapping):
             continue
         block_type = str(step.get("type") or "")
-        if block_type.startswith(LIVEPEER_BLOCK_PREFIXES):
+        if is_livepeer_discriminator(block_type):
             return True
     return False
 

@@ -399,11 +399,18 @@ def validate_with_roboflow(
             return False
         from inference.core.workflows.execution_engine.introspection.blocks_loader import (
             load_blocks_from_plugin,
+            load_workflow_blocks,
         )
         from inference.core.workflows.execution_engine.v1.compiler.syntactic_parser import (
             parse_workflow_definition,
         )
-        available_blocks = load_blocks_from_plugin("roboflow_livepeer_blocks")
+        available_blocks = load_workflow_blocks()
+        sources = {block.block_source for block in available_blocks}
+        if "roboflow_livepeer_blocks" not in sources:
+            available_blocks = [
+                *available_blocks,
+                *load_blocks_from_plugin("roboflow_livepeer_blocks"),
+            ]
     except ModuleNotFoundError as error:
         if require_available:
             raise RuntimeError(

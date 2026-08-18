@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import SESSION_RUNTIME_VERSION, __version__
+from .block_catalog import catalog_document, describe_installed_block
 from .capabilities import (
     ENDPOINT_PROVIDER,
     FOUNDATION_DISCOVERY_URL_ENV,
@@ -159,6 +160,37 @@ def _emit(payload: Dict[str, Any], *, as_json: bool, render: Callable[[Dict[str,
         )
     else:
         sys.stdout.write(render(payload) + "\n")
+
+
+def _emit_describe_block(payload: Dict[str, Any], *, as_json: bool) -> None:
+    if not as_json:
+        _emit(
+            payload,
+            as_json=False,
+            render=lambda item: (
+                f"{item['block']['discriminator']}: {item['block']['purpose']}"
+            ),
+        )
+        return
+
+    block = dict(payload["block"])
+    document = envelope(
+        command="describe-block",
+        ok=True,
+        result={"block": block},
+        compatibility=payload,
+        secret_values=_configured_secret_values(),
+    )
+    for container in (document.get("result"), document):
+        if not isinstance(container, dict):
+            continue
+        projected = container.get("block")
+        if not isinstance(projected, dict):
+            continue
+        for key in ("input_schema", "input_defaults", "output_schema"):
+            if key in block:
+                projected[key] = block[key]
+    sys.stdout.write(json.dumps(document, indent=2, default=str) + "\n")
 
 
 def _status_glyph(ok: bool) -> str:
@@ -2607,6 +2639,43 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
 
 
 # ======================================================================================
+# installed block catalog
+# ======================================================================================
+
+
+def cmd_blocks(args: argparse.Namespace) -> int:
+    """Emit the generated installed Roboflow block catalog."""
+
+    document = catalog_document()
+    payload = {
+        "command": "blocks",
+        "ok": True,
+        **document,
+    }
+    _emit(
+        payload,
+        as_json=args.json,
+        render=lambda item: "\n".join(
+            str(block["discriminator"]) for block in item["blocks"]
+        ),
+    )
+    return 0
+
+
+def cmd_describe_block(args: argparse.Namespace) -> int:
+    """Emit the generated catalog record for one installed block."""
+
+    block = describe_installed_block(args.block_type)
+    payload = {
+        "command": "describe-block",
+        "ok": True,
+        "block": block,
+    }
+    _emit_describe_block(payload, as_json=args.json)
+    return 0
+
+
+# ======================================================================================
 # workflow authoring / build
 # ======================================================================================
 
@@ -3349,6 +3418,21 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json(p_search)
     p_search.set_defaults(func=cmd_search)
 
+    p_blocks = sub.add_parser(
+        "blocks",
+        help="emit the generated installed Roboflow block catalog",
+    )
+    _add_json(p_blocks)
+    p_blocks.set_defaults(func=cmd_blocks)
+
+    p_describe_block = sub.add_parser(
+        "describe-block",
+        help="describe one installed Roboflow block by discriminator or deprecated alias",
+    )
+    p_describe_block.add_argument("block_type", help="canonical discriminator or alias")
+    _add_json(p_describe_block)
+    p_describe_block.set_defaults(func=cmd_describe_block)
+
     # build / validate
     p_build = sub.add_parser(
         "build",
@@ -3927,6 +4011,8 @@ __all__ = [
     "cmd_artifacts_list",
     "cmd_build",
     "cmd_capabilities",
+    "cmd_blocks",
+    "cmd_describe_block",
     "cmd_validate",
     "cmd_doctor",
     "cmd_events",

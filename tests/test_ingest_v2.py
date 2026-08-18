@@ -846,7 +846,6 @@ def test_inference_pipeline_runner_uses_stock_constructor_contract() -> None:
     assert calls["kwargs"]["workflow_specification"] == workflow
     assert calls["kwargs"]["image_input_name"] == "image"
     assert calls["kwargs"]["workflows_parameters"] == {
-        "session_id": "sess",
         "provider": "endpoint",
     }
     expected_init_parameters = {

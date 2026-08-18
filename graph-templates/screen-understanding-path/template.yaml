@@ -20,9 +20,6 @@ inputs:
   provider:
     role: provider
     description: Explicit execution provider selector.
-  session_id:
-    role: session_id
-    description: Runtime-owned session identifier.
   output_dir:
     role: output_dir
     description: Runtime-owned artifact directory.
@@ -48,5 +45,4 @@ steps:
       analysis_mode: $param:analysis_mode
       max_total_units: $param:max_total_units
       provider: $input:provider
-      session_id: $input:session_id
       output_dir: $input:output_dir

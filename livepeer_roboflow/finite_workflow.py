@@ -759,6 +759,12 @@ def parse_typed_workflow_inputs(
         for item in workflow.get("inputs", [])
         if isinstance(item, Mapping) and item.get("name")
     }
+    for name in declarations:
+        if _workflow_input_name_is_secret_shaped(name):
+            raise FiniteWorkflowError(
+                "workflow_input_name_forbidden",
+                "finite workflow input name is credential/secret-shaped",
+            )
     values: dict[str, Any] = {}
     for entry in entries:
         key, separator, raw = str(entry).partition("=")
@@ -831,6 +837,9 @@ def validate_public_workflow(
     try:
         validate_workflow_dict(workflow)
     except Exception as exc:
+        if require_stock_parser and _is_unregistered_block_error(exc):
+            _validate_stock_graph(workflow)
+            return
         raise _stable_workflow_error(exc) from exc
     if require_stock_parser:
         _validate_stock_graph(workflow)
@@ -1410,15 +1419,67 @@ def _resolve_value(value: Any, inputs: Mapping[str, Any]) -> Any:
 
 
 def _validate_portable_workflow(value: Any, *, path: str = "workflow") -> None:
-    if isinstance(value, Mapping):
-        input_name = value.get("name") if path.startswith("workflow.inputs[") else None
-        if "default_value" in value and _workflow_default_is_secret_shaped(
-            input_name, value["default_value"]
+    if path == "workflow" and isinstance(value, Mapping):
+        livepeer_graph = _workflow_has_livepeer_step(value)
+        _validate_workflow_input_defaults(value, check_secret_names=livepeer_graph)
+        _validate_livepeer_step_portability(value)
+        return
+
+
+def _validate_workflow_input_defaults(
+    workflow: Mapping[str, Any], *, check_secret_names: bool = False
+) -> None:
+    inputs = workflow.get("inputs", [])
+    if not isinstance(inputs, Sequence) or isinstance(inputs, (str, bytes)):
+        return
+    for index, declaration in enumerate(inputs):
+        if not isinstance(declaration, Mapping):
+            continue
+        input_name = declaration.get("name")
+        if check_secret_names and _workflow_input_name_is_secret_shaped(input_name):
+            raise FiniteWorkflowError(
+                "workflow_input_name_forbidden",
+                "portable Livepeer workflow input name is credential/secret-shaped",
+            )
+        if (
+            check_secret_names
+            and "default_value" in declaration
+            and _workflow_default_is_secret_shaped(input_name, declaration["default_value"])
         ):
             raise FiniteWorkflowError(
                 "workflow_input_default_forbidden",
                 "portable finite workflow input default is credential/secret-shaped",
             )
+
+
+def _workflow_has_livepeer_step(workflow: Mapping[str, Any]) -> bool:
+    from .block_catalog import is_livepeer_discriminator
+
+    steps = workflow.get("steps", [])
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
+        return False
+    return any(
+        isinstance(step, Mapping)
+        and is_livepeer_discriminator(str(step.get("type") or ""))
+        for step in steps
+    )
+
+
+def _validate_livepeer_step_portability(workflow: Mapping[str, Any]) -> None:
+    from .block_catalog import is_livepeer_discriminator
+
+    steps = workflow.get("steps", [])
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
+        return
+    for index, step in enumerate(steps):
+        if not isinstance(step, Mapping):
+            continue
+        if is_livepeer_discriminator(str(step.get("type") or "")):
+            _validate_livepeer_portable_value(step, path=f"workflow.steps[{index}]")
+
+
+def _validate_livepeer_portable_value(value: Any, *, path: str) -> None:
+    if isinstance(value, Mapping):
         for key, item in value.items():
             normalized = _semantic_compact(key)
             if _provider_internal_key(normalized):
@@ -1426,22 +1487,10 @@ def _validate_portable_workflow(value: Any, *, path: str = "workflow") -> None:
                     "workflow_provider_internal_forbidden",
                     f"portable workflow contains provider-internal field at {path}.{key}",
                 )
-            if normalized == "defaultvalue":
-                # Authored Roboflow defaults are portable data. The declaration-level
-                # check above rejects only credential/secret-shaped defaults using the
-                # same canonical redactor as every public CLI result.
-                continue
-            if normalized == "name" and path.startswith("workflow.inputs"):
-                input_name = _semantic_compact(item)
-                if _provider_internal_key(input_name):
-                    raise FiniteWorkflowError(
-                        "workflow_input_name_forbidden",
-                        "portable workflow input name is credential/provider-internal",
-                    )
-            _validate_portable_workflow(item, path=f"{path}.{key}")
+            _validate_livepeer_portable_value(item, path=f"{path}.{key}")
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
-            _validate_portable_workflow(item, path=f"{path}[{index}]")
+            _validate_livepeer_portable_value(item, path=f"{path}[{index}]")
     elif isinstance(value, str) and not value.startswith("$"):
         if _URL_VALUE.search(value):
             raise FiniteWorkflowError(
@@ -1465,6 +1514,11 @@ def _workflow_default_is_secret_shaped(name: Any, value: Any) -> bool:
     except (TypeError, ValueError):
         return False
     return bool(_SECRET_VALUE.search(encoded))
+
+
+def _workflow_input_name_is_secret_shaped(name: Any) -> bool:
+    field = {str(name or ""): ""}
+    return redact(field) != field
 
 
 def _semantic_compact(value: Any) -> str:
@@ -1514,6 +1568,10 @@ def _stable_workflow_error(exc: Exception) -> FiniteWorkflowError:
     return FiniteWorkflowError("workflow_invalid", "workflow graph is malformed")
 
 
+def _is_unregistered_block_error(exc: Exception) -> bool:
+    return "unregistered block type" in str(exc).casefold()
+
+
 def _validate_stock_graph(workflow: Mapping[str, Any]) -> None:
     """Compile/cycle-check with stock Roboflow before provider construction."""
 
@@ -1548,6 +1606,27 @@ def _stable_stock_graph_error(exc: Exception) -> FiniteWorkflowError:
     nested_product_error = _nested_safe_product_error(exc)
     if nested_product_error is not None:
         return nested_product_error
+    texts = tuple(_exception_texts(exc))
+    compact_text = "\n".join(text.casefold() for text in texts)
+    if (
+        "could not resolve init parameter" in compact_text
+        or (
+            "init parameter" in compact_text
+            and "not provided" in compact_text
+        )
+    ):
+        return FiniteWorkflowError(
+            "workflow_block_init_parameter_missing",
+            "workflow block requires an unavailable init parameter",
+        )
+    if (
+        "parameter required to be set" in compact_text
+        or "field required" in compact_text
+    ):
+        return FiniteWorkflowError(
+            "workflow_block_parameter_missing",
+            "workflow block is missing a required parameter",
+        )
     text = str(exc).casefold()
     if "cycle" in text or "cyclic" in text:
         return FiniteWorkflowError(
@@ -1560,6 +1639,25 @@ def _stable_stock_graph_error(exc: Exception) -> FiniteWorkflowError:
     return FiniteWorkflowError(
         "workflow_graph_invalid", "workflow failed installed Roboflow graph validation"
     )
+
+
+def _exception_texts(exc: BaseException) -> list[str]:
+    texts: list[str] = []
+    seen: set[int] = set()
+    pending: list[Any] = [exc]
+    while pending:
+        current = pending.pop(0)
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        texts.append(str(current))
+        inner = getattr(current, "inner_error", None)
+        if inner is not None:
+            texts.append(str(inner))
+            pending.append(inner)
+        pending.append(getattr(current, "__cause__", None))
+        pending.append(getattr(current, "__context__", None))
+    return texts
 
 
 def _canonical_json_bytes(value: Any) -> bytes:

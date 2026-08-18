@@ -54,7 +54,9 @@ def test_stock_gate_rejects_wrong_installed_distribution_version() -> None:
     stale = copy.deepcopy(document)
     stale["canonical_workflow"]["sha256"] = "0" * 64
     stale_failures = gate._validate_workflow_parity(stale)
-    assert any("current canonical sha256" in failure for failure in stale_failures)
+    assert any(
+        "recorded canonical sha256" in failure for failure in stale_failures
+    )
 
     tampered = copy.deepcopy(document)
     tampered["installed_distributions"]["inference"]["version"] = "0.0.0"

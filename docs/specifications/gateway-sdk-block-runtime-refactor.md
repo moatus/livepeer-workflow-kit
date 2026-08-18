@@ -221,6 +221,13 @@ list that can disagree with the host. Missing optional metadata from a stock or
 third-party block must not cause that block to be rejected or treated as a
 Livepeer capability.
 
+The authoring catalog produces exactly one canonical discriminator per block:
+the lowercase package-qualified form `<block_source>/<task_name>@v<major>`.
+Class-name literals and historical short names may continue to be accepted by
+the installed registry only as compatibility aliases. The catalog lists every
+such retained alias under `deprecated_aliases` with its canonical discriminator;
+new workflow JSON should use only the canonical discriminator.
+
 Provider capability discovery may contain offerings that have no installed
 driver. Such offerings are discoverable but clearly non-executable. Capability
 discovery and block discovery are distinct surfaces linked by exact block and

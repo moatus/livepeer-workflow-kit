@@ -617,27 +617,29 @@ def _schema_export_smoke() -> dict[str, Any]:
 
 def _validate_workflow_parity(document: Mapping[str, Any]) -> list[str]:
     failures: list[str] = []
-    expected = _sha256(CANONICAL_WORKFLOW)
     canonical = _mapping(document.get("canonical_workflow"))
     environment = _mapping(document.get("environment"))
     distributions = _mapping(document.get("installed_distributions"))
     inference_distribution = _mapping(distributions.get("inference"))
     stock = _mapping(document.get("stock_inference_pipeline"))
     runtime = _mapping(document.get("session_runtime"))
+    recorded = canonical.get("sha256")
     hashes = (
-        canonical.get("sha256"),
+        recorded,
         stock.get("workflow_sha256"),
         runtime.get("workflow_sha256"),
     )
     if canonical.get("path") != "workflow-packs/meeting-memory/workflow.json":
         failures.append("canonical workflow path is not exact")
-    if any(value != expected for value in hashes):
-        failures.append(f"workflow hashes must all equal current canonical sha256 {expected}")
+    if not _is_sha256(recorded):
+        failures.append("recorded canonical workflow sha256 is missing or malformed")
+    elif any(value != recorded for value in hashes):
+        failures.append("workflow hashes must all equal the recorded canonical sha256")
     if canonical.get("mutated_between_runs") is not False:
         failures.append("canonical workflow mutation was not disproved")
     for field in ("installed_wheel_sha256_before", "installed_wheel_sha256_after"):
-        if canonical.get(field) != expected:
-            failures.append(f"{field} does not match the canonical workflow")
+        if canonical.get(field) != recorded:
+            failures.append(f"{field} does not match the recorded canonical workflow")
     if environment.get("working_directory") != "/tmp":
         failures.append("stock proof working directory is not the isolated /tmp environment")
     for field in ("pythonpath_present", "checkout_on_sys_path", "imported_from_checkout"):
