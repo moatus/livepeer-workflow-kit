@@ -39,7 +39,7 @@ WORKFLOW_PARAMETER = "WorkflowParameter"
 STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE = (
     "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1"
 )
-TEXT_COMPLETION_BLOCK_TYPE = "livepeer_text_completion@v1"
+TEXT_COMPLETION_BLOCK_TYPE = "roboflow_livepeer_blocks/livepeer_text_completion@v1"
 SUPPORTED_INPUT_TYPES = frozenset(
     {
         WORKFLOW_IMAGE,
@@ -168,8 +168,6 @@ class WorkflowBuilder:
         name: str,
         *,
         prompt: Any,
-        provider: Any,
-        offering: Any = "",
         max_tokens: Any = 1,
         temperature: Any = 0.0,
     ) -> StepHandle:
@@ -177,12 +175,9 @@ class WorkflowBuilder:
 
         parameters = {
             "prompt": prompt,
-            "provider": provider,
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
-        if offering:
-            parameters["offering"] = offering
         return self.step(name, TEXT_COMPLETION_BLOCK_TYPE, **parameters)
 
     def step(self, name: str, block_type: str, **parameters: Any) -> StepHandle:

@@ -60,6 +60,7 @@ REGISTERED_INITIALIZERS = {
     "livepeer_capability": init_true_streaming_capability,
     "livepeer_offering": init_true_streaming_offering,
     "text_completion_adapter": lambda: _default_text_completion_adapter(),
+    "livepeer_runtime": lambda: None,
 }
 
 

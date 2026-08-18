@@ -1,11 +1,4 @@
-"""Portable task-named block for bounded Livepeer text completion.
-
-The block is deliberately thin: it validates only the Roboflow-facing shape
-and delegates the operation to the M3 provider-neutral
-``TextCompletionCapabilityAdapter`` injected by the finite workflow runtime.
-SDK discovery, signer, payment, reservation, and session ownership never enter
-the workflow manifest or result projection.
-"""
+"""Portable task-named block for bounded Livepeer text completion."""
 
 from __future__ import annotations
 
@@ -44,11 +37,11 @@ except ModuleNotFoundError:  # pragma: no cover - lightweight authoring path
         WorkflowBlockManifest,
     )
 
-TEXT_COMPLETION_BLOCK_TYPE = "livepeer_text_completion@v1"
+TEXT_COMPLETION_BLOCK_TYPE = "roboflow_livepeer_blocks/livepeer_text_completion@v1"
 
 
 class LivepeerTextCompletionManifest(WorkflowBlockManifest):
-    """Exact portable v1 manifest fixed by the Gateway SDK integration spec."""
+    """Provider-neutral text completion block manifest."""
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -92,19 +85,20 @@ class LivepeerTextCompletionManifest(WorkflowBlockManifest):
         }
     )
 
-    # Exactly one task-named discriminator. Provider/model compatibility aliases
-    # are intentionally absent.
-    type: Literal["livepeer_text_completion@v1"]
+    type: Literal["roboflow_livepeer_blocks/livepeer_text_completion@v1"]
     prompt: Union[Selector(kind=[STRING_KIND]), str] = Field(
         description="Required UTF-8 prompt, bounded to 256 bytes by the adapter."
     )
-    provider: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        description="Explicit provider: endpoint, gateway_sdk, or runner.",
-        examples=["gateway_sdk"],
+    provider: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
+        default=None,
+        description=(
+            "Deprecated finite-executor compatibility field; provider selection is "
+            "a run option for the shared LivepeerRuntime path."
+        ),
     )
-    offering: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        default="",
-        description="Optional catalog-owned offering selector.",
+    offering: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
+        default=None,
+        description="Deprecated finite-executor compatibility field; ignored.",
     )
     max_tokens: Union[Selector(kind=[INTEGER_KIND]), int] = Field(
         default=1,
@@ -141,14 +135,14 @@ class LivepeerTextCompletionManifest(WorkflowBlockManifest):
 
 
 class LivepeerTextCompletionV1(WorkflowBlock):
-    """Roboflow wrapper over the accepted M3 capability adapter."""
+    """Roboflow wrapper over the injected Livepeer runtime."""
 
-    def __init__(self, text_completion_adapter: Any) -> None:
-        self._adapter = text_completion_adapter
+    def __init__(self, livepeer_runtime: Any = None) -> None:
+        self._runtime = livepeer_runtime
 
     @classmethod
     def get_init_parameters(cls) -> List[str]:
-        return ["text_completion_adapter"]
+        return ["livepeer_runtime"]
 
     @classmethod
     def get_manifest(cls) -> Type[WorkflowBlockManifest]:
@@ -157,25 +151,51 @@ class LivepeerTextCompletionV1(WorkflowBlock):
     def run(
         self,
         prompt: str,
-        provider: str,
-        offering: str = "",
+        provider: str | None = None,
+        offering: str | None = None,
         max_tokens: int = 1,
         temperature: float = 0.0,
     ) -> BlockResult:
-        result = self._adapter.call(
-            {
-                "prompt": prompt,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "stream": False,
-                "operation_count": 1,
-            },
-            provider=provider,
-            capability="text.completion",
-            offering=offering or None,
+        if self._runtime is not None and not hasattr(self._runtime, "execute"):
+            result = self._runtime.call(
+                {
+                    "prompt": prompt,
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                    "stream": False,
+                    "operation_count": 1,
+                },
+                provider=provider,
+                offering=offering or None,
+            )
+            return self._project_result(result)
+
+        del provider, offering
+        if self._runtime is None:
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Livepeer text completion requires an injected LivepeerRuntime",
+            )
+        from livepeer_roboflow.runtime import OpenAITextCompletionDriver, run_async_sync
+
+        result = run_async_sync(
+            self._runtime.execute(
+                OpenAITextCompletionDriver(),
+                {
+                    "prompt": prompt,
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                },
+            )
         )
+        return self._project_result(result)
+
+    @staticmethod
+    def _project_result(result: Any) -> BlockResult:
         if not isinstance(result, dict):
-            raise RuntimeError("text completion adapter returned a non-object result")
+            raise RuntimeError("text completion runtime returned a non-object result")
         if result.get("status") != "completed":
             data = result.get("data")
             code = data.get("code") if isinstance(data, dict) else None
