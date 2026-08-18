@@ -32,8 +32,8 @@ do not extend them.
   imports applications.
 - Workflow JSON holds workflow decisions only — never credentials, providers,
   budgets, sessions, testing tiers, or evidence fields.
-- Do not add phase gates, evidence schemas, recorded production modes, or an
-  MCP server during convergence.
+- Do not add phase gates, evidence schemas, recorded-provider modes,
+  application recipes, or an MCP server during convergence.
 
 ## Safety
 
