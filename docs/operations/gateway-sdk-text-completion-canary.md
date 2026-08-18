@@ -66,22 +66,21 @@ attempts from the cumulative ledger.
 - response: canonical JSON at most 64 KiB and completion text at most 4 KiB.
 
 One OpenAI chat-completion choice is normalized to text, optional finish
-reason/model, optional bounded token/duration usage, `operation_count=1`, raw
-safe JSON, content type, and canonical SHA-256. The canonical persisted
-`data.raw` document is defined first; deterministic UTF-8 JSON bytes
-(`sort_keys=true`, compact separators, `ensure_ascii=false`, NaN forbidden) are
-then hashed for both `data.raw_sha256` and
-`provider_metadata.response_sha256`. An independent verifier hashing persisted
-`data.raw` reproduces both values. Transport-only content-type data and
-quarantined runner application claims are neither persisted nor included in a
-hash of a different document. M2's provider-owned application,
-price/budget, payment classification, identity hashes, retry/fallback, cleanup,
-and session fields remain authoritative. A runner-supplied application value is
-non-authoritative and quarantined rather than treated as a successful trust
-check. Streaming chunks, multiple choices, token-bound overruns, inconsistent
-usage, structurally malformed/non-chat JSON, and nested payment/session/
-provider/receipt/settlement-shaped claims fail closed without persisting the
-hostile response.
+reason, optional bounded token/duration usage, and `operation_count=1`.
+Provider response bodies are not projected into `data.raw`, `data.raw_sha256`,
+or `data.model`; the domain data remains provider-neutral. The driver computes
+a canonical SHA-256 over the accepted provider response bytes
+(`sort_keys=true`, compact separators, `ensure_ascii=false`, NaN forbidden)
+and exposes that digest only as `provider_metadata.response_sha256`.
+Transport-only content-type data and quarantined runner application claims are
+not domain outputs. M2's provider-owned application, price/budget, payment
+classification, identity hashes, retry/fallback, cleanup, and session fields
+remain authoritative. A runner-supplied application value is non-authoritative
+and quarantined rather than treated as a successful trust check. Streaming
+chunks, multiple choices, token-bound overruns, inconsistent usage,
+structurally malformed/non-chat JSON, and nested payment/session/provider/
+receipt/settlement-shaped claims fail closed without persisting the hostile
+response.
 
 The `livepeer.cli.v1` recursive redactor tokenizes snake, kebab, dotted/spaced,
 Pascal/camel, and acronym-transition key names before applying explicit
@@ -95,8 +94,8 @@ same default-redaction rule covers fused lowercase forms such as `idtoken`,
 `nodetoken`, `webhooksecret`, bare JWT/JWTs, signing/secret/encryption/private/API
 keys, and passphrases, plus the existing credential headers, secrets,
 authorization/cookies, and case/separator variants. M3 applies this
-classification before raw hashing, so later CLI redaction cannot invalidate
-hash recomputation.
+classification before provider response digesting, so later CLI redaction
+cannot leak credential-shaped provider fields.
 
 The wheel and plugin include the sanitized M0 canary, sanitized M0 read-only
 inspection, and reviewed M3 application contract under

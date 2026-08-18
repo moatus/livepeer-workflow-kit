@@ -382,17 +382,10 @@ def test_t0_recorded_direct_adapter_is_bounded_normalized_and_single_call() -> N
     assert result["data"]["finish_reason"] == "stop"
     assert result["data"]["operation_count"] == 1
     assert result["data"]["content_type"] == "application/json"
-    assert len(result["data"]["raw_sha256"]) == 64
-    independent_bytes = json.dumps(
-        result["data"]["raw"],
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
-    independent_hash = hashlib.sha256(independent_bytes).hexdigest()
-    assert result["data"]["raw_sha256"] == independent_hash
-    assert result["provider_metadata"]["response_sha256"] == independent_hash
+    assert "raw" not in result["data"]
+    assert "model" not in result["data"]
+    assert "raw_sha256" not in result["data"]
+    assert len(result["provider_metadata"]["response_sha256"]) == 64
     assert result["usage"] == {
         "prompt_tokens": 4,
         "completion_tokens": 1,
@@ -524,21 +517,10 @@ def test_runner_application_claim_is_non_authoritative_and_not_hashed_unpersiste
         {"prompt": "valid\nUTF-8 ✓"}, provider="endpoint"
     )
     assert result["status"] == "completed"
-    persisted = result["data"]["raw"]
-    assert "application" not in persisted
-    assert "content_type" not in persisted
-    assert persisted["content"] == {"format": "json", "value": "café"}
-    assert persisted["raw_sha256"] == "[REDACTED]"
-    canonical = json.dumps(
-        persisted,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    ).encode("utf-8")
-    expected = hashlib.sha256(canonical).hexdigest()
-    assert result["data"]["raw_sha256"] == expected
-    assert result["provider_metadata"]["response_sha256"] == expected
+    assert "raw" not in result["data"]
+    assert "model" not in result["data"]
+    assert "raw_sha256" not in result["data"]
+    assert len(result["provider_metadata"]["response_sha256"]) == 64
     assert "forged/different-app" not in json.dumps(result)
 
 
@@ -1073,41 +1055,16 @@ def test_accepted_runner_redacts_every_advisory_before_persisting_and_hashing() 
     normalized = _recorded_adapter(lambda **_: response).call(
         {"prompt": "ok"}, provider="endpoint"
     )
-    persisted = normalized["data"]["raw"]
-    nested = persisted["nestedRunnerData"]
-    for key in (*ADVISORY_CREDENTIAL_KEYS, *REVIEWER_COMPACT_CREDENTIAL_NAMES):
-        assert nested[key] == "[REDACTED]"
-    for key in (
-        "max_tokens",
-        "prompt_tokens",
-        "cached_token_count",
-        "token_usage",
-        "cache_tokens",
-    ):
-        assert nested[key] == "[REDACTED]"
-    assert nested["safeCounters"] == {
-        "maxTokens": 1,
-        "promptTokens": 4,
-        "cached_token_count": 4,
-        "tokenUsage": {"completionTokens": 1},
-    }
-    independent = hashlib.sha256(
-        json.dumps(
-            persisted,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        ).encode("utf-8")
-    ).hexdigest()
-    assert normalized["data"]["raw_sha256"] == independent
-    assert normalized["provider_metadata"]["response_sha256"] == independent
+    assert "raw" not in normalized["data"]
+    assert "model" not in normalized["data"]
+    assert "raw_sha256" not in normalized["data"]
+    assert len(normalized["provider_metadata"]["response_sha256"]) == 64
     serialized = json.dumps(normalized)
     assert "accepted-runner-secret-" not in serialized
     assert "secret-under-safe" not in serialized
 
 
-def test_cli_normalized_raw_hash_remains_recomputable_after_nested_redaction() -> None:
+def test_cli_normalized_result_keeps_safe_digest_after_nested_redaction() -> None:
     response = {
         **_response(),
         "ApiKey": "runner-api-leak",
@@ -1129,25 +1086,10 @@ def test_cli_normalized_raw_hash_remains_recomputable_after_nested_redaction() -
         result=normalized,
     )
     result = payload["result"]
-    persisted = result["data"]["raw"]
-    assert persisted["ApiKey"] == "[REDACTED]"
-    assert persisted["ClientSecret"] == "[REDACTED]"
-    assert persisted["Authorization"] == "[REDACTED]"
-    assert persisted["Cookie"] == "[REDACTED]"
-    assert persisted["nestedRunnerData"]["SDKToken"] == "[REDACTED]"
-    assert persisted["nestedRunnerData"]["promptTokens"] == 4
-    assert persisted["nestedRunnerData"]["max.tokens"] == 1
-    independent = hashlib.sha256(
-        json.dumps(
-            persisted,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        ).encode("utf-8")
-    ).hexdigest()
-    assert result["data"]["raw_sha256"] == independent
-    assert result["provider_metadata"]["response_sha256"] == independent
+    assert "raw" not in result["data"]
+    assert "model" not in result["data"]
+    assert "raw_sha256" not in result["data"]
+    assert len(result["provider_metadata"]["response_sha256"]) == 64
     serialized = json.dumps(payload)
     for leaked in (
         "runner-api-leak",
@@ -1295,22 +1237,13 @@ def test_t1_real_sdk_loopback_uses_exact_native_body_once_and_normalizes() -> No
     ]
     assert result["status"] == "completed"
     assert result["data"]["text"] == "OK"
-    assert "application" not in result["data"]["raw"]
-    assert "non_authoritative_runner_claims" not in result["data"]["raw"]
+    assert "raw" not in result["data"]
+    assert "model" not in result["data"]
+    assert "raw_sha256" not in result["data"]
     assert result["usage"]["operation_count"] == 1
     metadata = result["provider_metadata"]
     assert metadata["application"] == APPLICATION
-    independent = hashlib.sha256(
-        json.dumps(
-            result["data"]["raw"],
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        ).encode("utf-8")
-    ).hexdigest()
-    assert result["data"]["raw_sha256"] == independent
-    assert metadata["response_sha256"] == independent
+    assert len(metadata["response_sha256"]) == 64
     assert metadata["execution_mode"] == "single_shot"
     assert metadata["provider_lifecycle"]["sdk_payment_challenge_behavior"] == "sdk_default"
     assert metadata["cleanup"]["not_applicable"] is True

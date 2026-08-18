@@ -9,6 +9,7 @@ JSON transcript frames.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import subprocess
@@ -62,13 +63,26 @@ class PreparedAudioTranscriptionCall:
     audio_path: str
     pcm: bytes
     timeout_seconds: float
+    chunk_size_seconds: float
+    capability: str
+    offering: str
+    response_format: str
+    max_total_units_per_chunk: int | None
 
 
 class AudioTranscriptionApplicationClient(Protocol):
     application: str
 
     async def transcribe_pcm(
-        self, pcm: bytes, *, timeout_seconds: float
+        self,
+        pcm: bytes,
+        *,
+        timeout_seconds: float,
+        chunk_size_seconds: float = 10.0,
+        capability: str = "openai:audio-transcriptions",
+        offering: str = "whisper-large-v3",
+        response_format: str = "json",
+        max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any] | GatewayAudioTranscript: ...
 
     async def reserve_session(self, *, timeout_seconds: float) -> Any: ...
@@ -87,6 +101,31 @@ class AudioTranscriptionDriver:
             raise GatewayAudioProtocolError(
                 "audio_input_invalid", "transcription requires one local audio path"
             )
+        chunk_size_seconds = _positive_finite_float(
+            inputs.get("chunk_size_seconds", 10.0),
+            field="chunk_size_seconds",
+            code="audio_chunk_size_invalid",
+        )
+        capability = _non_empty_string(
+            inputs.get("capability", "openai:audio-transcriptions"),
+            field="capability",
+            code="audio_capability_invalid",
+        )
+        offering = _non_empty_string(
+            inputs.get("offering", "whisper-large-v3"),
+            field="offering",
+            code="audio_offering_invalid",
+        )
+        response_format = _non_empty_string(
+            inputs.get("response_format", "json"),
+            field="response_format",
+            code="audio_response_format_invalid",
+        )
+        max_total_units_per_chunk = _optional_positive_int(
+            inputs.get("max_total_units_per_chunk"),
+            field="max_total_units_per_chunk",
+            code="audio_max_total_units_invalid",
+        )
         try:
             pcm = await asyncio.wait_for(
                 asyncio.to_thread(materialize_pcm16_mono_16khz, audio_path),
@@ -102,6 +141,11 @@ class AudioTranscriptionDriver:
             audio_path=audio_path,
             pcm=pcm,
             timeout_seconds=timeout_seconds,
+            chunk_size_seconds=chunk_size_seconds,
+            capability=capability,
+            offering=offering,
+            response_format=response_format,
+            max_total_units_per_chunk=max_total_units_per_chunk,
         )
 
     async def invoke(
@@ -114,6 +158,11 @@ class AudioTranscriptionDriver:
             result = await transcribe_pcm(
                 prepared.pcm,
                 timeout_seconds=prepared.timeout_seconds,
+                chunk_size_seconds=prepared.chunk_size_seconds,
+                capability=prepared.capability,
+                offering=prepared.offering,
+                response_format=prepared.response_format,
+                max_total_units_per_chunk=prepared.max_total_units_per_chunk,
             )
         else:
             reserve_session = getattr(application, "reserve_session", None)
@@ -132,6 +181,7 @@ class AudioTranscriptionDriver:
             "raw": payload,
             "application": application.application,
             "pcm_bytes": len(prepared.pcm),
+            "request": prepared,
         }
 
     def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -157,41 +207,100 @@ class AudioTranscriptionDriver:
                 "malformed_result", "transcription application returned malformed segments"
             )
         safe_segments = [dict(item) for item in segments]
-        actual_units = body.get("actual_units", 0) if isinstance(body, Mapping) else 0
-        if isinstance(actual_units, bool) or not isinstance(actual_units, int):
-            actual_units = 0
+        raw_digest = ""
+        try:
+            raw_digest = hashlib.sha256(
+                json.dumps(
+                    raw,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+        except (TypeError, ValueError, UnicodeEncodeError):
+            raw_digest = ""
+        prepared = result.get("request")
+        request_bounds: dict[str, Any] = {
+            "sample_rate_hz": GATEWAY_AUDIO_SAMPLE_RATE,
+            "channels": GATEWAY_AUDIO_CHANNELS,
+            "sample_width_bytes": GATEWAY_AUDIO_SAMPLE_WIDTH,
+            "chunk_ms": GATEWAY_AUDIO_CHUNK_MS,
+        }
+        if isinstance(prepared, PreparedAudioTranscriptionCall):
+            request_bounds.update(
+                {
+                    "chunk_size_seconds": prepared.chunk_size_seconds,
+                    "capability": prepared.capability,
+                    "offering": prepared.offering,
+                    "response_format": prepared.response_format,
+                    "max_total_units_per_chunk": prepared.max_total_units_per_chunk,
+                    "timeout_seconds": prepared.timeout_seconds,
+                }
+            )
+        provider_metadata: dict[str, Any] = {
+            "driver_id": self.driver_id,
+            "application": str(result.get("application") or ""),
+            "protocol": GATEWAY_AUDIO_PROFILE,
+            "request_bounds": request_bounds,
+            **({"response_sha256": raw_digest} if raw_digest else {}),
+        }
+        provider_usage = _provider_usage_metadata(body)
+        if provider_usage:
+            provider_metadata.update(provider_usage)
         return {
             "status": "completed",
             "data": {
                 "text": text.strip(),
                 "segments": safe_segments,
                 "chunks": safe_segments,
-                "actual_units": actual_units,
-                "job_ids": list(body.get("job_ids", []))
-                if isinstance(body, Mapping) and isinstance(body.get("job_ids"), list)
-                else [],
-                "work_ids": list(body.get("work_ids", []))
-                if isinstance(body, Mapping) and isinstance(body.get("work_ids"), list)
-                else [],
-                "raw_responses": list(body.get("raw_responses", []))
-                if isinstance(body, Mapping)
-                and isinstance(body.get("raw_responses"), list)
-                else [dict(body)] if isinstance(body, Mapping) else [],
             },
             "usage": {"pcm_bytes": int(result.get("pcm_bytes") or 0)},
             "events": [],
-            "provider_metadata": {
-                "driver_id": self.driver_id,
-                "application": str(result.get("application") or ""),
-                "protocol": GATEWAY_AUDIO_PROFILE,
-                "request_bounds": {
-                    "sample_rate_hz": GATEWAY_AUDIO_SAMPLE_RATE,
-                    "channels": GATEWAY_AUDIO_CHANNELS,
-                    "sample_width_bytes": GATEWAY_AUDIO_SAMPLE_WIDTH,
-                    "chunk_ms": GATEWAY_AUDIO_CHUNK_MS,
-                },
-            },
+            "provider_metadata": provider_metadata,
         }
+
+
+def _positive_finite_float(value: Any, *, field: str, code: str) -> float:
+    if isinstance(value, bool):
+        raise GatewayAudioProtocolError(code, f"{field} must be a positive number")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise GatewayAudioProtocolError(code, f"{field} must be a positive number") from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise GatewayAudioProtocolError(code, f"{field} must be a positive number")
+    return parsed
+
+
+def _non_empty_string(value: Any, *, field: str, code: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise GatewayAudioProtocolError(code, f"{field} must be a non-empty string")
+    return value.strip()
+
+
+def _optional_positive_int(value: Any, *, field: str, code: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise GatewayAudioProtocolError(code, f"{field} must be a positive integer")
+    return value
+
+
+def _provider_usage_metadata(body: Any) -> dict[str, Any]:
+    if not isinstance(body, Mapping):
+        return {}
+    metadata: dict[str, Any] = {}
+    actual_units = body.get("actual_units")
+    if type(actual_units) is int and actual_units >= 0:
+        metadata["actual_units"] = actual_units
+    job_ids = body.get("job_ids")
+    if isinstance(job_ids, list) and all(isinstance(item, str) for item in job_ids):
+        metadata["job_ids"] = list(job_ids)
+    work_ids = body.get("work_ids")
+    if isinstance(work_ids, list) and all(isinstance(item, str) for item in work_ids):
+        metadata["work_ids"] = list(work_ids)
+    return metadata
 
 
 def materialize_pcm16_mono_16khz(audio_path: str | Path) -> bytes:

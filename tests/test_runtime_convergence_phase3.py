@@ -73,7 +73,11 @@ class AuthorizingAudioClient:
         self.pcm_lengths: list[int] = []
 
     async def transcribe_pcm(
-        self, pcm: bytes, *, timeout_seconds: float
+        self,
+        pcm: bytes,
+        *,
+        timeout_seconds: float,
+        **_kwargs: Any,
     ) -> Mapping[str, Any]:
         del timeout_seconds
         self.limits.authorize(3)

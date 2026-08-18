@@ -10,6 +10,43 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
+  runtime provider clients still contain temporary application/route bindings
+  (`endpoint` OpenAI chat defaults, endpoint audio defaults, and the
+  `gateway_sdk` text canary offering lookup). Phase 4 leaves those decisions
+  in place only to avoid a route-binding refactor while fixing endpoint parity;
+  this entry is recorded Phase 5/6 debt, not a structural tracker;
+  move them into installed driver/application binding declarations when the
+  Phase 5 catalog and Phase 6 construction cleanup own that surface.
+- [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 4/6 debt —
+  Gateway SDK shared-runtime success remains intentionally fail-closed for both
+  text (`sdk_spend_ceiling_unavailable`) and transcription
+  (`sdk_persistent_spend_ceiling_unavailable`) until the official SDK exposes
+  exact spend-ceiling primitives for single-shot calls and persistent sessions.
+  Phase 4 tests therefore verify endpoint success plus Gateway fail-closed
+  parity; they must not label this as Gateway SDK success.
+- [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
+  endpoint transports now pass the runtime deadline as bounded request
+  timeouts to open, broker, and settle calls, but the LOC clients are
+  synchronous and run inside worker threads. `asyncio.wait_for` can time out
+  the awaiting runtime path, but Python cannot forcibly kill the in-flight
+  sync HTTP thread; replace or wrap these clients with cancellable async
+  transports when endpoint construction is consolidated.
+- [Runtime convergence Phase 4 re-review, 2026-08-18] Low — the
+  `_nested_safe_product_error` exception-chain scan changed from depth-8
+  traversal to node-budget traversal, but still relies on a fixed node budget.
+  No current Phase 4 path expands exception graphs; revisit during
+  finite-workflow cleanup.
+- [Runtime convergence Phase 4 re-review, 2026-08-18] Low — audio
+  transcription metadata still names the realtime WebSocket protocol even when
+  the endpoint client adapts an HTTP LOC call into the driver contract. This is
+  a driver-contract marker, not proof of HTTP/WebSocket transport identity;
+  split protocol and transport metadata during driver binding cleanup.
+- [Runtime convergence Phase 4 re-review, 2026-08-18] Low — the reviewed
+  `GatewaySDKPersistentApplicationClient` test path still authorizes a
+  placeholder one-wei unit when `exact_spend_ceiling=True`. The normal
+  shared-runtime client remains fail-closed before this path; replace the
+  placeholder only when an SDK-native persistent spend primitive exists.
 - [Runtime convergence Phase 3b, 2026-08-17] Phase 4/6 debt — the
   consolidated `gateway_sdk` text-completion runtime path intentionally fails
   closed with `sdk_spend_ceiling_unavailable` until the official SDK exposes an

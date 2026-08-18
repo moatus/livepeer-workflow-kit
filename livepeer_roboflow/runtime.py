@@ -160,7 +160,7 @@ class OpenAITextCompletionDriver:
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
     ) -> PreparedTextCompletionCall:
-        del deadline
+        timeout_seconds = max(0.001, min(30.0, deadline - time.monotonic()))
         try:
             validated = TextCompletionInputs.validate(
                 {
@@ -169,7 +169,8 @@ class OpenAITextCompletionDriver:
                     "temperature": inputs.get("temperature", 0.0),
                     "stream": False,
                     "operation_count": 1,
-                }
+                },
+                options={"timeout_seconds": timeout_seconds},
             )
         except TextCompletionProfileError as exc:
             raise FiniteWorkflowError(exc.code, exc.summary) from exc
@@ -236,9 +237,25 @@ class _UnconfiguredEndpointAudioTranscriptionClient:
     application = "endpoint/realtime-transcription"
 
     async def transcribe_pcm(
-        self, pcm: bytes, *, timeout_seconds: float
+        self,
+        pcm: bytes,
+        *,
+        timeout_seconds: float,
+        chunk_size_seconds: float = 10.0,
+        capability: str = ENDPOINT_AUDIO_CAPABILITY,
+        offering: str = ENDPOINT_AUDIO_OFFERING,
+        response_format: str = ENDPOINT_AUDIO_RESPONSE_FORMAT,
+        max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any]:
-        del pcm, timeout_seconds
+        del (
+            pcm,
+            timeout_seconds,
+            chunk_size_seconds,
+            capability,
+            offering,
+            response_format,
+            max_total_units_per_chunk,
+        )
         raise FiniteWorkflowError(
             "provider_credentials_missing",
             "endpoint audio transcription requires an injected application client",
@@ -279,13 +296,12 @@ class EndpointTextCompletionApplicationClient:
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float
     ) -> Mapping[str, Any]:
-        del timeout_seconds
-
         def broker_call(broker_url: str, broker_headers: dict[str, str]) -> Any:
             return self._client.post(
                 f"{broker_url.rstrip('/')}/v1/cap",
                 headers=broker_headers,
                 json=dict(payload),
+                timeout=timeout_seconds,
             )
 
         paid = await asyncio.to_thread(
@@ -298,6 +314,7 @@ class EndpointTextCompletionApplicationClient:
             estimated_units=1,
             max_total_units=1,
             broker_call=broker_call,
+            timeout_seconds=timeout_seconds,
         )
         body = paid.body
         if isinstance(body, Mapping) and isinstance(body.get("data"), Mapping):
@@ -349,9 +366,16 @@ class EndpointAudioTranscriptionApplicationClient:
             self._owns_client = True
 
     async def transcribe_pcm(
-        self, pcm: bytes, *, timeout_seconds: float
+        self,
+        pcm: bytes,
+        *,
+        timeout_seconds: float,
+        chunk_size_seconds: float = 10.0,
+        capability: str = ENDPOINT_AUDIO_CAPABILITY,
+        offering: str = ENDPOINT_AUDIO_OFFERING,
+        response_format: str = ENDPOINT_AUDIO_RESPONSE_FORMAT,
+        max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any]:
-        del timeout_seconds
         with tempfile.NamedTemporaryFile(
             prefix="livepeer-runtime-audio-",
             suffix=".wav",
@@ -364,9 +388,12 @@ class EndpointAudioTranscriptionApplicationClient:
             result = await asyncio.to_thread(
                 self._client.transcribe_audio_file,
                 audio_file.name,
-                capability=ENDPOINT_AUDIO_CAPABILITY,
-                offering=ENDPOINT_AUDIO_OFFERING,
-                response_format=ENDPOINT_AUDIO_RESPONSE_FORMAT,
+                chunk_size_seconds=chunk_size_seconds,
+                capability=capability,
+                offering=offering,
+                response_format=response_format,
+                max_total_units_per_chunk=max_total_units_per_chunk,
+                timeout_seconds=timeout_seconds,
             )
         if not isinstance(result, Mapping):
             raise FiniteWorkflowError(
@@ -429,13 +456,35 @@ class _GatewaySDKTextClient:
 class _GatewaySDKUnavailableAudioTranscriptionClient:
     application = GATEWAY_AUDIO_APPLICATION
 
-    def __init__(self, *, environ: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        limits: RunLimits | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        self._limits = limits
         self._environ = dict(os.environ if environ is None else environ)
 
     async def transcribe_pcm(
-        self, pcm: bytes, *, timeout_seconds: float
+        self,
+        pcm: bytes,
+        *,
+        timeout_seconds: float,
+        chunk_size_seconds: float = 10.0,
+        capability: str = ENDPOINT_AUDIO_CAPABILITY,
+        offering: str = ENDPOINT_AUDIO_OFFERING,
+        response_format: str = ENDPOINT_AUDIO_RESPONSE_FORMAT,
+        max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any]:
-        del pcm, timeout_seconds
+        del (
+            pcm,
+            timeout_seconds,
+            chunk_size_seconds,
+            capability,
+            offering,
+            response_format,
+            max_total_units_per_chunk,
+        )
         if not gateway_configuration_fields_present(self._environ):
             raise FiniteWorkflowError(
                 "provider_credentials_missing",
@@ -637,9 +686,8 @@ def _default_audio_transcription_client(
     provider: Literal["endpoint", "gateway_sdk"],
     limits: RunLimits,
 ) -> AudioTranscriptionApplicationClient:
-    del limits
     if provider == GATEWAY_SDK_PROVIDER:
-        return _GatewaySDKUnavailableAudioTranscriptionClient()
+        return _GatewaySDKUnavailableAudioTranscriptionClient(limits=limits)
     return _endpoint_audio_transcription_client_from_env()
 
 
@@ -819,15 +867,6 @@ def _parse_timeout_seconds(value: str | int | None) -> float:
     return float(parsed)
 
 
-def _entry_price_wei(entry: Any) -> int:
-    raw = str(getattr(entry, "price_per_work_unit_wei", "") or "1")
-    try:
-        parsed = int(raw)
-    except ValueError:
-        parsed = 1
-    return max(1, parsed)
-
-
 def _httpx_client() -> Any:
     try:
         import httpx
@@ -843,7 +882,9 @@ _RESULT_DOMAIN_KEYS = frozenset({"status", "data", "usage", "events"})
 _DRIVER_METADATA_ALLOWLIST = frozenset(
     {
         "application",
+        "actual_units",
         "driver_id",
+        "job_ids",
         "operation_count",
         "protocol",
         "request_bounds",
@@ -851,6 +892,7 @@ _DRIVER_METADATA_ALLOWLIST = frozenset(
         "response_content_type",
         "response_sha256",
         "task_identity",
+        "work_ids",
     }
 )
 
@@ -887,35 +929,56 @@ def _compose_capability_result(
     return result
 
 
-def _driver_metadata(value: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        str(key): item
-        for key, item in value.items()
-        if _is_allowed_driver_metadata(str(key), item)
-    }
-
-
 def _is_allowed_driver_metadata(key: str, value: Any) -> bool:
+    del value
     normalized = re.sub(r"[^a-z0-9_]", "_", key.lower()).strip("_")
     if normalized not in _DRIVER_METADATA_ALLOWLIST:
         return False
-    if isinstance(value, Mapping):
-        return _metadata_tree_has_no_provider_claims(value)
-    if isinstance(value, list):
-        return all(
-            not isinstance(item, Mapping) or _metadata_tree_has_no_provider_claims(item)
-            for item in value
-        )
     return True
 
 
-def _metadata_tree_has_no_provider_claims(value: Mapping[Any, Any]) -> bool:
+def _driver_metadata(value: Mapping[str, Any]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    for key, item in value.items():
+        key_text = str(key)
+        if not _is_allowed_driver_metadata(key_text, item):
+            continue
+        sanitized = _sanitize_driver_metadata_value(item)
+        if sanitized is not _METADATA_OMIT:
+            metadata[key_text] = sanitized
+    return metadata
+
+
+_METADATA_OMIT = object()
+
+
+def _sanitize_driver_metadata_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        sanitized: dict[str, Any] = {}
+        for key, item in value.items():
+            if _metadata_key_has_provider_claim(key):
+                continue
+            nested = _sanitize_driver_metadata_value(item)
+            if nested is not _METADATA_OMIT:
+                sanitized[str(key)] = nested
+        return sanitized
+    if isinstance(value, list):
+        return [
+            nested
+            for item in value
+            if (nested := _sanitize_driver_metadata_value(item)) is not _METADATA_OMIT
+        ]
+    return value
+
+
+def _metadata_key_has_provider_claim(key: Any) -> bool:
     forbidden = {
         "billing",
         "candidate",
         "charge",
         "cleanup",
         "cost",
+        "lifecycle",
         "orchestrator",
         "payment",
         "price",
@@ -926,23 +989,12 @@ def _metadata_tree_has_no_provider_claims(value: Mapping[Any, Any]) -> bool:
         "settlement",
         "transport",
     }
-    for key, item in value.items():
-        parts = tuple(
-            part
-            for part in re.split(r"[^a-z0-9]+", str(key).lower())
-            if part
-        )
-        if any(part in forbidden for part in parts):
-            return False
-        if isinstance(item, Mapping) and not _metadata_tree_has_no_provider_claims(item):
-            return False
-        if isinstance(item, list) and any(
-            isinstance(nested, Mapping)
-            and not _metadata_tree_has_no_provider_claims(nested)
-            for nested in item
-        ):
-            return False
-    return True
+    parts = tuple(
+        part
+        for part in re.split(r"[^a-z0-9]+", str(key).lower())
+        if part
+    )
+    return any(part in forbidden for part in parts)
 
 
 __all__ = [

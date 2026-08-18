@@ -189,6 +189,7 @@ class LivepeerOpenClearinghouseClient:
         offering: str = DEFAULT_OFFERING,
         response_format: str = DEFAULT_RESPONSE_FORMAT,
         max_total_units: Optional[int] = None,
+        timeout_seconds: Optional[float] = None,
     ) -> ChunkTranscription:
         estimated_units = max(1, math.ceil(chunk.duration_seconds))
         cap = max_total_units or estimated_units + 10
@@ -212,6 +213,7 @@ class LivepeerOpenClearinghouseClient:
                             "application/octet-stream",
                         )
                     },
+                    **({"timeout": timeout_seconds} if timeout_seconds is not None else {}),
                 )
 
         paid = execute_paid_job(
@@ -223,6 +225,7 @@ class LivepeerOpenClearinghouseClient:
             estimated_units=estimated_units,
             max_total_units=cap,
             broker_call=_call_broker,
+            timeout_seconds=timeout_seconds,
         )
         segments = _timestamped_items(
             paid.body,
@@ -255,6 +258,7 @@ class LivepeerOpenClearinghouseClient:
         response_format: str = DEFAULT_RESPONSE_FORMAT,
         max_total_units_per_chunk: Optional[int] = None,
         max_total_units: Optional[int] = None,
+        timeout_seconds: Optional[float] = None,
     ) -> Dict[str, Any]:
         if max_total_units is not None and max_total_units <= 0:
             raise ValueError("max_total_units must be greater than zero")
@@ -290,6 +294,7 @@ class LivepeerOpenClearinghouseClient:
                     offering=offering,
                     response_format=response_format,
                     max_total_units=chunk_cap,
+                    timeout_seconds=timeout_seconds,
                 )
                 chunk_results.append(result)
                 if remaining_units is not None:

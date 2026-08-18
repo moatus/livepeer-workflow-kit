@@ -542,21 +542,12 @@ class LivepeerAudioTranscribeManifest(WorkflowBlockManifest):
         description="Optional max_total_units override for each opened chunk job.",
         examples=[20],
     )
-    provider: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        default="endpoint",
-        description="Capability provider path: endpoint or gateway_sdk.",
-        examples=["endpoint", "gateway_sdk"],
-    )
 
     @classmethod
     def describe_outputs(cls) -> List[OutputDefinition]:
         return [
             OutputDefinition(name="text", kind=[STRING_KIND]),
             OutputDefinition(name="chunks", kind=[LIST_OF_VALUES_KIND]),
-            OutputDefinition(name="actual_units", kind=[INTEGER_KIND]),
-            OutputDefinition(name="job_ids", kind=[LIST_OF_VALUES_KIND]),
-            OutputDefinition(name="work_ids", kind=[LIST_OF_VALUES_KIND]),
-            OutputDefinition(name="raw_responses", kind=[LIST_OF_VALUES_KIND]),
             OutputDefinition(name="result", kind=[DICTIONARY_KIND]),
         ]
 
@@ -607,6 +598,13 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         provider: str = "endpoint",
     ) -> BlockResult:
         if self._runtime is not None and hasattr(self._runtime, "execute"):
+            if str(provider or "").strip() not in {"", "endpoint"}:
+                from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+                raise FiniteWorkflowError(
+                    "workflow_provider_field_forbidden",
+                    "Livepeer provider selection is a run option, not an audio block input",
+                )
             from livepeer_roboflow.capabilities.audio_transcription import (
                 AudioTranscriptionDriver,
             )
@@ -690,19 +688,9 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         chunks = data.get("chunks", data.get("segments", []))
         if not isinstance(chunks, list):
             raise RuntimeError("audio transcription result omitted normalized chunks")
-        actual_units = data.get("actual_units", 0)
-        if isinstance(actual_units, bool) or not isinstance(actual_units, int):
-            actual_units = 0
-        job_ids = data.get("job_ids", [])
-        work_ids = data.get("work_ids", [])
-        raw_responses = data.get("raw_responses", [])
         return {
             "text": data["text"],
             "chunks": chunks,
-            "actual_units": actual_units,
-            "job_ids": job_ids if isinstance(job_ids, list) else [],
-            "work_ids": work_ids if isinstance(work_ids, list) else [],
-            "raw_responses": raw_responses if isinstance(raw_responses, list) else [],
             "result": result,
         }
 

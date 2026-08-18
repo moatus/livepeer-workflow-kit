@@ -126,6 +126,7 @@ def execute_paid_job(
     max_total_units: int,
     broker_call: Callable[[str, Dict[str, str]], Any],
     on_open: Optional[Callable[[Dict[str, Any]], None]] = None,
+    timeout_seconds: float | None = None,
 ) -> PaidJobResult:
     """Open, execute, and settle one bounded handoff job.
 
@@ -154,6 +155,7 @@ def execute_paid_job(
             "estimated_units": estimated_units,
             "max_total_units": max_total_units,
         },
+        **({"timeout": timeout_seconds} if timeout_seconds is not None else {}),
     )
     _raise_for_status(open_response)
     open_body = open_response.json()
@@ -198,10 +200,11 @@ def execute_paid_job(
         broker_response = broker_call(broker_url, broker_headers)
     except BaseException:
         try:
-            http_client.post(
+            settle_response = http_client.post(
                 append_path(base_url, settle_endpoint),
                 headers=clearinghouse_headers,
                 json={"actual_units": 0},
+                **({"timeout": timeout_seconds} if timeout_seconds is not None else {}),
             )
             _raise_for_status(settle_response)
         except BaseException:
@@ -225,6 +228,7 @@ def execute_paid_job(
         append_path(base_url, settle_endpoint),
         headers=clearinghouse_headers,
         json={"actual_units": settle_actual_units},
+        **({"timeout": timeout_seconds} if timeout_seconds is not None else {}),
     )
     _raise_for_status(settle_response)
     if broker_response.status_code >= 400:

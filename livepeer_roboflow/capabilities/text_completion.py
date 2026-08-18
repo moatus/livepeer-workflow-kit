@@ -462,23 +462,17 @@ def normalize_text_completion_response(
             "completion message role must be assistant",
         )
     usage = _normalize_usage(raw.get("usage"), max_tokens=inputs.max_tokens)
-    # Define the exact persisted raw document before hashing it.  Both public
-    # hashes are derived from these bytes, so an independent verifier hashing
-    # ``data.raw`` reproduces them byte-for-byte.
+    # Define the exact redacted raw document before hashing it. The document is
+    # provider-shaped, so only its digest is exposed through provider metadata.
     persisted_raw = dict(redact_cli_credentials(persisted_raw))
     persisted_bytes = canonical_text_completion_json_bytes(persisted_raw)
     normalized_data: dict[str, Any] = {
         "text": text,
         "operation_count": 1,
         "content_type": "application/json",
-        "raw": persisted_raw,
-        "raw_sha256": hashlib.sha256(persisted_bytes).hexdigest(),
     }
     if finish_reason is not None:
         normalized_data["finish_reason"] = finish_reason
-    model = raw.get("model")
-    if isinstance(model, str) and model and len(model) <= 256:
-        normalized_data["model"] = model
     return NormalizedTextCompletion(
         data=normalized_data,
         usage={**usage, "operation_count": 1},

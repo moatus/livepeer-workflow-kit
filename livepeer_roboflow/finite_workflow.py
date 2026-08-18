@@ -1275,21 +1275,38 @@ def _nested_safe_product_error(exc: BaseException) -> FiniteWorkflowError | None
 
     Stock Roboflow wraps block exceptions in ``StepExecutionError``.  Its
     public message, traceback object, and ``inner_error`` attribute are not a
-    trusted serialization boundary, so this traversal reads only Python's
-    cause/context links and accepts only the exact product error type.
+    trusted serialization boundary, so this traversal reads only bounded
+    exception links plus the stock wrapper's ``inner_error`` object and accepts
+    only the exact product error type.
     """
 
-    current: BaseException | None = exc
+    stack: list[BaseException] = [exc]
     visited: set[int] = set()
     for _ in range(_MAX_EXCEPTION_CHAIN_DEPTH):
-        if current is None or id(current) in visited:
+        if not stack:
             break
+        current = stack.pop(0)
+        if id(current) in visited:
+            continue
         visited.add(id(current))
         if type(current) is FiniteWorkflowError and _is_safe_product_error(current):
             return current
-        cause = current.__cause__
-        current = cause if cause is not None else current.__context__
+        for nested in (
+            current.__cause__,
+            current.__context__,
+            _safe_exception_attr(current, "inner_error"),
+        ):
+            if isinstance(nested, BaseException) and id(nested) not in visited:
+                stack.append(nested)
     return None
+
+
+def _safe_exception_attr(exc: BaseException, name: str) -> BaseException | None:
+    try:
+        value = getattr(exc, name, None)
+    except Exception:
+        return None
+    return value if isinstance(value, BaseException) else None
 
 
 def _is_safe_product_error(exc: FiniteWorkflowError) -> bool:
