@@ -14,7 +14,7 @@
   ],
   "steps": [
     {
-      "type": "livepeer_text_completion@v1",
+      "type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
       "name": "completion",
       "prompt": "$inputs.prompt",
       "provider": "$inputs.provider",

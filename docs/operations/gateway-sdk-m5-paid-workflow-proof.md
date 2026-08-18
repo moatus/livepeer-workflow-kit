@@ -10,7 +10,6 @@ current public product command is:
 ```bash
 python3.12 -m livepeer_roboflow run --workflow workflow.json \
   --input prompt='"Reply with OK."' \
-  --input provider='"gateway_sdk"' \
   --provider gateway_sdk --max-price-wei 1000000000000000 \
   --timeout-seconds 5 --json
 ```

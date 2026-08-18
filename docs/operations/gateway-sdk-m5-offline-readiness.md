@@ -30,7 +30,7 @@ It then required a separately confirmed native ceiling:
 
 ```text
 livepeer-roboflow run --workflow <WORKFLOW_JSON> \
-  --input prompt=<TYPED_JSON_STRING> --input provider='"gateway_sdk"' \
+  --input prompt=<TYPED_JSON_STRING> \
   --provider gateway_sdk --max-cost-usd 0.01 \
   --max-price-wei <USER_CONFIRMED_POSITIVE_INTEGER> \
   --timeout-seconds <EXPLICIT_DECIMAL_IN_0_TO_30> \

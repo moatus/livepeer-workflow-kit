@@ -1,8 +1,8 @@
-"""The M5 bounded one-block text-completion canary executor.
+"""Legacy bounded text-completion helpers.
 
-The workflow boundary uses stock Roboflow ``ExecutionEngine`` public APIs, but
-this executor deliberately admits only ``livepeer_text_completion@v1``. General
-arbitrary Roboflow composition is a later roadmap decision.
+The public ``run --workflow`` command uses the generic Roboflow executor. This
+module remains for historical direct helpers while convergence removes the
+old one-block execution path.
 """
 
 from __future__ import annotations
@@ -58,7 +58,6 @@ GATEWAY_ROUTE_DISCOVERY_FAILURE_SCHEMA_VERSION = (
 )
 GATEWAY_ROUTE_DISCOVERY_PRODUCER = "livepeer.cli.v1 doctor gateway_sdk"
 GATEWAY_M5_REVIEWED_APPLICATION = "vllm/qwen3-coder-30b"
-M4_ADMITTED_BLOCK_TYPES = frozenset({TEXT_COMPLETION_BLOCK_TYPE})
 PRODUCTION_PROVIDERS = frozenset({ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER})
 SUPPORTED_PROVIDERS = frozenset((*PRODUCTION_PROVIDERS, RUNNER_PROVIDER))
 
@@ -887,28 +886,15 @@ def validate_finite_workflow(
         workflow, require_stock_parser=require_stock_parser
     )
 
-    declarations = workflow.get("inputs", [])
-    declared_profile = {
-        str(item.get("name")): str(item.get("type"))
-        for item in declarations
-        if isinstance(item, Mapping)
-    }
-    if declared_profile != {
-        "prompt": "WorkflowParameter",
-        "provider": "WorkflowParameter",
-    } or len(declarations) != 2:
-        raise FiniteWorkflowError(
-            "workflow_input_profile_not_admitted",
-            "M4 text completion requires exactly prompt and provider WorkflowParameter inputs",
-        )
-
     steps = workflow.get("steps", [])
-    if len(steps) != 1 or steps[0].get("type") != TEXT_COMPLETION_BLOCK_TYPE:
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or not steps:
         raise FiniteWorkflowError(
-            "workflow_profile_not_admitted",
-            "M4 finite execution admits exactly one livepeer_text_completion@v1 step",
+            "workflow_step_invalid",
+            "finite text execution requires at least one workflow step",
         )
     step = steps[0]
+    if not isinstance(step, Mapping):
+        raise FiniteWorkflowError("workflow_step_invalid", "workflow step must be an object")
     unknown = sorted(str(key) for key in step if key not in _TEXT_STEP_FIELDS)
     if unknown:
         raise FiniteWorkflowError(
@@ -1320,7 +1306,7 @@ def _is_safe_product_error(exc: FiniteWorkflowError) -> bool:
         or _SECRET_VALUE.search(exc.summary)
     ):
         return False
-    if not isinstance(exc.safe_result, Mapping) or not exc.safe_result:
+    if not isinstance(exc.safe_result, Mapping):
         return False
     if not set(exc.safe_result).issubset(
         {"gateway_route_discovery_failure", "gateway_execution_failure", "cost"}
@@ -1542,6 +1528,9 @@ def validate_installed_stock_graph(workflow: Mapping[str, Any]) -> None:
 
 
 def _stable_stock_graph_error(exc: Exception) -> FiniteWorkflowError:
+    nested_product_error = _nested_safe_product_error(exc)
+    if nested_product_error is not None:
+        return nested_product_error
     text = str(exc).casefold()
     if "cycle" in text or "cyclic" in text:
         return FiniteWorkflowError(

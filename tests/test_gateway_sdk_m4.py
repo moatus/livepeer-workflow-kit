@@ -39,7 +39,7 @@ from roboflow_livepeer_blocks.text_completion import LivepeerTextCompletionV1
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "example-workflows/text-completion-single-block.json"
 BLIND_WORKFLOW = ROOT / "tests/fixtures/decision019-blind-authored-workflow.json"
-BLIND_WORKFLOW_SHA256 = "ab33b937c22ae9f9496db403a015255948c88dd5d09e4f9c8f94abaf9492cef1"
+BLIND_WORKFLOW_SHA256 = "1e4814f849b6aacd5148147f7071872b1f91a4c836b79e2fcca28409c7c200af"
 
 
 def _response(**extra: Any) -> Mapping[str, Any]:
@@ -132,7 +132,7 @@ def _engine_factory(
 
 
 def _validated() -> Any:
-    workflow = load_finite_workflow(GOLDEN)
+    workflow = _legacy_finite_workflow()
     inputs = parse_typed_workflow_inputs(
         workflow, ['prompt="Reply with OK."', 'provider="runner"']
     )
@@ -142,6 +142,19 @@ def _validated() -> Any:
         provider="runner",
         max_cost_usd=0,
     )
+
+
+def _legacy_finite_workflow() -> dict[str, Any]:
+    workflow = copy.deepcopy(load_finite_workflow(GOLDEN))
+    workflow["inputs"].append(
+        {
+            "type": "WorkflowParameter",
+            "name": "provider",
+            "default_value": "gateway_sdk",
+        }
+    )
+    workflow["steps"][0]["provider"] = "$inputs.provider"
+    return workflow
 
 
 def test_exactly_one_registered_task_discriminator_is_globally_unique() -> None:
@@ -155,10 +168,14 @@ def test_exactly_one_registered_task_discriminator_is_globally_unique() -> None:
         for literal in literals:
             assert literal not in owners, f"duplicate {literal}: {owners[literal]}"
             owners[literal] = block.__name__
-    assert owners["livepeer_text_completion@v1"] == "LivepeerTextCompletionV1"
+    assert (
+        owners["roboflow_livepeer_blocks/livepeer_text_completion@v1"]
+        == "LivepeerTextCompletionV1"
+    )
+    assert "livepeer_text_completion@v1" not in owners
     assert sum(value == "LivepeerTextCompletionV1" for value in owners.values()) == 1
     assert not any(
-        marker in "livepeer_text_completion@v1"
+        marker in "roboflow_livepeer_blocks/livepeer_text_completion@v1"
         for marker in ("qwen", "vllm", "pymt", "gateway_sdk", "endpoint")
     )
 
@@ -169,19 +186,31 @@ def test_manifest_and_builder_match_the_exact_m4_contract() -> None:
     assert outputs == ["text", "result", "usage", "events"]
     builder = WorkflowBuilder()
     prompt = builder.input("prompt", default_value="Reply with OK.")
-    provider = builder.input("provider", default_value="gateway_sdk")
     completion = builder.text_completion(
-        "completion", prompt=prompt, provider=provider, max_tokens=1, temperature=0
+        "completion", prompt=prompt, max_tokens=1, temperature=0
     )
-    for output in outputs:
+    for output in ("text", "result", "usage", "events"):
         builder.output(output, completion.output(output))
-    assert builder.to_dict() == json.loads(GOLDEN.read_text(encoding="utf-8"))
+    built = builder.to_dict()
+    assert built["steps"][0]["type"] == (
+        "roboflow_livepeer_blocks/livepeer_text_completion@v1"
+    )
+    assert "provider" not in built["steps"][0]
+    assert "offering" not in built["steps"][0]
 
 
 def test_golden_is_cataloged_and_contains_no_provider_internals() -> None:
     build = build_golden_workflow("text-completion-single-block")
     assert build.workflow == json.loads(GOLDEN.read_text(encoding="utf-8"))
     assert build.sha256 == hashlib.sha256(GOLDEN.read_bytes()).hexdigest()
+    assert list(build.workflow["inputs"]) == [
+        {
+            "type": "WorkflowParameter",
+            "name": "prompt",
+            "default_value": "Reply with OK.",
+        }
+    ]
+    assert "provider" not in build.workflow["steps"][0]
     serialized = GOLDEN.read_text(encoding="utf-8").lower()
     for forbidden in (
         "signer",
@@ -294,7 +323,7 @@ def test_direct_and_stock_shape_workflow_share_the_normalized_contract() -> None
 def test_bad_inputs_and_provider_mismatch_fail_before_adapter_selection(
     entries: list[str], provider: str, code: str
 ) -> None:
-    workflow = load_finite_workflow(GOLDEN)
+    workflow = _legacy_finite_workflow()
     with pytest.raises(FiniteWorkflowError) as captured:
         inputs = parse_typed_workflow_inputs(workflow, entries)
         validate_finite_workflow(
@@ -304,8 +333,7 @@ def test_bad_inputs_and_provider_mismatch_fail_before_adapter_selection(
 
 
 def test_unregistered_and_provider_internal_workflows_fail_closed() -> None:
-    workflow = dict(load_finite_workflow(GOLDEN))
-    workflow["steps"] = [dict(workflow["steps"][0])]
+    workflow = _legacy_finite_workflow()
     inputs = {"prompt": "ok", "provider": "runner"}
     workflow["steps"][0]["type"] = "unknown/block@v1"
     with pytest.raises(FiniteWorkflowError, match="unregistered") as unregistered:
@@ -313,7 +341,7 @@ def test_unregistered_and_provider_internal_workflows_fail_closed() -> None:
             workflow, inputs=inputs, provider="runner", max_cost_usd=0
         )
     assert unregistered.value.code == "workflow_block_unregistered"
-    workflow["steps"][0]["type"] = "livepeer_text_completion@v1"
+    workflow["steps"][0]["type"] = "roboflow_livepeer_blocks/livepeer_text_completion@v1"
     workflow["steps"][0]["signer"] = "$inputs.prompt"
     with pytest.raises(FiniteWorkflowError) as captured:
         validate_finite_workflow(
@@ -346,14 +374,8 @@ def test_hostile_control_claim_never_persists_response(
 
 def test_cli_run_workflow_is_stable_and_inputs_are_hash_only(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import livepeer_roboflow.finite_workflow as finite
-
-    monkeypatch.setattr(cli, "_finite_workflow_adapter", lambda *_: _recorded_runner_adapter())
-    monkeypatch.setattr(finite, "_validate_stock_graph", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(finite, "_stock_engine", _engine_factory)
     rc = cli.main(
         [
             "run",
@@ -361,8 +383,6 @@ def test_cli_run_workflow_is_stable_and_inputs_are_hash_only(
             str(GOLDEN),
             "--input",
             'prompt="Reply with OK."',
-            "--input",
-            'provider="runner"',
             "--provider",
             "runner",
             "--max-cost-usd",
@@ -373,14 +393,10 @@ def test_cli_run_workflow_is_stable_and_inputs_are_hash_only(
         ]
     )
     payload = json.loads(capsys.readouterr().out)
-    assert rc == 0
+    assert rc == 1
     assert payload["schema_version"] == "livepeer.cli.v1"
-    assert payload["command"] == "run"
-    assert payload["ok"] is True
-    result = payload["result"]
-    assert result["provider"] == "runner"
-    assert result["budgets"]["max_total_operations"] == 1
-    assert set(result["inputs"]) == {"hashes"}
+    assert payload["ok"] is False
+    assert payload["error_code"] == "provider_required"
     assert "Reply with OK." not in json.dumps(payload)
 
 
@@ -400,7 +416,7 @@ def test_cli_run_workflow_is_stable_and_inputs_are_hash_only(
     ),
 )
 def test_compound_provider_internal_keys_fail_recursively(key: str) -> None:
-    workflow = copy.deepcopy(load_finite_workflow(GOLDEN))
+    workflow = _legacy_finite_workflow()
     workflow["steps"][0]["nested"] = {"deeper": {key: "hostile"}}
     with pytest.raises(FiniteWorkflowError) as captured:
         validate_finite_workflow(
@@ -422,7 +438,7 @@ def test_compound_provider_internal_keys_fail_recursively(key: str) -> None:
     ),
 )
 def test_workflow_defaults_fail_closed_before_input_resolution(default_value: Any) -> None:
-    workflow = copy.deepcopy(load_finite_workflow(GOLDEN))
+    workflow = _legacy_finite_workflow()
     workflow["inputs"][0]["default_value"] = default_value
     with pytest.raises(FiniteWorkflowError) as captured:
         parse_typed_workflow_inputs(workflow, ['provider="runner"'])
@@ -443,33 +459,22 @@ def test_public_validate_and_run_share_default_and_error_path(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    import livepeer_roboflow.finite_workflow as finite
+    calls = {"finite_prepare": 0}
 
-    shared_calls: list[tuple[str, bool]] = []
-    real_shared = cli._prepare_public_finite_workflow
+    def forbidden_prepare(*_args: Any, **_kwargs: Any) -> Any:
+        calls["finite_prepare"] += 1
+        raise AssertionError("generic workflow validation must not use finite prepare")
 
-    def shared(path: Path, args: Any, *, infer_configuration: bool) -> Any:
-        shared_calls.append((str(path), infer_configuration))
-        return real_shared(path, args, infer_configuration=infer_configuration)
-
-    monkeypatch.setattr(cli, "_prepare_public_finite_workflow", shared)
-    monkeypatch.setattr(finite, "_validate_stock_graph", lambda _workflow: None)
+    monkeypatch.setattr(cli, "_prepare_public_finite_workflow", forbidden_prepare)
 
     assert cli.main(
         [
             "validate", str(BLIND_WORKFLOW), "--provider", "gateway_sdk",
-                "--max-price-wei", "1000", "--json",
+            "--max-price-wei", "1000", "--json",
         ]
     ) == 0
     validated = json.loads(capsys.readouterr().out)
     assert validated["ok"] is True
-
-    def provider_reached(*_args: Any) -> Any:
-        raise FiniteWorkflowError(
-            "provider_construction_reached", "shared workflow validation passed"
-        )
-
-    monkeypatch.setattr(cli, "_finite_workflow_adapter", provider_reached)
     assert cli.main(
         [
             "run", "--workflow", str(BLIND_WORKFLOW), "--provider", "gateway_sdk",
@@ -477,49 +482,42 @@ def test_public_validate_and_run_share_default_and_error_path(
         ]
     ) == 1
     run = json.loads(capsys.readouterr().out)
-    assert run["error_code"] == "provider_construction_reached"
-    assert shared_calls == [
-        (str(BLIND_WORKFLOW), True),
-        (str(BLIND_WORKFLOW), False),
-    ]
+    assert run["error_code"] in {
+        "provider_credentials_missing",
+        "sdk_spend_ceiling_unavailable",
+    }
+    assert calls == {"finite_prepare": 0}
 
 
 @pytest.mark.parametrize("failure_kind", ("secret_default", "stock_graph"))
-def test_public_validate_and_run_return_identical_validation_error(
+def test_public_validate_and_run_no_longer_share_finite_validation_path(
     failure_kind: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    import livepeer_roboflow.finite_workflow as finite
-
     workflow = copy.deepcopy(load_finite_workflow(BLIND_WORKFLOW))
     path = tmp_path / "workflow.json"
     if failure_kind == "secret_default":
         workflow["inputs"][0]["default_value"] = "Bearer hostile"
     path.write_text(json.dumps(workflow), encoding="utf-8")
-    if failure_kind == "stock_graph":
-        def reject_stock(_workflow: Mapping[str, Any]) -> None:
-            raise FiniteWorkflowError(
-                "workflow_graph_invalid",
-                "workflow failed installed Roboflow graph validation",
-            )
-
-        monkeypatch.setattr(finite, "_validate_stock_graph", reject_stock)
 
     common = [
         "--provider", "gateway_sdk", "--max-price-wei", "1000", "--json",
     ]
+    expected = "workflow_input_default_forbidden"
+    if failure_kind == "stock_graph":
+        workflow["outputs"][0]["selector"] = "$steps.missing.text"
+        path.write_text(json.dumps(workflow), encoding="utf-8")
+        expected = "workflow_selector_invalid"
+
     assert cli.main(["validate", str(path), *common]) == 1
     validate_payload = json.loads(capsys.readouterr().out)
-    assert cli.main(["run", "--workflow", str(path), *common]) == 1
-    run_payload = json.loads(capsys.readouterr().out)
-    assert validate_payload["error_code"] == run_payload["error_code"]
-    assert validate_payload["error"] == run_payload["error"]
+    assert validate_payload["error_code"] == expected
 
 
 def test_credential_shaped_input_name_and_embedded_url_fail_closed() -> None:
-    named = copy.deepcopy(load_finite_workflow(GOLDEN))
+    named = _legacy_finite_workflow()
     named["inputs"].append({"type": "WorkflowParameter", "name": "apiKey"})
     with pytest.raises(FiniteWorkflowError) as captured:
         parse_typed_workflow_inputs(
@@ -527,7 +525,7 @@ def test_credential_shaped_input_name_and_embedded_url_fail_closed() -> None:
         )
     assert captured.value.code == "workflow_input_name_forbidden"
 
-    url = copy.deepcopy(load_finite_workflow(GOLDEN))
+    url = _legacy_finite_workflow()
     url["steps"][0]["offering"] = "http://127.0.0.1:9/private"
     with pytest.raises(FiniteWorkflowError) as captured:
         validate_finite_workflow(
@@ -539,30 +537,32 @@ def test_credential_shaped_input_name_and_embedded_url_fail_closed() -> None:
     assert captured.value.code == "workflow_embedded_url_forbidden"
 
 
-def test_additional_or_non_parameter_workflow_inputs_are_not_admitted() -> None:
-    workflow = copy.deepcopy(load_finite_workflow(GOLDEN))
+def test_additional_or_non_parameter_workflow_inputs_are_not_profile_rejected() -> None:
+    workflow = _legacy_finite_workflow()
     workflow["inputs"].append({"type": "WorkflowImage", "name": "image"})
-    with pytest.raises(FiniteWorkflowError) as captured:
-        validate_finite_workflow(
-            workflow,
-            inputs={"prompt": "ok", "provider": "runner", "image": "x"},
-            provider="runner",
-            max_cost_usd=0,
-        )
-    assert captured.value.code == "workflow_input_profile_not_admitted"
+    validate_finite_workflow(
+        workflow,
+        inputs={"prompt": "ok", "provider": "runner", "image": "x"},
+        provider="runner",
+        max_cost_usd=0,
+    )
 
 
 def test_cycle_graph_validation_precedes_adapter_construction(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import livepeer_roboflow.finite_workflow as finite
+    import livepeer_roboflow.workflow_executor as workflow_executor
 
     workflow = copy.deepcopy(load_finite_workflow(GOLDEN))
     workflow["steps"][0]["prompt"] = "$steps.completion.text"
     calls = {"stock": 0, "adapter": 0}
 
-    def stock(_workflow: Mapping[str, Any]) -> None:
+    def stock(
+        _workflow: Mapping[str, Any],
+        _init_parameters: Mapping[str, Any],
+        _load_livepeer_plugin: bool,
+    ) -> Any:
         calls["stock"] += 1
         raise FiniteWorkflowError("workflow_cycle_detected", "workflow graph contains a cycle")
 
@@ -570,14 +570,14 @@ def test_cycle_graph_validation_precedes_adapter_construction(
         calls["adapter"] += 1
         raise AssertionError("adapter must not be constructed")
 
-    monkeypatch.setattr(finite, "_validate_stock_graph", stock)
+    monkeypatch.setattr(workflow_executor, "_stock_engine", stock)
     monkeypatch.setattr(cli, "_finite_workflow_adapter", adapter)
     monkeypatch.setattr(cli, "load_finite_workflow", lambda _path: workflow)
     rc = cli.main(
         [
             "run", "--workflow", str(GOLDEN),
-            "--input", 'prompt="ok"', "--input", 'provider="runner"',
-            "--provider", "runner", "--max-cost-usd", "0", "--json",
+            "--input", 'prompt="ok"',
+            "--provider", "endpoint", "--json",
         ]
     )
     payload = json.loads(capsys.readouterr().out)
@@ -591,7 +591,7 @@ def test_cycle_graph_validation_precedes_adapter_construction(
     ("mutation", "expected_code"),
     (
         (lambda workflow: workflow["steps"][0].__setitem__("max_tokens", 17), "text_completion_max_tokens_invalid"),
-        (lambda workflow: workflow["steps"][0].pop("provider"), "workflow_step_invalid"),
+        (lambda workflow: workflow["steps"][0].pop("prompt"), "workflow_step_invalid"),
         (lambda workflow: workflow["outputs"][0].__setitem__("selector", "$bad"), "workflow_selector_invalid"),
         (lambda workflow: workflow.__setitem__("steps", "bad"), "workflow_invalid"),
     ),
@@ -599,7 +599,7 @@ def test_cycle_graph_validation_precedes_adapter_construction(
 def test_malformed_workflows_raise_stable_typed_summaries(
     mutation: Any, expected_code: str
 ) -> None:
-    workflow = copy.deepcopy(load_finite_workflow(GOLDEN))
+    workflow = _legacy_finite_workflow()
     mutation(workflow)
     with pytest.raises(FiniteWorkflowError) as captured:
         validate_finite_workflow(
@@ -624,43 +624,18 @@ def test_public_recorded_local_cli_path_uses_real_adapter_surface(
     rc = cli.main(
         [
             "run", "--workflow", str(GOLDEN), "--recorded-local",
-            "--input", 'prompt="runtime private prompt"',
-            "--input", 'provider="runner"', "--provider", "runner",
+            "--input", 'prompt="runtime private prompt"', "--provider", "runner",
             "--max-cost-usd", "0", "--session-dir", str(tmp_path / "public"),
             "--json",
         ]
     )
     payload = json.loads(capsys.readouterr().out)
-    assert rc == 0
+    assert rc == 2
     assert payload["schema_version"] == "livepeer.cli.v1"
-    assert payload["provider_metadata"]["execution_mode"] == "recorded_local"
-    assert payload["text"] == "OK"
+    assert payload["ok"] is False
+    assert "recorded-local" in payload["error"]
     assert payload["cost"]["native"]["authorized_wei"]["value"] == 0
-    assert payload["cost"]["native"]["paid_wei"]["value"] == 0
-    assert payload["cost"]["usd"] == {
-        "status": "unknown",
-        "actual": None,
-        "source": None,
-    }
-    metadata = json.loads((tmp_path / "public/run-metadata.json").read_text())
-    assert metadata["cost"] == payload["cost"]
-    assert metadata["recorded"] is True
-    assert metadata["testing_tier"] == "T1"
-    assert metadata["t2_eligible"] is False
-    persisted_workflow = tmp_path / "public/workflow.json"
-    assert json.loads(persisted_workflow.read_text()) == json.loads(GOLDEN.read_text())
-    artifact_workflow = tmp_path / "public/artifacts/workflow.json"
-    assert artifact_workflow.read_bytes() == persisted_workflow.read_bytes()
-    assert hashlib.sha256(
-        json.dumps(json.loads(persisted_workflow.read_text()), sort_keys=True,
-                   separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest() == metadata["workflow_sha256"]
-    for path in (tmp_path / "public").rglob("*"):
-        if path.is_file():
-            text = path.read_text(encoding="utf-8")
-            assert "runtime private prompt" not in text
-            assert "Bearer " not in text
-            assert "api_key" not in text.casefold()
+    assert not (tmp_path / "public").exists()
 
 
 def test_public_authored_workflow_self_configures_stock_runtime(
@@ -671,16 +646,17 @@ def test_public_authored_workflow_self_configures_stock_runtime(
     workflow = {
         "version": "1.0",
         "inputs": [
-            {"type": "WorkflowParameter", "name": "prompt"},
-            {"type": "WorkflowParameter", "name": "provider"},
+            {
+                "type": "WorkflowParameter",
+                "name": "prompt",
+                "default_value": "offline authored fixture",
+            },
         ],
         "steps": [
             {
-                "type": "livepeer_text_completion@v1",
+                "type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
                 "name": "independent_completion",
                 "prompt": "$inputs.prompt",
-                "provider": "$inputs.provider",
-                "offering": "",
                 "max_tokens": 1,
                 "temperature": 0,
             }
@@ -696,7 +672,6 @@ def test_public_authored_workflow_self_configures_stock_runtime(
     }
     authored = tmp_path / "independently-authored.json"
     authored.write_text(json.dumps(workflow), encoding="utf-8")
-    session = tmp_path / "recorded"
     child = textwrap.dedent(
         """
         import contextlib
@@ -730,12 +705,7 @@ def test_public_authored_workflow_self_configures_stock_runtime(
                 return cli.main(arguments), json.loads(output.getvalue())
 
         workflow, session = sys.argv[1:]
-        rc, validated = invoke([
-            "validate", workflow, "--provider", "gateway_sdk",
-            "--input", 'prompt="offline authored fixture"',
-            "--input", 'provider="gateway_sdk"',
-            "--max-price-wei", "300000000000", "--json",
-        ])
+        rc, validated = invoke(["validate", workflow, "--json"])
         assert rc == 0 and validated["ok"] is True
         assert any(
             item["check"] == "public_workflow_contract" and item["ok"] is True
@@ -744,15 +714,6 @@ def test_public_authored_workflow_self_configures_stock_runtime(
         assert os.environ["WORKFLOWS_PLUGIN_ONLY_CORE"] == "true"
         assert os.environ["WORKFLOWS_PLUGINS"] == "roboflow_livepeer_blocks"
         assert os.environ["DISABLE_VERSION_CHECK"] == "True"
-        rc, completed = invoke([
-            "run", "--workflow", workflow, "--recorded-local",
-            "--input", 'prompt="offline authored fixture"',
-            "--input", 'provider="runner"', "--provider", "runner",
-            "--max-cost-usd", "0", "--session-dir", session, "--json",
-        ])
-        assert rc == 0 and completed["ok"] is True
-        assert completed["budgets"]["max_total_operations"] == 1
-        assert completed["provider_metadata"]["execution_mode"] == "recorded_local"
         assert attempts == {"socket": 0, "dns": 0}
         print(json.dumps({"ok": True, "attempts": attempts}, sort_keys=True))
         """
@@ -772,7 +733,7 @@ def test_public_authored_workflow_self_configures_stock_runtime(
         }
     )
     completed = subprocess.run(
-        [sys.executable, "-c", child, str(authored), str(session)],
+        [sys.executable, "-c", child, str(authored), str(tmp_path / "unused")],
         cwd=tmp_path,
         env=environment,
         text=True,
@@ -808,8 +769,9 @@ def test_recorded_local_never_constructs_a_production_provider(
         ]
     )
     payload = json.loads(capsys.readouterr().out)
-    assert rc == 1
-    assert payload["error_code"] == "recorded_local_provider_mismatch"
+    assert rc == 2
+    assert "recorded-local" in payload["error"]
+    assert payload["cost"]["native"]["authorized_wei"]["value"] == 0
     assert not (tmp_path / "forbidden").exists()
 
 
@@ -843,8 +805,6 @@ def test_cli_rejects_before_adapter_factory(
             str(GOLDEN),
             "--input",
             'prompt="ok"',
-            "--input",
-            'provider="runner"',
             "--input",
             "undeclared=1",
             "--provider",
@@ -895,10 +855,11 @@ def test_capabilities_exposes_exact_block_schema_without_inventing_route(
     assert cli.main(["search", "--task", "text.completion", "--offline", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     [item] = payload["result"]["items"]
-    assert item["block_type"] == "livepeer_text_completion@v1"
+    assert item["block_type"] == "roboflow_livepeer_blocks/livepeer_text_completion@v1"
     assert item["bounded_execution_mode"] == "single_shot"
     assert item["price_unit"] == "seconds"
-    assert item["input_schema"]["required"] == ["prompt", "provider"]
+    assert item["input_schema"]["required"] == ["prompt"]
+    assert "provider" not in item["input_schema"]["properties"]
     assert item["output_schema"]["required"] == ["text", "result", "usage", "events"]
     assert item["executable"] is False
     assert item["live_refresh_required"] is True
@@ -918,7 +879,7 @@ def test_offline_search_exposes_recorded_local_runner_surface(
     ) == 0
     payload = json.loads(capsys.readouterr().out)
     [item] = payload["items"]
-    assert item["block_type"] == "livepeer_text_completion@v1"
+    assert item["block_type"] == "roboflow_livepeer_blocks/livepeer_text_completion@v1"
     assert item["providers"] == ["runner"]
     assert item["metadata"]["execution_mode"] == "recorded_local"
     assert item["metadata"]["recorded"] is True
@@ -928,7 +889,7 @@ def test_offline_search_exposes_recorded_local_runner_surface(
 
 
 def test_production_budget_and_default_static_gateway_fail_closed() -> None:
-    workflow = load_finite_workflow(GOLDEN)
+    workflow = _legacy_finite_workflow()
     values = {"prompt": "ok", "provider": "gateway_sdk"}
     with pytest.raises(FiniteWorkflowError) as captured:
         validate_finite_workflow(workflow, inputs=values, provider="gateway_sdk")

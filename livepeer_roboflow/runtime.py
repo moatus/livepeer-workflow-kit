@@ -417,6 +417,9 @@ class _GatewaySDKTextClient:
                 "provider_credentials_missing",
                 f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
             )
+        # Phase 4/6 debt: this consolidated driver/runtime path must stay
+        # fail-closed until the official SDK exposes an exact safe spend
+        # primitive for single-shot application calls.
         raise FiniteWorkflowError(
             "sdk_spend_ceiling_unavailable",
             "gateway_sdk text completion cannot prove exact spend bounds in this runtime",
@@ -678,15 +681,10 @@ def create_livepeer_runtime(
     max_price_wei: str | int | None,
     timeout_seconds: str | int | None,
 ) -> LivepeerRuntime:
-    selected = str(provider or "").strip()
-    if selected not in {ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER}:
-        raise FiniteWorkflowError(
-            "provider_required",
-            "Livepeer workflows require --provider endpoint or --provider gateway_sdk",
-        )
-    native_budget = None
-    if selected == GATEWAY_SDK_PROVIDER:
-        native_budget = _parse_positive_wei(max_price_wei)
+    selected, native_budget = validate_livepeer_runtime_options(
+        provider=provider,
+        max_price_wei=max_price_wei,
+    )
     deadline = time.monotonic() + _parse_timeout_seconds(timeout_seconds)
     return LivepeerRuntime(
         provider=selected,  # type: ignore[arg-type]
@@ -696,6 +694,25 @@ def create_livepeer_runtime(
             max_price_wei=native_budget,
         ),
     )
+
+
+def validate_livepeer_runtime_options(
+    *,
+    provider: str | None,
+    max_price_wei: str | int | None,
+) -> tuple[str, int | None]:
+    """Validate run-wide provider and spend options without starting the deadline."""
+
+    selected = str(provider or "").strip()
+    if selected not in {ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER}:
+        raise FiniteWorkflowError(
+            "provider_required",
+            "Livepeer workflows require --provider endpoint or --provider gateway_sdk",
+        )
+    native_budget = None
+    if selected == GATEWAY_SDK_PROVIDER:
+        native_budget = _parse_positive_wei(max_price_wei)
+    return selected, native_budget
 
 
 def run_async_sync(awaitable: Any) -> Any:
@@ -794,9 +811,10 @@ def _parse_timeout_seconds(value: str | int | None) -> float:
         raise FiniteWorkflowError(
             "gateway_timeout_invalid", "--timeout-seconds must be a positive decimal"
         ) from exc
-    if not parsed.is_finite() or parsed <= 0:
+    if not parsed.is_finite() or parsed <= 0 or parsed > Decimal("3600"):
         raise FiniteWorkflowError(
-            "gateway_timeout_invalid", "--timeout-seconds must be a positive decimal"
+            "gateway_timeout_invalid",
+            "--timeout-seconds must be a decimal in (0, 3600]",
         )
     return float(parsed)
 
@@ -935,5 +953,6 @@ __all__ = [
     "RunLimits",
     "close_runtime_sync",
     "create_livepeer_runtime",
+    "validate_livepeer_runtime_options",
     "run_async_sync",
 ]

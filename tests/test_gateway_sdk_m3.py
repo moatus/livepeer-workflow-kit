@@ -1393,4 +1393,8 @@ def test_m3_reserved_discriminator_is_the_registered_m4_task_block() -> None:
     for block in load_blocks():
         annotation = block.get_manifest().model_fields["type"].annotation
         block_types.extend(value for value in get_args(annotation) if isinstance(value, str))
+    assert (
+        TEXT_COMPLETION_BLOCK_DISCRIMINATOR
+        == "roboflow_livepeer_blocks/livepeer_text_completion@v1"
+    )
     assert block_types.count(TEXT_COMPLETION_BLOCK_DISCRIMINATOR) == 1

@@ -11,7 +11,7 @@ The kit is designed to be self-owned: it can run from your machine, while GPU-he
 ## Current M5 Gateway canary
 
 The supported public Gateway executor is intentionally narrow: one bounded
-`livepeer_text_completion@v1` block, not arbitrary Roboflow composition. The
+`roboflow_livepeer_blocks/livepeer_text_completion@v1` block, not arbitrary Roboflow composition. The
 supported clean host prerequisite is Python 3.12 with `pip`; no `venv`,
 `ensurepip`, or `python3.12-venv` package is required. The user-scoped install
 below works verbatim on the supported host and installs stock Roboflow
@@ -28,13 +28,7 @@ cp "$(python3.12 -c 'import site; print(site.USER_BASE)')/share/livepeer-agent-m
 python3.12 -m livepeer_roboflow build text-completion-single-block --output workflow.json --json > build-result.json
 python3.12 -m livepeer_roboflow validate workflow.json \
   --input prompt='"Reply with OK."' \
-  --input provider='"runner"' \
-  --provider runner --max-cost-usd 0 --json > validate-result.json
-python3.12 -m livepeer_roboflow run --workflow workflow.json \
-  --input prompt='"Reply with OK."' \
-  --input provider='"runner"' \
-  --provider runner --max-cost-usd 0 --recorded-local \
-  --json > recorded-result.json
+  --json > validate-result.json
 ```
 <!-- decision020-clean-install-end -->
 
@@ -45,7 +39,6 @@ explicit environment values. Then run the one current production command:
 ```bash
 python3.12 -m livepeer_roboflow run --workflow workflow.json \
   --input prompt='"Reply with OK."' \
-  --input provider='"gateway_sdk"' \
   --provider gateway_sdk --max-price-wei 1000000000000000 \
   --timeout-seconds 5 --json
 ```
@@ -94,7 +87,7 @@ unknown unless an authenticated PymtHouse usage result supplies it.
 - No Phase 5 MCP trigger was found. The skill plus stable JSON CLI remains the
   agent API, and MCP stays deferred.
 - Gateway SDK Primary M5 exposes exactly one provider-neutral
-  `livepeer_text_completion@v1` block and the
+  `roboflow_livepeer_blocks/livepeer_text_completion@v1` block and the
   `text-completion-single-block` golden. `run --workflow` accepts only declared
   typed JSON inputs and an explicit provider; it
   validates against installed stock Roboflow before provider construction and

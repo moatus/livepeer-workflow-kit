@@ -5,9 +5,9 @@
       "id": "text-completion-single-block",
       "version": "1.0.0",
       "title": "Bounded Livepeer Text Completion",
-      "description": "One portable task-named Livepeer text completion block with explicit provider input, one-operation bounds, normalized result, usage, and events.",
+      "description": "One portable task-named Livepeer text completion block with provider-neutral inputs, one-operation bounds, normalized result, usage, and events.",
       "workflow_path": "example-workflows/text-completion-single-block.json",
-      "sha256": "ab33b937c22ae9f9496db403a015255948c88dd5d09e4f9c8f94abaf9492cef1",
+      "sha256": "4a821f7f8ec48353a497a237630f7851a3e1246cd94472620b1243713d5fc7f5",
       "audiences": [
         "example",
         "community"
@@ -34,7 +34,7 @@
         "steps": {
           "completion": {
             "role": "text.completion",
-            "source": "livepeer_text_completion@v1",
+            "source": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
             "capability_manifest": "capability-manifests/gateway-sdk-text-completion.json"
           }
         }

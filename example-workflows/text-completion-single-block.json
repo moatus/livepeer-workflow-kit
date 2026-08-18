@@ -5,19 +5,13 @@
       "type": "WorkflowParameter",
       "name": "prompt",
       "default_value": "Reply with OK."
-    },
-    {
-      "type": "WorkflowParameter",
-      "name": "provider",
-      "default_value": "gateway_sdk"
     }
   ],
   "steps": [
     {
-      "type": "livepeer_text_completion@v1",
+      "type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
       "name": "completion",
       "prompt": "$inputs.prompt",
-      "provider": "$inputs.provider",
       "max_tokens": 1,
       "temperature": 0
     }

@@ -130,7 +130,7 @@ it only through `run --workflow` with repeatable declared
 `--input KEY=JSON_VALUE`, an explicit `--provider`, and
 the provider's cost flag. This executor is the M5 bounded one-block
 text-completion canary, not a general arbitrary-workflow executor. The
-`livepeer_text_completion@v1` block delegates to the
+`roboflow_livepeer_blocks/livepeer_text_completion@v1` block delegates to the
 capability adapter; never add SDK, signer, payment, discovery, reservation, or
 session nodes to the graph. Gateway discovery and selection are owned by the
 single `run --workflow` command, not authored into the graph.

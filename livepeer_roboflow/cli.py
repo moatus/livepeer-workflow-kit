@@ -2563,7 +2563,7 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
         return item
     item.update(
         {
-            "block_type": "livepeer_text_completion@v1",
+            "block_type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
             "bounded_execution_mode": "single_shot",
             "price_unit": item.get("price_unit") or item.get("expected_price_unit"),
             "price_unit_status": (
@@ -2572,13 +2572,9 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
             "input_schema": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["prompt", "provider"],
+                "required": ["prompt"],
                 "properties": {
                     "prompt": {"type": "string", "maxUtf8Bytes": 256},
-                    "provider": {
-                        "type": "string",
-                        "enum": ["endpoint", "gateway_sdk", "runner"],
-                    },
                     "offering": {"type": "string"},
                     "max_tokens": {
                         "type": "integer",
@@ -3560,7 +3556,7 @@ def build_parser() -> argparse.ArgumentParser:
             default=None,
             metavar="DECIMAL",
             help=(
-                "optional bounded gateway_sdk finite-operation timeout in (0, 5] "
+                "optional Livepeer operation timeout in (0, 3600] "
                 "seconds (default: 5)"
             ),
         )

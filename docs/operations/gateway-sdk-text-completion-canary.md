@@ -6,7 +6,7 @@
 
 M3 exposes one provider-neutral direct task: `text.completion`. It is a
 transport/application-profile canary, not media proof and not a Roboflow block.
-The eventual discriminator `livepeer_text_completion@v1` is reserved in
+The eventual discriminator `roboflow_livepeer_blocks/livepeer_text_completion@v1` is reserved in
 capability metadata only; M4 owns its implementation, registration, builder,
 golden workflow, and authored execution path.
 

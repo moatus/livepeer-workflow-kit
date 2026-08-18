@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
+import inspect
 import json
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -19,6 +20,7 @@ from .finite_workflow import (
 from .inference_environment import configure_workflow_only_inference
 from .runtime import close_runtime_sync
 from .runtime import create_livepeer_runtime as _create_livepeer_runtime
+from .runtime import validate_livepeer_runtime_options
 
 LIVEPEER_BLOCK_PREFIXES = (
     "livepeer_",
@@ -35,6 +37,38 @@ class WorkflowRunResult:
     workflow_sha256: str
     inputs_sha256: str
     contains_livepeer_blocks: bool
+
+
+class _DeferredLivepeerRuntime:
+    """Runtime reference injected during stock graph initialization."""
+
+    def __init__(self) -> None:
+        self._runtime: Any = None
+
+    def bind(self, runtime: Any) -> None:
+        if self._runtime is not None:
+            raise RuntimeError("Livepeer runtime was already bound")
+        self._runtime = runtime
+
+    def _require_runtime(self) -> Any:
+        if self._runtime is None:
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Livepeer runtime was not created before block execution",
+            )
+        return self._runtime
+
+    async def execute(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._require_runtime().execute(*args, **kwargs)
+
+    async def aclose(self) -> None:
+        runtime = self._runtime
+        if runtime is not None:
+            closer = getattr(runtime, "aclose", None)
+            if callable(closer):
+                result = closer()
+                if inspect.isawaitable(result):
+                    await result
 
 
 def load_workflow_json(path: str | Path) -> Mapping[str, Any]:
@@ -84,16 +118,24 @@ def run_workflow(
     uses_livepeer = workflow_contains_livepeer_block(workflow)
     init_parameters: dict[str, Any] = {}
     runtime: Any = None
+    runtime_ref: _DeferredLivepeerRuntime | None = None
     if uses_livepeer:
-        runtime = create_livepeer_runtime(
+        validate_livepeer_runtime_options(
             provider=provider,
             max_price_wei=max_price_wei,
-            timeout_seconds=timeout_seconds,
         )
-        init_parameters[LIVEPEER_RUNTIME_INIT_PARAMETER] = runtime
+        runtime_ref = _DeferredLivepeerRuntime()
+        init_parameters[LIVEPEER_RUNTIME_INIT_PARAMETER] = runtime_ref
     factory = engine_factory or _stock_engine
     try:
         engine = factory(workflow, init_parameters, load_livepeer_plugin)
+        if uses_livepeer:
+            runtime = create_livepeer_runtime(
+                provider=provider,
+                max_price_wei=max_price_wei,
+                timeout_seconds=timeout_seconds,
+            )
+            runtime_ref.bind(runtime)  # type: ignore[union-attr]
         raw_outputs = engine.run(runtime_parameters=dict(inputs))
     except FiniteWorkflowError:
         raise
@@ -102,7 +144,9 @@ def run_workflow(
     except BaseException:
         raise
     finally:
-        if runtime is not None:
+        if runtime_ref is not None:
+            close_runtime_sync(runtime_ref)
+        elif runtime is not None:
             close_runtime_sync(runtime)
     outputs = _require_output_sets(redact(raw_outputs))
     return WorkflowRunResult(

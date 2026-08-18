@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ast
 from pathlib import Path
 import inspect
 import time
@@ -204,10 +205,9 @@ def test_gateway_sdk_transports_have_no_task_protocol_or_module_coupling() -> No
         / "adapters.py"
     )
     legacy_source = adapters_path.read_text(encoding="utf-8")
+    legacy_tree = ast.parse(legacy_source, filename=str(adapters_path))
     for token in (
         "_execute_persistent_transcription",
-        "from .text_completion import",
-        "TEXT_COMPLETION_TASK",
         "materialize_pcm16_mono_16khz",
         "stream_transcription_protocol",
         "GATEWAY_AUDIO_APPLICATION",
@@ -216,6 +216,49 @@ def test_gateway_sdk_transports_have_no_task_protocol_or_module_coupling() -> No
         "LivePaymentSession",
     ):
         assert token not in legacy_source
+
+    explicit_text_imports = {
+        alias.name
+        for node in ast.walk(legacy_tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "text_completion"
+        and node.level == 1
+        for alias in node.names
+    }
+    assert {
+        "TEXT_COMPLETION_BLOCK_DISCRIMINATOR",
+        "TEXT_COMPLETION_OPERATION",
+        "TEXT_COMPLETION_REQUEST_PROFILE",
+        "TEXT_COMPLETION_TASK",
+        "TextCompletionApplicationContract",
+        "TextCompletionInputs",
+        "TextCompletionProfileError",
+        "normalize_text_completion_response",
+    } <= explicit_text_imports
+    assert not any(
+        isinstance(node, ast.ImportFrom)
+        and node.level == 1
+        and node.module is None
+        and any(alias.name == "text_completion" for alias in node.names)
+        for node in ast.walk(legacy_tree)
+    )
+    assert '"TEXT" "_COMPLETION' not in legacy_source
+    def constant_text(node: ast.AST) -> str:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return constant_text(node.left) + constant_text(node.right)
+        return ""
+
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "getattr"
+        and len(node.args) >= 2
+        and "TEXT_COMPLETION" in constant_text(node.args[1])
+        for node in ast.walk(legacy_tree)
+    )
+    assert "_gateway_application_payload" in legacy_source
 
 
 def test_official_sdk_object_is_unmodified_after_runtime_client_construction() -> None:

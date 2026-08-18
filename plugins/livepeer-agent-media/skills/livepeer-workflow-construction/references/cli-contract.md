@@ -122,8 +122,8 @@ livepeer-roboflow run-session PACK --source SOURCE --duration SECONDS \
   --provider endpoint --json
 
 livepeer-roboflow run --workflow workflow.json \
-  --input prompt='"Reply with OK."' --input provider='"runner"' \
-  --provider runner --max-cost-usd 0 --recorded-local --json
+  --input prompt='"Reply with OK."' \
+  --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --json
 
 livepeer-roboflow status SESSION [--sessions-root ROOT] --json
 livepeer-roboflow events SESSION [--tail N] --json

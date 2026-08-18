@@ -153,6 +153,40 @@ def test_mixed_stock_graph_runs_with_two_livepeer_blocks_and_selector_propagatio
     ]
 
 
+def test_default_timeout_starts_after_stock_engine_initialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clients: list[EchoTextClient] = []
+
+    def client_factory(*args: Any, **kwargs: Any) -> EchoTextClient:
+        client = EchoTextClient(*args, **kwargs)
+        clients.append(client)
+        return client
+
+    real_stock_engine = workflow_executor._stock_engine
+
+    def slow_stock_engine(
+        workflow: Mapping[str, Any],
+        init_parameters: Mapping[str, Any],
+        load_livepeer_plugin: bool,
+    ) -> Any:
+        time.sleep(5.2)
+        return real_stock_engine(workflow, init_parameters, load_livepeer_plugin)
+
+    monkeypatch.setattr(
+        runtime_module, "_UnconfiguredEndpointTextClient", client_factory
+    )
+    monkeypatch.setattr(workflow_executor, "_stock_engine", slow_stock_engine)
+
+    result = workflow_executor.run_workflow(_mixed_workflow(), provider="endpoint")
+
+    assert result.contains_livepeer_blocks is True
+    assert clients[0].calls
+    assert list(result.outputs) == [
+        {"first": "completion:from-stock", "second": "completion:completion:from-stock"}
+    ]
+
+
 def test_gateway_sdk_without_max_price_fails_before_graph_execution(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

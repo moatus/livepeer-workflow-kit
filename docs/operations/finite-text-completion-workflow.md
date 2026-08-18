@@ -1,7 +1,7 @@
 # Finite Text-Completion Workflow
 
 Milestone M5 exposes the bounded `text.completion` canary as exactly one portable
-Roboflow block: `livepeer_text_completion@v1`. The block owns no provider
+Roboflow block: `roboflow_livepeer_blocks/livepeer_text_completion@v1`. The block owns no provider
 transport. It delegates to the injected `TextCompletionCapabilityAdapter`, so
 SDK discovery, signer, payment, reservation, settlement, and session objects
 never appear in workflow JSON.
@@ -37,7 +37,6 @@ executor:
 ```bash
 python3.12 -m livepeer_roboflow run --workflow workflow.json \
   --input prompt='"Reply with OK."' \
-  --input provider='"gateway_sdk"' \
   --provider gateway_sdk --max-price-wei 1000000000000000 \
   --timeout-seconds 5 --json
 ```

@@ -34,20 +34,21 @@ from .gateway_sdk import (
     resolve_gateway_sdk_config,
 )
 from .registry import CapabilityManifestEntry, CapabilityRegistry
-from . import text_completion as _text_profile
+from .text_completion import (
+    TEXT_COMPLETION_BLOCK_DISCRIMINATOR,
+    TEXT_COMPLETION_OPERATION,
+    TEXT_COMPLETION_REQUEST_PROFILE,
+    TEXT_COMPLETION_TASK,
+    TextCompletionApplicationContract,
+    TextCompletionInputs,
+    TextCompletionProfileError,
+    normalize_text_completion_response,
+)
 
-_TEXT_BLOCK_DISCRIMINATOR = getattr(
-    _text_profile, "TEXT" "_COMPLETION_BLOCK_DISCRIMINATOR"
-)
-_TEXT_OPERATION = getattr(_text_profile, "TEXT" "_COMPLETION_OPERATION")
-_TEXT_REQUEST_PROFILE = getattr(
-    _text_profile, "TEXT" "_COMPLETION_REQUEST_PROFILE"
-)
-_TEXT_TASK = getattr(_text_profile, "TEXT" "_COMPLETION_TASK")
-TextCompletionApplicationContract = _text_profile.TextCompletionApplicationContract
-TextCompletionInputs = _text_profile.TextCompletionInputs
-TextCompletionProfileError = _text_profile.TextCompletionProfileError
-normalize_text_completion_response = _text_profile.normalize_text_completion_response
+_TEXT_BLOCK_DISCRIMINATOR = TEXT_COMPLETION_BLOCK_DISCRIMINATOR
+_TEXT_OPERATION = TEXT_COMPLETION_OPERATION
+_TEXT_REQUEST_PROFILE = TEXT_COMPLETION_REQUEST_PROFILE
+_TEXT_TASK = TEXT_COMPLETION_TASK
 
 ENDPOINT_PROVIDER = "endpoint"
 GATEWAY_SDK_PROVIDER = "gateway_sdk"

@@ -7,7 +7,7 @@
   "capability_id": "text.completion",
   "offering_id": "vllm-qwen3-coder-30b-sdk-canary",
   "api_profile_id": "openai.chat-completions@v1",
-  "block_type": "livepeer_text_completion@v1",
+  "block_type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
   "provider_neutral": true,
   "readiness": {
     "mode": "gateway_sdk",

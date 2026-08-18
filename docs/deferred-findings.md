@@ -10,6 +10,20 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Runtime convergence Phase 3b, 2026-08-17] Phase 4/6 debt — the
+  consolidated `gateway_sdk` text-completion runtime path intentionally fails
+  closed with `sdk_spend_ceiling_unavailable` until the official SDK exposes an
+  exact safe spend primitive for single-shot application calls. Do not record
+  this as Gateway SDK execution success.
+- [Runtime convergence Phase 3b, 2026-08-17] Phase 4/7 debt —
+  `livepeer_roboflow/capabilities/adapters.py` still contains the legacy
+  `_gateway_application_payload` text-completion domain coupling. It is now
+  explicit and structurally tested against token-evasion, but should be removed
+  when adapter-local provider construction is deleted.
+- [Runtime convergence Phase 3b, 2026-08-17] Phase 5 debt — Livepeer-block
+  detection still relies on discriminator prefixes; alias/catalog
+  reconciliation should move to the installed block catalog discriminator
+  convention work.
 - [Decision 020 product-frame audit, 2026-08-17] Advisory — packaged catalog entries
   still carry historical observation/freshness metadata. Decision 020 does not
   consume it as an execution gate; remove or rename the stale metadata during

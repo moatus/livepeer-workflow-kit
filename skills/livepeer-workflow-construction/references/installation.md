@@ -32,13 +32,7 @@ cp "$(python3.12 -c 'import site; print(site.USER_BASE)')/share/livepeer-agent-m
 python3.12 -m livepeer_roboflow build text-completion-single-block --output workflow.json --json > build-result.json
 python3.12 -m livepeer_roboflow validate workflow.json \
   --input prompt='"Reply with OK."' \
-  --input provider='"runner"' \
-  --provider runner --max-cost-usd 0 --json > validate-result.json
-python3.12 -m livepeer_roboflow run --workflow workflow.json \
-  --input prompt='"Reply with OK."' \
-  --input provider='"runner"' \
-  --provider runner --max-cost-usd 0 --recorded-local \
-  --json > recorded-result.json
+  --json > validate-result.json
 ```
 <!-- decision020-clean-install-end -->
 
@@ -50,7 +44,6 @@ canary is:
 ```bash
 python3.12 -m livepeer_roboflow run --workflow workflow.json \
   --input prompt='"Reply with OK."' \
-  --input provider='"gateway_sdk"' \
   --provider gateway_sdk --max-price-wei 1000000000000000 \
   --timeout-seconds 5 --json
 ```

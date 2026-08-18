@@ -30,7 +30,9 @@ TEXT_COMPLETION_TASK = "text.completion"
 TEXT_COMPLETION_OPERATION = "complete_text"
 TEXT_COMPLETION_REQUEST_PROFILE = "openai.chat-completions@v1"
 TEXT_COMPLETION_RESPONSE_PROFILE = "openai.chat-completion@v1"
-TEXT_COMPLETION_BLOCK_DISCRIMINATOR = "livepeer_text_completion@v1"
+TEXT_COMPLETION_BLOCK_DISCRIMINATOR = (
+    "roboflow_livepeer_blocks/livepeer_text_completion@v1"
+)
 
 TEXT_COMPLETION_MAX_PROMPT_UTF8_BYTES = 256
 TEXT_COMPLETION_MAX_TOKENS = 16
