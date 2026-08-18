@@ -531,10 +531,19 @@ every one of its criteria passes on a clean installation, enforced by
 permanent tests or by the structural checks named in the criterion, landed in
 the same change as the implementation. No separate gate runner or evidence
 artifact is used. Phases 1 through 4 are strictly sequential. Phases 5 and 6
-may run in parallel after Phase 4. Phase 7 requires every earlier phase;
-Phase 8 is last. This phase list is the only progress tracking; these
+may run in parallel after Phase 4. Phase 7 requires every earlier phase, Phase
+8 requires the finished CLI surface, Phase 9 follows Phase 8, and Phase 10
+follows Phase 9. This phase list is the only progress tracking; these
 migration phases are unrelated to the historical `gates/phase-N` ladder,
 which stays frozen.
+
+Standing rules for Phases 9 and 10:
+
+- Land each phase in one commit and record that commit hash in the map.
+- After Phase 9, the full offline suite must be green with no
+  pre-existing-failure carve-out.
+- Reviewers must verify acceptance tests assert the criterion semantics, not
+  the current code shape.
 
 ### Phase 0 — Align direction and preserve history (complete)
 
@@ -779,7 +788,7 @@ Acceptance criteria:
 
 ### Phase 8 — Skill rewrite
 
-Last; requires the finished CLI surface.
+Requires the finished CLI surface.
 
 Scope:
 
@@ -810,6 +819,147 @@ Acceptance criteria:
    milestone, or decision vocabulary and no hand-maintained block catalog;
    every command they show exists in the shipped CLI and its documented
    output matches actual output.
+
+### Phase 9 — Acceptance integrity and drift cleanup
+
+Scope:
+
+- Fix shaped tests so they assert the specification rather than current code
+  shape: invert the `tests/test_runtime_convergence_phase3.py` adapter scan so
+  `TEXT_COMPLETION_TASK` and `from .text_completion import` are forbidden in
+  `capabilities/adapters.py` by absolute-path whole-module scan; rework the
+  Phase 4 parity test so endpoint uses the real endpoint transport and
+  Gateway uses the real Gateway client path against a fake SDK; widen the
+  Phase 6 single-construction-site check to catch
+  `LivepeerModulesProvider.from_env` construction and raw `urllib` or HTTP
+  client construction inside blocks, then route those sites through the one
+  factory or delete them.
+- Resolve the storyboard block drift: either give it a proper driver and
+  transport binding like other blocks or remove it from default
+  `load_blocks()` until it has one; fix its dual `Literal` discriminator
+  either way.
+- Give `create_livepeer_runtime` a real extension seam through an
+  application-client or driver registration parameter, and change the
+  synthetic-third-driver test to use the shipped factory instead of
+  `LivepeerRuntime.__init__` directly.
+- Restore actionable safe codes and secret-redacted messages for unexpected
+  CLI exceptions instead of collapsing them to `command_failed`; fix or retire
+  the `test_phase3_gate` orientation marker.
+- Delete dead evidence scripts that import deleted symbols:
+  `scripts/run_phase2_live_evidence.py`, `scripts/run_phase3_cli_evidence.py`,
+  `scripts/run_phase4_blind_evaluator.py`,
+  `scripts/run_phase4_auto_clipper_evidence.py`, and
+  `scripts/run_meeting_memory_live_runner_e2e.py`; delete
+  `gates/gateway-sdk-primary/run_m4.py`; remove empty
+  `livepeer_roboflow/auto_clipper/` and `skills/livepeer-auto-clipper/`
+  directories; delete dead `_run_contract` code from `cli.py`. Historical
+  gates stay frozen; broken-importing ones go.
+- Remove legacy `hasattr(runtime, "execute")` and `_legacy_direct_enabled`
+  dual-path branching inside `text_completion.py`, `image_blocks.py`, and
+  `block.py`; blocks take an injected runtime only. Remove residual runner
+  acceptance in `ingest/audio.py`, `registry` provider emission of
+  `("runner",)`, and the `runner_url` leak in doctor output.
+
+Acceptance criteria:
+
+1. `capabilities/adapters.py` contains no remaining text-completion domain
+   encoding; a whole-module structural test scans the file by absolute path
+   and treats `TEXT_COMPLETION_TASK` and `from .text_completion import` as
+   forbidden.
+2. The Phase 4 parity tests exercise the real endpoint transport on the
+   endpoint side and the real Gateway client path on the Gateway side against
+   a fake SDK; they no longer prove parity with a single fake class labeled
+   endpoint versus Gateway.
+3. The single-construction-site structural check catches
+   `LivepeerModulesProvider.from_env` calls from `cli.py`, `image_blocks.py`,
+   and `runtime.py`, plus raw `urllib` or HTTP client construction inside
+   blocks; the check passes because those construction sites are routed
+   through the one factory or deleted.
+4. The storyboard block is either default-registered with a proper driver and
+   transport binding, or absent from default `load_blocks()` until it has one;
+   its discriminator is no longer dual-`Literal`.
+5. `create_livepeer_runtime` exposes an application-client or driver
+   registration parameter, and the synthetic third driver test reaches it
+   through the shipped factory without calling `LivepeerRuntime.__init__`
+   directly.
+6. Unexpected CLI failures surface distinct actionable safe codes with
+   secret-redacted messages; the four `test_cli_phase3` regressions pass
+   legitimately, and the `test_phase3_gate` orientation marker is fixed or
+   retired.
+7. The named dead evidence scripts, broken historical gate runner, empty
+   auto-clipper directories, and `cli.py` `_run_contract` dead code are gone;
+   retained historical gates do not import deleted product symbols.
+8. Text, image, and generic Livepeer blocks contain no legacy direct-runtime
+   dual path; blocks require the injected runtime. Runner acceptance in
+   `ingest/audio.py`, `registry` provider emission, and doctor output is gone.
+9. The full offline suite is green with zero carve-outs; structural tests pass
+   against specification semantics, and the suite includes a widened output
+   scan covering doctor, transcribe, analyze, search, build, and eject.
+
+### Phase 10 — Gateway spend integration (SDK feature detection)
+
+Context: the local `livepeer-python-gateway` clone branch
+`feat/caller-spend-ceilings` at commit `859eeed` adds `max_price` on
+`call_runner`, `reserve_session`, and `start_scope`, plus a
+`payment_authorizer` async callable with `PaymentAttempt`,
+`PriceCeilingExceeded`, and `PaymentNotAuthorized` semantics. Because that API
+may change during upstream review, integration must use feature detection, not
+version pinning.
+
+Scope:
+
+- Keep `pyproject.toml` declared dependency at `livepeer-gateway>=1.0,<2`.
+- At runtime-factory construction, use `inspect.signature` on
+  `call_runner` and `reserve_session` to detect whether the installed SDK
+  exposes `max_price` and `payment_authorizer`.
+- When spend controls are detected, replace the three Gateway stubs in
+  `runtime.py` with real implementations that pass the run per-unit ceiling as
+  `max_price` and wire one shared authorizer per run. The authorizer is an
+  async function calling `RunLimits.authorize(attempt.max_price_wei)` and
+  refuses `None` `max_price_wei` fail-closed.
+- Map `PriceCeilingExceeded` and `PaymentNotAuthorized` to distinct
+  actionable kit safe codes, and mark Gateway bindings `executable: true` in
+  the catalog when the required SDK capabilities are detected.
+- When the required capabilities are not detected, keep fail-closed stubs and
+  `executable: false`, but report reason
+  `sdk_spend_controls_unavailable` with an actionable message naming the
+  required SDK capability.
+- Add offline-only tests: a fake SDK with the new signature proves the
+  detection-on path, and a fake SDK with the stock 1.0 signature proves the
+  detection-off path. Real-SDK verification may install
+  `/home/mav/repos/livepeer/livepeer-python-gateway` editable inside the test
+  virtual environment only; do not change the kit dependency to an unreleased
+  ref and do not make paid or network calls.
+- Write `decisions/022-sdk-upstream-spend-ceilings.md` in the format of
+  Decision 021. Its chosen strategy is upstream SDK spend controls plus
+  feature-detected integration, fail-closed behavior on older SDKs; it
+  supersedes nothing and adds no process.
+
+Acceptance criteria:
+
+1. Runtime construction detects `max_price` and `payment_authorizer` support
+   by inspecting `call_runner` and `reserve_session` signatures, while
+   `pyproject.toml` remains at `livepeer-gateway>=1.0,<2`.
+2. With the branch SDK capabilities detected, a mixed workflow's two Gateway
+   blocks share one `RunLimits` ceiling end-to-end against fake signer
+   fixtures; the per-unit ceiling is passed as `max_price`, both blocks use
+   one shared authorizer, and an over-budget tick is refused before signer I/O.
+3. Retained Gateway sessions close exactly once when authorization is refused.
+4. `PriceCeilingExceeded` and `PaymentNotAuthorized` map to distinct
+   actionable kit safe codes.
+5. Gateway catalog bindings report `executable: true` only when the required
+   SDK spend-control capabilities are detected.
+6. With stock SDK 1.0 signatures, Gateway behavior is byte-identical to today
+   except for the new `sdk_spend_controls_unavailable` reason code and
+   actionable message naming the missing SDK capability.
+7. The offline tests cover detection-on and detection-off paths with fake SDKs;
+   any editable install of the local SDK branch is confined to the test
+   virtual environment, and no paid or network calls occur.
+8. `decisions/022-sdk-upstream-spend-ceilings.md` exists, follows the Decision
+   021 one-page format, records the chosen feature-detected upstream spend
+   control strategy, supersedes nothing, and adds no process.
+9. The full suite is green under both the branch SDK installation and stock
+   1.0 installation; Phase 10 is landed in one commit.
 
 ## 11. Overall Acceptance Criteria
 
