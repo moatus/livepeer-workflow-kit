@@ -519,12 +519,15 @@ demonstrate a smaller shared contract.
 ## 10. Migration Plan
 
 The migration is divided into phases. Each phase is one agent-sized work
-packet with an explicit done-when exit, and the exit tests land in the same
-change as the implementation. Phases 1 through 4 are strictly sequential.
-Phases 5 and 6 may run in parallel after Phase 4. Phase 7 requires every
-earlier phase; Phase 8 is last. The phase list below is the only progress
-tracking; these migration phases are unrelated to the historical
-`gates/phase-N` ladder, which stays frozen.
+packet ending in explicit acceptance criteria. A phase is complete only when
+every one of its criteria passes on a clean installation, enforced by
+permanent tests or by the structural checks named in the criterion, landed in
+the same change as the implementation. No separate gate runner or evidence
+artifact is used. Phases 1 through 4 are strictly sequential. Phases 5 and 6
+may run in parallel after Phase 4. Phase 7 requires every earlier phase;
+Phase 8 is last. This phase list is the only progress tracking; these
+migration phases are unrelated to the historical `gates/phase-N` ladder,
+which stays frozen.
 
 ### Phase 0 — Align direction and preserve history (complete)
 
@@ -554,14 +557,19 @@ Scope:
 - Remove the one-block text-completion admission profile from execution.
 - Return normal Roboflow outputs before any optional recording layer.
 
-Done when:
+Acceptance criteria:
 
-- A native-only graph runs through `run --workflow` with no Livepeer options
-  and no Livepeer runtime construction.
-- A representative native-only workflow produces equivalent declared outputs
-  with the Livepeer plugin absent and present.
-- The executor accepts any graph the installed stock Roboflow environment
-  accepts.
+1. A representative native-only workflow (stock blocks only) executes through
+   `run --workflow` with no `--provider`, budget, or timeout flags, exits 0,
+   and returns its declared outputs in exactly one `livepeer.cli.v1`
+   envelope.
+2. A test instruments the Livepeer runtime factory and asserts it is never
+   invoked for a native-only graph.
+3. The same native-only workflow produces equivalent declared outputs with
+   the Livepeer plugin loaded and not loaded (plugin-transparency test).
+4. The one-block admission rule is gone: a multi-block graph accepted by the
+   installed stock Roboflow environment executes through `run --workflow`,
+   and no `workflow_profile_not_admitted` code path remains in execution.
 
 ### Phase 2 — `RunLimits`, `LivepeerRuntime`, and the text driver
 
@@ -572,31 +580,42 @@ specified, amend this specification before any later phase proceeds.
 
 Scope:
 
-- Implement `RunLimits` (Section 5.4, closed inventory, mechanically
-  enforced) and `LivepeerRuntime` (Section 5.5) with one package-owned
-  runtime factory.
+- Implement `RunLimits` (Section 5.4, closed inventory) and `LivepeerRuntime`
+  (Section 5.5) with one package-owned runtime factory.
 - Inject the runtime through documented stock Roboflow initialization
   parameters only when the graph contains Livepeer blocks; inject once,
   close once.
 - Enforce at the factory boundary that `gateway_sdk` requires a positive
-  caller-declared `max_price_wei`; fail closed before graph execution.
+  caller-declared `max_price_wei`.
 - Move chat payload construction and response normalization into an
   OpenAI-compatible text-completion driver; bind the existing
   text-completion block to it.
 - Implement only the minimum accurate manifests needed for the blocks this
   phase uses.
 
-Done when:
+Acceptance criteria:
 
-- One ordinary graph containing at least one stock block and two Livepeer
-  text-completion blocks executes through the stock engine with normal
-  selector propagation.
-- Both Livepeer blocks share one authorization maximum and deadline, and the
-  next over-budget authorization is rejected before signer I/O.
-- Concurrent Livepeer blocks update the shared counter safely.
-- `LivepeerRuntime` closes exactly once on success, failure, timeout, and
-  cancellation, and a Livepeer block invoked without a runtime fails with
-  `livepeer_runtime_missing`.
+1. One ordinary graph containing at least one stock block and two Livepeer
+   text-completion blocks executes through the stock engine; a test asserts
+   normal selector propagation between a stock block and a Livepeer block and
+   that the graph returns its declared outputs.
+2. `run --workflow --provider gateway_sdk` without `--max-price-wei` fails
+   with a distinct actionable safe code before graph execution and before any
+   signer I/O.
+3. Both Livepeer blocks draw on one `RunLimits`: with a declared maximum
+   below their combined cost, the first authorization succeeds and the next
+   over-budget authorization is rejected before signer I/O; cumulative
+   authorization never exceeds the declared maximum, including under
+   concurrent block execution.
+4. `LivepeerRuntime.aclose()` is observed exactly once on each of: success,
+   block failure, timeout, and cancellation.
+5. A Livepeer block invoked without an injected runtime fails with
+   `livepeer_runtime_missing` before any provider work.
+6. A structural test asserts `RunLimits` declares exactly the Section 5.4
+   fields and no others.
+7. The mixed workflow JSON contains no provider, budget, credential, or
+   session fields, and the identical file re-runs under a different budget
+   and timeout without modification.
 
 ### Phase 3 — Transcription driver and transport cleanup
 
@@ -612,14 +631,24 @@ Scope:
 - Remove process-global or private-SDK monkeypatching; use official public
   SDK behavior or fail clearly when a required primitive does not exist.
 
-Done when:
+Acceptance criteria:
 
-- The Gateway SDK transport contains no task, block, model, or
-  known-application branching and imports no capability or block modules.
-- Transcription executes through its driver over the shared runtime inside a
-  mixed graph.
-- A synthetic third driver executes through the runtime without any provider
-  or transport edit (representative test).
+1. The transcription block executes through its driver over the shared
+   runtime inside a mixed graph with the text block, drawing on the same
+   `RunLimits`.
+2. A structural check (test or lint named in the change) asserts the Gateway
+   SDK transport modules contain no comparison against task names, block
+   types, model names, or known application IDs, and import no capability
+   driver or block modules.
+3. PCM conversion, WebSocket framing, and transcript validation exist only in
+   the audio driver; the transport's persistent-transcription method and its
+   task-conditional payload/timeout helpers are deleted.
+4. A test asserts the official SDK module is unmodified after runtime
+   construction (no replaced classes or private functions); a missing
+   required SDK primitive produces a distinct actionable error instead of a
+   patch.
+5. A synthetic third driver registered only in tests executes through the
+   runtime with zero edits to runtime or transport code.
 
 ### Phase 4 — Endpoint parity
 
@@ -630,13 +659,16 @@ Scope:
 - Compose domain output and namespaced provider metadata per Section 7 for
   both providers.
 
-Done when:
+Acceptance criteria:
 
-- The same mixed workflow runs through `endpoint` and `gateway_sdk` without
-  changing its declared block inputs or domain outputs.
-- Representative success and failure cases produce the same task-block domain
-  schema on both providers, with provider-specific metadata confined to its
-  namespace.
+1. The same mixed workflow runs through `endpoint` and `gateway_sdk` with
+   unchanged block inputs; representative success cases produce identical
+   domain output schemas, differing only inside `provider_metadata`.
+2. A test asserts a driver cannot set provider lifecycle or cost fields and a
+   transport cannot set domain fields (composition rejects or ignores the
+   attempt).
+3. Representative failure cases (missing credentials, malformed domain
+   result) report the same layer-attributed safe codes on both providers.
 
 ### Phase 5 — Authoring surface
 
@@ -651,15 +683,24 @@ Scope:
   blocks, and no credentials, provider, budget, or timeout is ever required.
 - Choose one block discriminator convention and migrate aliases explicitly.
 
-Done when:
+Acceptance criteria:
 
-- Every advertised golden completes `build -> validate` in a clean
-  installation with no run-time provider options.
-- A clean-installed blind agent can discover exact block schemas, including
-  executable provider bindings and actionable non-executable reasons, without
-  reading repository source.
-- Stock and third-party blocks appear in the catalog without being treated as
-  Livepeer capabilities.
+1. `blocks --json` lists every installed block the stock registry exposes;
+   `describe-block` returns the exact discriminator, purpose, typed input
+   schema with defaults, and typed output schema for any listed block.
+2. Livepeer blocks additionally report capability/driver identifier,
+   supported providers, and per-provider executability with an actionable
+   reason when not executable; stock and third-party blocks are never marked
+   as Livepeer capabilities.
+3. A test registers a synthetic block and finds it in the catalog without any
+   catalog-specific edit, proving the catalog is generated, not maintained.
+4. Every advertised golden completes `build -> validate` on a clean
+   installation with no credentials, provider, budget, or timeout.
+5. A native graph declaring an input named `session_id` validates
+   successfully; Livepeer portability rules fire only on Livepeer blocks.
+6. Exactly one discriminator convention is documented and produced by the
+   catalog; any retained alias is listed as an explicit deprecated alias of
+   its canonical form.
 
 ### Phase 6 — Construction and convenience consolidation
 
@@ -674,11 +715,16 @@ Scope:
 - Make missing provider configuration and missing driver compatibility
   distinct actionable errors.
 
-Done when:
+Acceptance criteria:
 
-- One provider/runtime construction location remains in the package.
-- Direct commands and authored workflows using the same driver produce
-  equivalent capability results and report the same underlying safe codes.
+1. A structural check (test or lint named in the change) asserts exactly one
+   provider/runtime construction location in the package; the block-local,
+   CLI-local, and adapter-local constructors are deleted, not deprecated.
+2. For representative success and failure cases, `transcribe` and `analyze`
+   produce capability results and safe codes equivalent to an authored
+   workflow using the same block and driver.
+3. Missing provider configuration and missing driver compatibility fail with
+   two distinct actionable safe codes.
 
 ### Phase 7 — Deletion sweep
 
@@ -705,13 +751,24 @@ Scope:
 - Remove `testing_tier`, `t2_eligible`, phase, gate, and evidence vocabulary
   from public CLI and block results.
 
-Done when:
+Acceptance criteria:
 
-- The Section 11 "Convergence and proportionality" criteria pass: superseded
-  paths are absent rather than retained behind compatibility branches, the
-  provider surface is exactly `endpoint` and `gateway_sdk`, and net core
-  runtime/provider LOC is negative.
-- The full offline suite is green with the deletions in place.
+1. No canary admission profile or kit-specific task allowlist/denylist
+   remains in execution; a shipped pack resolves to workflow JSON plus
+   default inputs and runs through the one Phase 1 executor (test).
+2. A structural check asserts core workflow/runtime/CLI modules contain no
+   pack-id or recipe-name branches and do not import `SessionRuntime`,
+   recipe, or application-package modules.
+3. Default `load_blocks()` registers only task/capability blocks; legacy
+   source/capture/session blocks are absent from the default registration
+   (present, if at all, only in an explicitly named compatibility plugin
+   that is not loaded by default).
+4. `runner` is absent from the provider enum, CLI help, and skill; recorded
+   product providers exist only as small test fixtures.
+5. An output-scan test asserts public CLI and block results contain no
+   `testing_tier`, `t2_eligible`, phase, gate, or evidence fields.
+6. The full offline suite is green with the deletions in place, and the net
+   core runtime/provider LOC change since the Phase 0 baseline is negative.
 
 ### Phase 8 — Skill rewrite
 
@@ -733,13 +790,21 @@ blocks -> author/build -> validate -> run -> read outputs
 - Remove ledger, tier, milestone, and decision vocabulary from the skill and
   its references; the CLI is the block catalog, not a hand-maintained list.
 
-Done when:
+Acceptance criteria:
 
-- A clean-installed agent following only the skill discovers blocks, authors
-  a mixed workflow, validates it, and runs it, using at most the four
-  primary commands before reading outputs.
+1. The skill's primary path uses at most `blocks`, authoring or `build`,
+   `validate`, and `run` before reading outputs, and a clean-installed agent
+   following only the skill completes discover -> author -> validate -> run
+   for a mixed workflow.
+2. Native-only guidance contains no provider setup; Livepeer provider
+   guidance covers endpoint access and the Gateway authorization maximum
+   plus timeout in at most two sentences.
+3. The skill and its references contain no ledger, signer, tier, gate,
+   milestone, or decision vocabulary and no hand-maintained block catalog;
+   every command they show exists in the shipped CLI and its documented
+   output matches actual output.
 
-## 11. Acceptance Criteria
+## 11. Overall Acceptance Criteria
 
 ### Agent usability
 
