@@ -11,6 +11,7 @@ workflow-only mode.  Explicit operator environment values always win.
 from __future__ import annotations
 
 import os
+from typing import Optional
 
 
 OPTIONAL_MODEL_FLAGS = (
@@ -43,7 +44,7 @@ OPTIONAL_MODEL_FLAGS = (
 
 def configure_workflow_only_inference(
     *,
-    plugin: str = "roboflow_livepeer_blocks",
+    plugin: Optional[str] = "roboflow_livepeer_blocks",
 ) -> None:
     """Select stock Workflow/plugin execution before importing ``inference``.
 
@@ -58,7 +59,7 @@ def configure_workflow_only_inference(
         for item in os.environ.get("WORKFLOWS_PLUGINS", "").split(",")
         if item.strip()
     ]
-    if plugin not in configured_plugins:
+    if plugin and plugin not in configured_plugins:
         configured_plugins.append(plugin)
     os.environ["WORKFLOWS_PLUGINS"] = ",".join(configured_plugins)
     # Validation and graph compilation are local product prerequisites, not

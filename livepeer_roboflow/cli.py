@@ -111,6 +111,11 @@ from .resources import asset_path
 from .session_runtime import SessionRuntime
 from .session_runtime.timebase import MediaTimebase
 from .templates import TEMPLATES, eject_workflow
+from .workflow_executor import (
+    load_workflow_json,
+    run_workflow,
+    workflow_contains_livepeer_block,
+)
 
 # Plugin namespace + step-type prefix used by the meeting-memory workflow blocks.
 PLUGIN_NAMESPACE = "roboflow_livepeer_blocks"
@@ -482,15 +487,7 @@ def _validate_standalone_workflow(path: Path, args: argparse.Namespace) -> int:
 
     configure_workflow_only_inference(plugin=PLUGIN_NAMESPACE)
     workflow = load_finite_workflow(path)
-    finite_profile = any(
-        isinstance(step, Mapping)
-        and step.get("type") == "livepeer_text_completion@v1"
-        for step in workflow.get("steps", [])
-    )
-    if finite_profile:
-        _prepare_public_finite_workflow(path, args, infer_configuration=True)
-    else:
-        validate_public_workflow(workflow, require_stock_parser=True)
+    validate_public_workflow(workflow, require_stock_parser=True)
     checks = [
         {
             "check": "public_workflow_contract",
@@ -1851,7 +1848,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     """Run a pack under the session runtime and print the product contract."""
 
     if getattr(args, "workflow", None):
-        return _cmd_run_finite_workflow(args)
+        return _cmd_run_workflow(args)
     if getattr(args, "recorded_local", False):
         raise CLIUsageError("--recorded-local is only valid with run --workflow")
     if not getattr(args, "pack", None):
@@ -2018,97 +2015,55 @@ def _finite_workflow_adapter(
     )
 
 
-def _cmd_run_finite_workflow(args: argparse.Namespace) -> int:
+def _cmd_run_workflow(args: argparse.Namespace) -> int:
     if args.pack:
         raise CLIUsageError("run accepts either PACK or --workflow PATH, not both")
-    if args.provider is None:
-        raise CLIUsageError("run --workflow requires explicit --provider")
-    if args.provider == GATEWAY_SDK_PROVIDER:
+    if args.source != "auto" or args.duration is not None:
+        raise CLIUsageError(
+            "workflow execution does not accept --source or --duration"
+        )
+    workflow = load_workflow_json(Path(args.workflow))
+    if (
+        workflow_contains_livepeer_block(workflow)
+        and args.provider == GATEWAY_SDK_PROVIDER
+    ):
         if args.max_cost_usd is not None:
             raise FiniteWorkflowError(
                 "gateway_usd_ceiling_unsupported",
                 "gateway_sdk requires the enforceable --max-price-wei native budget",
             )
-        if args.max_price_wei is None:
-            raise CLIUsageError(
-                "run --workflow with gateway_sdk requires --max-price-wei"
-            )
-    elif args.max_cost_usd is None:
-        raise CLIUsageError("run --workflow requires --max-cost-usd")
-    if args.source != "auto" or args.duration is not None:
+    if getattr(args, "recorded_local", False):
         raise CLIUsageError(
-            "finite scalar workflow execution does not accept --source or --duration"
+            "--recorded-local is not supported by generic workflow execution"
         )
-    validated, _, selected_budget = _prepare_public_finite_workflow(
-        Path(args.workflow), args, infer_configuration=False
-    )
-    # Adapter/provider construction deliberately occurs after every graph,
-    # selector, input, provider, and budget check above.
-    adapter = _finite_workflow_adapter(args, validated)
-    session_dir = Path(args.session_dir) if args.session_dir else _default_session_dir(
-        args.sessions_root, None
-    )
-    result = run_finite_workflow(
-        validated,
-        max_cost_usd=(
-            float(selected_budget) if args.provider != GATEWAY_SDK_PROVIDER else None
-        ),
-        max_price_wei=(
-            str(selected_budget) if args.provider == GATEWAY_SDK_PROVIDER else None
-        ),
-        session_dir=session_dir,
-        adapter=adapter,
+    result = run_workflow(
+        workflow,
+        input_entries=getattr(args, "input", []) or [],
+        provider=args.provider,
+        max_price_wei=args.max_price_wei,
+        timeout_seconds=args.timeout_seconds,
     )
     payload = {
         "command": "run",
         "workflow": str(Path(args.workflow)),
-        "provider": result.provider,
-        "budgets": {
-            "max_cost_usd": (
-                args.max_cost_usd
-                if args.provider != GATEWAY_SDK_PROVIDER
-                else None
-            ),
-            "max_price_wei": (
-                parse_max_price_wei(args.max_price_wei)
-                if args.provider == GATEWAY_SDK_PROVIDER
-                and args.max_price_wei is not None
-                else None
-            ),
-            "timeout_seconds": (
-                parse_gateway_timeout_seconds(
-                    args.timeout_seconds if args.timeout_seconds is not None else "5"
-                )
-                if args.provider == GATEWAY_SDK_PROVIDER
-                else None
-            ),
-            "max_total_operations": 1,
-        },
-        "inputs": {"hashes": dict(validated.input_hashes)},
-        "ok": result.state == "completed",
-        "session_id": result.session_id,
-        "state": result.state,
-        "events": {"path": result.events_path, "count": result.event_count},
-        "artifacts": {
-            "manifest_path": result.artifact_manifest_path,
-            "portable_manifest_path": result.artifact_manifest_alias_path,
-        },
-        "search": {
-            "index_path": result.search_index_path,
-            "doc_count": result.search_doc_count,
-        },
-        "status": result.status_path,
-        "run_metadata": result.run_metadata_path,
+        "provider": args.provider if result.contains_livepeer_blocks else None,
+        "ok": True,
+        "state": "completed",
+        "outputs": list(result.outputs),
+        "contains_livepeer_blocks": result.contains_livepeer_blocks,
         "workflow_sha256": result.workflow_sha256,
         "inputs_sha256": result.inputs_sha256,
-        "result_sha256": result.result_sha256,
-        "text": result.text,
-        "cost": dict(result.cost),
-        "usage": dict(result.usage),
-        "provider_metadata": dict(result.provider_metadata),
     }
-    _emit(payload, as_json=args.json, render=_render_finite_run)
-    return 0 if result.state == "completed" else 1
+    _emit(payload, as_json=args.json, render=_render_workflow_run)
+    return 0
+
+
+def _render_workflow_run(payload: Dict[str, Any]) -> str:
+    return (
+        f"run {payload['workflow']}: {payload['state'].upper()}\n"
+        f"  outputs: {len(payload['outputs'])}\n"
+        f"  workflow: {payload['workflow_sha256']}"
+    )
 
 
 def _render_finite_run(payload: Dict[str, Any]) -> str:
@@ -3553,7 +3508,7 @@ def build_parser() -> argparse.ArgumentParser:
             p_run.add_argument(
                 "--workflow",
                 default=None,
-                help="validated finite workflow JSON path (mutually exclusive with PACK)",
+                help="portable Roboflow workflow JSON path (mutually exclusive with PACK)",
             )
             p_run.add_argument(
                 "--recorded-local",
