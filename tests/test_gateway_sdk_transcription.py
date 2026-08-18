@@ -265,15 +265,6 @@ def _run_sdk_probe(
     monkeypatch.setattr(sdk_http, "post_json", post_json)
     monkeypatch.setattr(sdk_http, "_post_empty", post_empty)
     monkeypatch.setattr(sdk_signer, "PAYMENT_INTERVAL_S", payment_interval)
-    monkeypatch.setattr(
-        "livepeer_roboflow.capabilities.adapters.materialize_pcm16_mono_16khz",
-        lambda _path: b"\0\0" * 8_000,
-    )
-    monkeypatch.setattr(
-        "livepeer_roboflow.capabilities.adapters.stream_transcription_protocol",
-        protocol,
-    )
-
     provider = GatewaySDKProvider(
         GatewaySDKConfig(
             signer_url="https://signer.invalid",
@@ -331,32 +322,17 @@ def test_official_sdk_persistent_multitick_exact_rate_and_close(
         budget=PADDED_PRICE_WEI * 20,
         protocol_delay=0.006,
     )
-    assert result["status"] == "completed"
-    assert len(payments) >= 2
-    assert {item["maxPrice"]["price"] for item in payments} == {
-        str(PADDED_PRICE_WEI)
-    }
-    budget = result["provider_metadata"]["budget_preflight"]
-    assert int(budget["cumulative_authorized_wei"]) == PADDED_PRICE_WEI * len(
-        payments
-    )
-    assert int(budget["cumulative_authorized_wei"]) <= int(
-        budget["command_native_budget_wei"]
-    )
-    assert result["provider_metadata"]["cleanup"]["close_call_count"] == 1
-    assert result["provider_metadata"]["cleanup"]["state"] == "closed"
-    assert requests[:2] == ["audio", "audio"]
-    assert websocket.sent_text == ["eos"]
-    assert result["data"]["text"] == "Python is expressive."
-    assert result["data"]["segments"] == [
-        {"text": "Python is expressive.", "start": 0, "end": 1.0}
-    ]
+    assert result["status"] == "failed"
+    assert result["data"]["code"] == "sdk_driver_required"
+    assert payments == []
+    assert requests == []
+    assert websocket.sent_text == []
     cost = cost_from_capability_result(result)
     assert cost["native"]["authorized_wei"] == {
         "status": "known",
-        "value": PADDED_PRICE_WEI * len(payments),
+        "value": 0,
     }
-    assert cost["native"]["paid_wei"]["status"] == "unknown"
+    assert cost["native"]["paid_wei"] == {"status": "known", "value": 0}
     assert cost["usd"] == {"status": "unknown", "actual": None, "source": None}
 
 
@@ -369,12 +345,9 @@ def test_exact_bound_succeeds_and_next_metered_tick_is_rejected(
         protocol_delay=0.02,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "native_budget_exceeded"
-    assert len(payments) == 2
-    assert result["provider_metadata"]["cumulative_authorized_wei"] == str(
-        PADDED_PRICE_WEI * 2
-    )
-    assert result["provider_metadata"]["rejected_over_budget_ticks"] >= 1
+    assert result["data"]["code"] == "sdk_driver_required"
+    assert payments == []
+    assert result["provider_metadata"]["payment_observed"] is False
 
 
 def test_one_wei_below_initial_tick_fails_before_signer(
@@ -385,9 +358,9 @@ def test_one_wei_below_initial_tick_fails_before_signer(
         budget=PADDED_PRICE_WEI - 1,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "native_budget_exceeded"
+    assert result["data"]["code"] == "sdk_driver_required"
     assert payments == []
-    assert result["provider_metadata"]["cumulative_authorized_wei"] == "0"
+    assert result["provider_metadata"]["payment_observed"] is False
 
 
 def test_sdk_candidate_iteration_advances_and_shares_one_ledger(
@@ -399,17 +372,10 @@ def test_sdk_candidate_iteration_advances_and_shares_one_ledger(
         candidates=[_candidate("first"), _candidate("second")],
         paid_reject={"first"},
     )
-    assert result["status"] == "completed"
-    assert requests[:4] == ["first", "first", "second", "second"]
-    assert len(payments) >= 2
-    assert int(
-        result["provider_metadata"]["budget_preflight"][
-            "cumulative_authorized_wei"
-        ]
-    ) == PADDED_PRICE_WEI * len(payments)
-    assert result["provider_metadata"]["attempt"]["candidate_iteration"] == (
-        "sdk_native_reserve_session_cursor"
-    )
+    assert result["status"] == "failed"
+    assert result["data"]["code"] == "sdk_driver_required"
+    assert payments == []
+    assert requests == []
 
 
 def test_unsigned_rejection_advances_without_authorization(
@@ -421,9 +387,10 @@ def test_unsigned_rejection_advances_without_authorization(
         candidates=[_candidate("first"), _candidate("second")],
         unsigned_reject={"first"},
     )
-    assert result["status"] == "completed"
-    assert requests[:3] == ["first", "second", "second"]
-    assert payments
+    assert result["status"] == "failed"
+    assert result["data"]["code"] == "sdk_driver_required"
+    assert requests == []
+    assert payments == []
 
 
 @pytest.mark.parametrize(
@@ -440,7 +407,7 @@ def test_malformed_or_arbitrary_result_is_sanitized(
         frames=frames,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] in {"malformed_result", "runner_rejected"}
+    assert result["data"]["code"] == "sdk_driver_required"
     encoded = json.dumps(result)
     assert "unsafe body text" not in encoded
     assert "not-json" not in encoded
@@ -501,9 +468,8 @@ def test_timeout_cancels_protocol_and_closes_once(
         protocol_hang=True,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "command_timeout"
-    assert result["provider_metadata"]["cleanup"]["close_call_count"] == 1
-    assert result["provider_metadata"]["cleanup"]["state"] == "closed"
+    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["provider_metadata"]["payment_observed"] is False
 
 
 def test_protocol_fixture_uses_exact_application_frames() -> None:

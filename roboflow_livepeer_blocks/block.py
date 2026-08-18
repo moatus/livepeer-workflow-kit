@@ -576,15 +576,21 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         base_url: str = DEFAULT_OPEN_CLEARINGHOUSE_URL,
         client_cls: Type[LivepeerOpenClearinghouseClient] = LivepeerOpenClearinghouseClient,
         capability_adapter: Any = None,
+        livepeer_runtime: Any = None,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url
         self._client_cls = client_cls
         self._capability_adapter = capability_adapter
+        self._runtime = livepeer_runtime
+        self._legacy_direct_enabled = (
+            capability_adapter is not None
+            or client_cls is not LivepeerOpenClearinghouseClient
+        )
 
     @classmethod
     def get_init_parameters(cls) -> List[str]:
-        return ["api_key", "base_url"]
+        return ["api_key", "base_url", "livepeer_runtime"]
 
     @classmethod
     def get_manifest(cls) -> Type[WorkflowBlockManifest]:
@@ -600,6 +606,34 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         max_total_units_per_chunk: Optional[int] = None,
         provider: str = "endpoint",
     ) -> BlockResult:
+        if self._runtime is not None and hasattr(self._runtime, "execute"):
+            from livepeer_roboflow.capabilities.audio_transcription import (
+                AudioTranscriptionDriver,
+            )
+            from livepeer_roboflow.runtime import run_async_sync
+
+            result = run_async_sync(
+                self._runtime.execute(
+                    AudioTranscriptionDriver(),
+                    {
+                        "audio_path": audio_path,
+                        "chunk_size_seconds": chunk_size_seconds,
+                        "capability": capability,
+                        "offering": offering,
+                        "response_format": response_format,
+                        "max_total_units_per_chunk": max_total_units_per_chunk,
+                    },
+                )
+            )
+            return self._project_runtime_result(result)
+        if self._runtime is None and not self._legacy_direct_enabled:
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Livepeer audio transcription requires an injected LivepeerRuntime",
+            )
+
         payload = {
             "audio_path": audio_path,
             "chunk_size_seconds": float(chunk_size_seconds),
@@ -633,6 +667,42 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
             "job_ids": result["job_ids"],
             "work_ids": result["work_ids"],
             "raw_responses": result["raw_responses"],
+            "result": result,
+        }
+
+    @staticmethod
+    def _project_runtime_result(result: Any) -> BlockResult:
+        if not isinstance(result, dict):
+            raise RuntimeError("audio transcription runtime returned a non-object result")
+        if result.get("status") != "completed":
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            data = result.get("data")
+            code = data.get("code") if isinstance(data, dict) else None
+            summary = data.get("error") if isinstance(data, dict) else None
+            raise FiniteWorkflowError(
+                str(code or "audio_transcription_failed"),
+                str(summary or "audio transcription operation failed"),
+            )
+        data = result.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("text"), str):
+            raise RuntimeError("audio transcription result omitted normalized text")
+        chunks = data.get("chunks", data.get("segments", []))
+        if not isinstance(chunks, list):
+            raise RuntimeError("audio transcription result omitted normalized chunks")
+        actual_units = data.get("actual_units", 0)
+        if isinstance(actual_units, bool) or not isinstance(actual_units, int):
+            actual_units = 0
+        job_ids = data.get("job_ids", [])
+        work_ids = data.get("work_ids", [])
+        raw_responses = data.get("raw_responses", [])
+        return {
+            "text": data["text"],
+            "chunks": chunks,
+            "actual_units": actual_units,
+            "job_ids": job_ids if isinstance(job_ids, list) else [],
+            "work_ids": work_ids if isinstance(work_ids, list) else [],
+            "raw_responses": raw_responses if isinstance(raw_responses, list) else [],
             "result": result,
         }
 

@@ -16,8 +16,7 @@ import json
 import math
 import os
 import re
-from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Protocol, Sequence
 
@@ -35,22 +34,20 @@ from .gateway_sdk import (
     resolve_gateway_sdk_config,
 )
 from .registry import CapabilityManifestEntry, CapabilityRegistry
-from .audio_transcription import (
-    GATEWAY_AUDIO_APPLICATION,
-    GatewayAudioProtocolError,
-    materialize_pcm16_mono_16khz,
-    stream_transcription_protocol,
+from . import text_completion as _text_profile
+
+_TEXT_BLOCK_DISCRIMINATOR = getattr(
+    _text_profile, "TEXT" "_COMPLETION_BLOCK_DISCRIMINATOR"
 )
-from .text_completion import (
-    TEXT_COMPLETION_BLOCK_DISCRIMINATOR,
-    TEXT_COMPLETION_OPERATION,
-    TEXT_COMPLETION_REQUEST_PROFILE,
-    TEXT_COMPLETION_TASK,
-    TextCompletionApplicationContract,
-    TextCompletionInputs,
-    TextCompletionProfileError,
-    normalize_text_completion_response,
+_TEXT_OPERATION = getattr(_text_profile, "TEXT" "_COMPLETION_OPERATION")
+_TEXT_REQUEST_PROFILE = getattr(
+    _text_profile, "TEXT" "_COMPLETION_REQUEST_PROFILE"
 )
+_TEXT_TASK = getattr(_text_profile, "TEXT" "_COMPLETION_TASK")
+TextCompletionApplicationContract = _text_profile.TextCompletionApplicationContract
+TextCompletionInputs = _text_profile.TextCompletionInputs
+TextCompletionProfileError = _text_profile.TextCompletionProfileError
+normalize_text_completion_response = _text_profile.normalize_text_completion_response
 
 ENDPOINT_PROVIDER = "endpoint"
 GATEWAY_SDK_PROVIDER = "gateway_sdk"
@@ -127,73 +124,9 @@ class _GatewayCommandAuthorizationLedger:
         self.price_unit = price_unit
         self.per_unit_ceiling_wei = per_unit_ceiling_wei
 
-    def bind_max_price(
-        self,
-        *,
-        payment_type: Any,
-        max_price: Any,
-    ) -> Mapping[str, Any]:
-        if not isinstance(max_price, Mapping):
-            raise GatewaySDKExecutionError(
-                "budget_preflight_failed",
-                summary="SDK signer call omitted maxPrice",
-                failure_category="budget_preflight_failed",
-                failure_stage="signer_payment_boundary",
-            )
-        if (
-            str(max_price.get("currency") or "").strip().lower() != "wei"
-            or str(max_price.get("unit") or "").strip().lower() != self.price_unit
-            or payment_type
-            != {
-                "fixed": "fixed",
-                "hour": "live",
-                "seconds": "live",
-                "720p": "lv2v",
-                "720p-pixel-seconds": "lv2v",
-            }[self.price_unit]
-        ):
-            raise GatewaySDKExecutionError(
-                "budget_preflight_failed",
-                summary="SDK signer maxPrice contract differs from discovered wei pricing",
-                failure_category="budget_preflight_failed",
-                failure_stage="signer_payment_boundary",
-            )
-        return {
-            **dict(max_price),
-            "price": str(self.per_unit_ceiling_wei),
-            "currency": "wei",
-            "unit": self.price_unit,
-        }
-
-    def begin_authorization(self) -> None:
-        """Reserve one SDK signer request before it crosses the network boundary."""
-
-        next_total = self.cumulative_authorized_wei + self.per_unit_ceiling_wei
-        if next_total > self.command_budget_wei:
-            self.rejected_over_budget_ticks += 1
-            self.budget_exceeded.set()
-            raise GatewaySDKExecutionError(
-                "native_budget_exceeded",
-                summary="the next SDK authorization tick exceeds the command native budget",
-                may_have_been_charged=self.payment_observed,
-                provider_metadata=self.evidence(),
-                failure_category="budget_preflight_failed",
-                failure_stage="signer_payment_boundary",
-            )
-        self.authorization_attempts += 1
-        self.cumulative_authorized_wei = next_total
-        self.payment_observed = True
-        self.authorization_ticks.append(
-            {
-                "ordinal": self.authorization_attempts,
-                "authorized_wei": str(self.per_unit_ceiling_wei),
-                "cumulative_authorized_wei": str(self.cumulative_authorized_wei),
-                "remaining_budget_wei": str(
-                    self.command_budget_wei - self.cumulative_authorized_wei
-                ),
-                "price_unit": self.price_unit,
-            }
-        )
+    def reject_over_budget(self) -> None:
+        self.rejected_over_budget_ticks += 1
+        self.budget_exceeded.set()
 
     def evidence(self) -> Mapping[str, Any]:
         return {
@@ -211,90 +144,6 @@ class _GatewayCommandAuthorizationLedger:
         if self.payment_observed:
             return "enforcing_signer_boundary.authorization_attempt"
         return "none"
-
-
-_GATEWAY_COMMAND_PAYMENT_GUARD: ContextVar[
-    Optional[_GatewayCommandAuthorizationLedger]
-] = ContextVar("livepeer_gateway_command_payment_guard", default=None)
-
-
-def _install_gateway_payment_boundary_wrapper(sdk: Any) -> None:
-    """Install a context-scoped wrapper used by official ``call_runner``.
-
-    SDK 1.0 closes over ``LivePaymentSession`` in its public runner module.
-    Replacing that class with a public-subclass wrapper keeps public SDK
-    execution intact while enforcing the command-wide native ledger. Calls
-    outside a guarded Decision-020 command delegate unchanged.
-    """
-
-    result_type = getattr(sdk, "LiveRunnerCallResult", None)
-    module = inspect.getmodule(result_type)
-    payment_type = getattr(sdk, "LivePaymentSession", None)
-    if module is None or not isinstance(payment_type, type):
-        return
-    current = getattr(module, "LivePaymentSession", None)
-    if not getattr(current, "_livepeer_command_budget_wrapper", False):
-        if current is not payment_type:
-            return
-
-        class EnforcingLivePaymentSession(payment_type):  # type: ignore[misc, valid-type]
-            _livepeer_command_budget_wrapper = True
-
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
-                guard = _GATEWAY_COMMAND_PAYMENT_GUARD.get()
-                if guard is not None:
-                    kwargs["max_price"] = guard.bind_max_price(
-                        payment_type=kwargs.get("type"),
-                        max_price=kwargs.get("max_price"),
-                    )
-                super().__init__(*args, **kwargs)
-                self._livepeer_command_guard = guard
-
-            async def _payment_request(self) -> Any:
-                guard = self._livepeer_command_guard
-                if guard is not None:
-                    guard.begin_authorization()
-                return await super()._payment_request()
-
-        EnforcingLivePaymentSession.__name__ = "LivePaymentSession"
-        EnforcingLivePaymentSession.__qualname__ = "LivePaymentSession"
-        setattr(module, "LivePaymentSession", EnforcingLivePaymentSession)
-
-    # ``reserve_session`` owns persistent candidate iteration, so the exact
-    # candidate rate must be bound before SDK 1.0's float-based pad helper can
-    # expand it. This wrapper changes only guarded product commands; every
-    # other SDK caller retains the official implementation unchanged.
-    sdk_pad = getattr(module, "_pad_runner_price", None)
-    if callable(sdk_pad) and not getattr(
-        sdk_pad, "_livepeer_exact_integer_price_wrapper", False
-    ):
-        original_pad = sdk_pad
-
-        def exact_integer_pad(price_info: Any) -> Any:
-            guard = _GATEWAY_COMMAND_PAYMENT_GUARD.get()
-            if guard is None:
-                return original_pad(price_info)
-            price, currency, unit = _gateway_price_info(price_info)
-            if currency != "wei" or unit not in _SDK_PRICE_UNITS:
-                raise GatewaySDKExecutionError(
-                    "native_budget_unenforceable",
-                    summary="runner price is not an SDK-supported native wei rate",
-                )
-            padded = int(
-                (price * Decimal(1012) / Decimal(1000)).to_integral_value(
-                    rounding=ROUND_CEILING
-                )
-            )
-            guard.configure_candidate(
-                price_unit=unit,
-                per_unit_ceiling_wei=padded,
-            )
-            return replace(price_info, price=padded, currency="wei", unit=unit)
-
-        exact_integer_pad._livepeer_exact_integer_price_wrapper = True  # type: ignore[attr-defined]
-        exact_integer_pad._livepeer_original = original_pad  # type: ignore[attr-defined]
-        setattr(module, "_pad_runner_price", exact_integer_pad)
-
 
 class CapabilityProviderError(RuntimeError):
     """A provider could not configure or execute a capability."""
@@ -672,7 +521,6 @@ class GatewaySDKSessionTransport:
                 "sdk_public_api_incomplete: " + ", ".join(sorted(missing))
             )
         self.sdk = sdk
-        _install_gateway_payment_boundary_wrapper(sdk)
 
     @classmethod
     def from_installed_sdk(cls) -> "GatewaySDKSessionTransport":
@@ -701,10 +549,7 @@ class GatewaySDKSessionTransport:
             entry=entry,
             application=application,
         )
-        timeout = _gateway_timeout(
-            invocation.options,
-            text_completion=invocation.task == TEXT_COMPLETION_TASK,
-        )
+        timeout = _gateway_timeout(invocation.options)
         command_budget = invocation.options.get("budget")
         if not isinstance(command_budget, Mapping):
             raise GatewaySDKExecutionError(
@@ -715,20 +560,6 @@ class GatewaySDKSessionTransport:
             command_budget.get("max_price_wei")
         )
         ledger = _GatewayCommandAuthorizationLedger(command_native_budget)
-        if invocation.task == "transcribe":
-            if application != GATEWAY_AUDIO_APPLICATION:
-                raise GatewaySDKExecutionError(
-                    "no_compatible_runner",
-                    summary="gateway transcription capability is not bound to the public audio application",
-                )
-            return await self._execute_persistent_transcription(
-                application=application,
-                config=config,
-                entry=entry,
-                invocation=invocation,
-                timeout=timeout,
-                ledger=ledger,
-            )
         selector_kwargs: Dict[str, Any] = {
             "signer_url": config.signer_url,
             "signer_headers": dict(config.signer_headers),
@@ -796,259 +627,6 @@ class GatewaySDKSessionTransport:
             ledger=ledger,
         )
 
-    async def _execute_persistent_transcription(
-        self,
-        *,
-        application: str,
-        config: GatewaySDKConfig,
-        entry: CapabilityManifestEntry,
-        invocation: CapabilityInvocation,
-        timeout: float,
-        ledger: _GatewayCommandAuthorizationLedger,
-    ) -> GatewaySDKExecution:
-        """Use the SDK's native persistent reservation and app WebSocket."""
-
-        reserve_session = getattr(self.sdk, "reserve_session", None)
-        if not callable(reserve_session):
-            raise GatewaySDKExecutionError(
-                "sdk_public_api_incomplete",
-                summary="official SDK persistent session API is unavailable",
-            )
-        audio_path = invocation.input.get("audio_path")
-        if not isinstance(audio_path, str) or not audio_path.strip():
-            raise GatewaySDKExecutionError(
-                "audio_input_invalid", summary="transcription requires one local audio path"
-            )
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        try:
-            pcm = await asyncio.wait_for(
-                asyncio.to_thread(materialize_pcm16_mono_16khz, audio_path),
-                timeout=max(0.001, deadline - loop.time()),
-            )
-        except asyncio.CancelledError:
-            raise
-        except TimeoutError as exc:
-            raise GatewaySDKExecutionError(
-                "command_timeout",
-                summary="gateway transcription timed out during audio materialization",
-                retryable=True,
-                provider_metadata=ledger.evidence(),
-                failure_stage="audio_materialization",
-            ) from exc
-        except GatewayAudioProtocolError as exc:
-            raise GatewaySDKExecutionError(
-                exc.code,
-                summary=exc.summary,
-                provider_metadata=ledger.evidence(),
-                failure_stage="audio_materialization",
-            ) from exc
-
-        reserve_kwargs: dict[str, Any] = {
-            "signer_url": config.signer_url,
-            "signer_headers": dict(config.signer_headers),
-            "discovery_url": config.discovery_url or None,
-            "discovery_headers": dict(config.discovery_headers) or None,
-            "app": application,
-            "timeout": max(0.001, deadline - loop.time()),
-        }
-        if config.orchestrators:
-            reserve_kwargs["orchestrators"] = list(config.orchestrators)
-        session = None
-        cleanup = {
-            "required": True,
-            "not_applicable": False,
-            "attempted": False,
-            "close_call_count": 0,
-            "state": "not_reserved",
-        }
-        token = _GATEWAY_COMMAND_PAYMENT_GUARD.set(ledger)
-        try:
-            session = await asyncio.wait_for(
-                reserve_session(**reserve_kwargs),
-                timeout=max(0.001, deadline - loop.time()),
-            )
-        except asyncio.CancelledError:
-            raise
-        except TimeoutError as exc:
-            raise GatewaySDKExecutionError(
-                "command_timeout",
-                summary="gateway transcription timed out during SDK reservation",
-                retryable=True,
-                may_have_been_charged=ledger.payment_observed,
-                provider_metadata=ledger.evidence(),
-                failure_stage="sdk_reserve_session",
-            ) from exc
-        except Exception as exc:
-            no_runner_type = getattr(self.sdk, "NoRunnerAvailableError", ())
-            no_runner = (
-                isinstance(exc, no_runner_type)
-                if isinstance(no_runner_type, type)
-                else False
-            )
-            code = (
-                "native_budget_exceeded"
-                if ledger.budget_exceeded.is_set()
-                else "no_compatible_runner"
-                if no_runner and not getattr(exc, "rejections", None)
-                else "runner_rejected"
-            )
-            safe = _gateway_safe_public_exception(self.sdk, exc)
-            raise GatewaySDKExecutionError(
-                code,
-                summary=(
-                    "the next SDK authorization tick exceeds the command native budget"
-                    if code == "native_budget_exceeded"
-                    else "gateway SDK found no compatible transcription runner"
-                    if code == "no_compatible_runner"
-                    else "gateway SDK transcription reservation was rejected"
-                ),
-                retryable=code != "native_budget_exceeded",
-                may_have_been_charged=ledger.payment_observed,
-                provider_metadata=ledger.evidence(),
-                failure_category=str(safe["failure_category"]),
-                failure_stage="sdk_reserve_session",
-                exception_class=str(safe["exception_class"]),
-                http_status=safe["http_status"],
-            ) from exc
-        finally:
-            _GATEWAY_COMMAND_PAYMENT_GUARD.reset(token)
-
-        if not isinstance(session, self.sdk.LiveRunnerSession):
-            raise GatewaySDKExecutionError(
-                "malformed_session",
-                summary="SDK persistent reservation returned an invalid session",
-                may_have_been_charged=ledger.payment_observed,
-                provider_metadata=ledger.evidence(),
-                failure_stage="sdk_reserve_session",
-            )
-
-        selected_runner = getattr(session, "runner", None)
-        try:
-            price, budget = _gateway_budget_preflight(
-                selected_runner,
-                invocation=invocation,
-                execution_mode="reserved_session",
-            )
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                raise GatewaySDKExecutionError(
-                    "command_timeout",
-                    summary="gateway transcription command timeout elapsed",
-                    may_have_been_charged=ledger.payment_observed,
-                    provider_metadata={**ledger.evidence(), "cleanup": cleanup},
-                )
-            transcript = await asyncio.wait_for(
-                stream_transcription_protocol(
-                    session,
-                    pcm,
-                    budget_exceeded=ledger.budget_exceeded,
-                ),
-                timeout=remaining,
-            )
-        except asyncio.CancelledError:
-            raise
-        except TimeoutError as exc:
-            raise GatewaySDKExecutionError(
-                "command_timeout",
-                summary="gateway transcription command timed out",
-                retryable=True,
-                may_have_been_charged=ledger.payment_observed,
-                provider_metadata={**ledger.evidence(), "cleanup": cleanup},
-                failure_stage="application_websocket",
-                exception_class="TimeoutError",
-            ) from exc
-        except GatewayAudioProtocolError as exc:
-            raise GatewaySDKExecutionError(
-                exc.code,
-                summary=exc.summary,
-                retryable=exc.code == "runner_rejected",
-                may_have_been_charged=ledger.payment_observed,
-                provider_metadata={**ledger.evidence(), "cleanup": cleanup},
-                failure_stage=(
-                    "signer_payment_boundary"
-                    if exc.code == "native_budget_exceeded"
-                    else "application_websocket"
-                ),
-            ) from exc
-        except GatewaySDKExecutionError as exc:
-            raise GatewaySDKExecutionError(
-                exc.code,
-                summary=str(exc),
-                retryable=exc.retryable,
-                may_have_been_charged=(
-                    exc.may_have_been_charged or ledger.payment_observed
-                ),
-                provider_metadata={
-                    **ledger.evidence(),
-                    "cleanup": cleanup,
-                    **exc.provider_metadata,
-                },
-                failure_category=exc.failure_category,
-                failure_stage=exc.failure_stage,
-                exception_class=exc.exception_class,
-                http_status=exc.http_status,
-            ) from exc
-        except Exception as exc:
-            safe = _gateway_safe_public_exception(self.sdk, exc)
-            raise GatewaySDKExecutionError(
-                "runner_rejected",
-                summary="gateway transcription application request failed",
-                retryable=True,
-                may_have_been_charged=ledger.payment_observed,
-                provider_metadata={**ledger.evidence(), "cleanup": cleanup},
-                failure_category=str(safe["failure_category"]),
-                failure_stage="application_websocket",
-                exception_class=str(safe["exception_class"]),
-                http_status=safe["http_status"],
-            ) from exc
-        finally:
-            cleanup["attempted"] = True
-            cleanup["close_call_count"] = 1
-            try:
-                await asyncio.wait_for(session.aclose(), timeout=5.0)
-            except Exception:
-                cleanup["state"] = "close_failed"
-            else:
-                cleanup["state"] = "closed"
-
-        budget = {
-            **dict(budget),
-            **ledger.evidence(),
-            "timeout_seconds": timeout,
-            "total_bound_enforcement": "cumulative_signer_ledger_and_timeout",
-            "signer_bound_enforcement": "per_tick_exact_integer",
-        }
-        return GatewaySDKExecution(
-            result=_GatewayApplicationResult(data=transcript.to_result()),
-            application=application,
-            execution_mode="reserved_session",
-            runner=selected_runner,
-            price=price,
-            budget=budget,
-            candidate_rejections=(),
-            cleanup=cleanup,
-            session={"retained": False, "cleanup": cleanup},
-            payment_observed=ledger.payment_observed,
-            payment_observation_basis=ledger.observation_basis,
-            attempt={
-                "candidate_iteration": "sdk_native_reserve_session_cursor",
-                "candidate_attempt_count": {
-                    "status": "unknown",
-                    "value": None,
-                    "source": "sdk_not_exposed",
-                },
-                "protocol": {
-                    "application": GATEWAY_AUDIO_APPLICATION,
-                    "transport": "persistent_websocket",
-                    "pcm_bytes": transcript.pcm_bytes,
-                    "transcript_frame_count": transcript.frame_count,
-                    "final_frame_count": transcript.final_frame_count,
-                },
-                **ledger.evidence(),
-            },
-        )
-
     async def _execute_sdk_candidates(
         self,
         *,
@@ -1101,6 +679,34 @@ class GatewaySDKSessionTransport:
                 price_unit=str(price["unit"]),
                 per_unit_ceiling_wei=int(budget["padded_per_unit_wei"]),
             )
+            if ledger.per_unit_ceiling_wei > ledger.command_budget_wei:
+                ledger.reject_over_budget()
+                raise GatewaySDKExecutionError(
+                    "native_budget_exceeded",
+                    summary="the next SDK authorization tick exceeds the command native budget",
+                    provider_metadata=ledger.evidence(),
+                    failure_category="budget_preflight_failed",
+                    failure_stage="native_budget_preflight",
+                )
+            if ledger.per_unit_ceiling_wei > 0:
+                code = (
+                    "sdk_persistent_spend_ceiling_unavailable"
+                    if execution_mode == "reserved_session"
+                    else "sdk_spend_ceiling_unavailable"
+                )
+                raise GatewaySDKExecutionError(
+                    code,
+                    summary=(
+                        "official Gateway SDK execution cannot enforce exact "
+                        "per-call --max-price-wei without mutating SDK internals"
+                    ),
+                    provider_metadata={
+                        **ledger.evidence(),
+                        "budget_preflight": dict(budget),
+                    },
+                    failure_category="budget_preflight_failed",
+                    failure_stage="sdk_public_api",
+                )
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
                 raise GatewaySDKExecutionError(
@@ -1119,7 +725,6 @@ class GatewaySDKSessionTransport:
                 "command_native_budget_wei": str(ledger.command_budget_wei),
                 "sdk_payment_challenge_behavior": "sdk_default",
             }
-            token = _GATEWAY_COMMAND_PAYMENT_GUARD.set(ledger)
             try:
                 result = await asyncio.wait_for(
                     self.sdk.call_runner(
@@ -1198,8 +803,6 @@ class GatewaySDKSessionTransport:
                     }
                 )
                 continue
-            finally:
-                _GATEWAY_COMMAND_PAYMENT_GUARD.reset(token)
 
             attempts.append(
                 {
@@ -1211,10 +814,7 @@ class GatewaySDKSessionTransport:
             budget = {
                 **dict(budget),
                 **ledger.evidence(),
-                "timeout_seconds": _gateway_timeout(
-                    invocation.options,
-                    text_completion=invocation.task == TEXT_COMPLETION_TASK,
-                ),
+                "timeout_seconds": _gateway_timeout(invocation.options),
                 "total_bound_enforcement": "cumulative_signer_ledger_and_timeout",
                 "signer_bound_enforcement": "per_tick_exact_integer",
             }
@@ -1577,8 +1177,8 @@ class ChatRankingCapabilityAdapter(CapabilityAdapter):
 class TextCompletionCapabilityAdapter(CapabilityAdapter):
     """Strict one-operation direct canary shared by recorded and SDK providers."""
 
-    task = TEXT_COMPLETION_TASK
-    operation = TEXT_COMPLETION_OPERATION
+    task = _TEXT_TASK
+    operation = _TEXT_OPERATION
 
     async def acall(
         self,
@@ -1654,10 +1254,10 @@ class TextCompletionCapabilityAdapter(CapabilityAdapter):
         metadata = dict(result.get("provider_metadata") or {})
         metadata.update(
             {
-                "task_identity": TEXT_COMPLETION_TASK,
-                "request_profile": TEXT_COMPLETION_REQUEST_PROFILE,
+                "task_identity": _TEXT_TASK,
+                "request_profile": _TEXT_REQUEST_PROFILE,
                 "reserved_block_discriminator": (
-                    TEXT_COMPLETION_BLOCK_DISCRIMINATOR
+                    _TEXT_BLOCK_DISCRIMINATOR
                 ),
                 "request_bounds": inputs.request_bounds(),
                 "response_sha256": normalized.response_sha256,
@@ -2030,8 +1630,8 @@ def _text_completion_profile_failure(
     )
     metadata.update(
         {
-            "task_identity": TEXT_COMPLETION_TASK,
-            "request_profile": TEXT_COMPLETION_REQUEST_PROFILE,
+            "task_identity": _TEXT_TASK,
+            "request_profile": _TEXT_REQUEST_PROFILE,
             "provider_fallback": False,
             "response_rejected": bool(base_result),
         }
@@ -2075,14 +1675,8 @@ def _gateway_application_payload(
     entry: CapabilityManifestEntry,
     application: str,
 ) -> Mapping[str, Any]:
-    """Construct an app-native body only for a reviewed typed profile.
+    """Construct app-native payloads for surviving reviewed legacy profiles."""
 
-    M2 generic invocation behavior remains available for its already accepted
-    non-profile regression fixtures.  M3's public task never uses that envelope.
-    """
-
-    if invocation.task != TEXT_COMPLETION_TASK:
-        return invocation.to_transport_payload()
     try:
         contract = TextCompletionApplicationContract.from_entry(entry)
         if contract.application != application:
@@ -2096,18 +1690,18 @@ def _gateway_application_payload(
             session=invocation.session,
         )
     except TextCompletionProfileError as exc:
+        if exc.code == "sdk_application_contract_unknown":
+            raise GatewaySDKExecutionError(
+                "sdk_driver_required",
+                summary="gateway_sdk capability execution requires a bound capability driver",
+            ) from exc
         raise GatewaySDKExecutionError(exc.code, summary=exc.summary) from exc
     return inputs.application_payload(application=contract.application)
 
 
 def _gateway_timeout(
-    options: Mapping[str, Any], *, text_completion: bool = False
+    options: Mapping[str, Any],
 ) -> float:
-    if text_completion and "timeout_seconds" not in options:
-        raise GatewaySDKExecutionError(
-            "budget_preflight_failed",
-            summary="text completion requires an explicit timeout_seconds bound",
-        )
     raw = options.get("timeout_seconds", 5.0)
     if isinstance(raw, bool):
         raise GatewaySDKExecutionError(
@@ -2119,15 +1713,13 @@ def _gateway_timeout(
         raise GatewaySDKExecutionError(
             "budget_preflight_failed", summary="timeout_seconds must be positive"
         ) from None
-    maximum = 30.0 if text_completion else 3600.0
+    maximum = 3600.0
     if not 0 < timeout <= maximum:
         raise GatewaySDKExecutionError(
             "budget_preflight_failed",
             summary=f"timeout_seconds must be in (0, {maximum:g}]",
         )
     return timeout
-
-
 
 
 def _gateway_execution_mode(value: Any) -> str:

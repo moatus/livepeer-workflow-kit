@@ -1010,7 +1010,7 @@ def test_gateway_transport_redacts_secrets_embedded_in_exception_text():
 
     assert result["status"] == "failed"
     assert secret not in json.dumps(result)
-    assert result["data"]["code"] == "discovery_unavailable"
+    assert result["data"]["code"] == "sdk_driver_required"
 
 
 

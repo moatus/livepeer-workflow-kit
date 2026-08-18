@@ -14,7 +14,8 @@ import math
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+import time
+from typing import Any, Mapping, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -53,6 +54,143 @@ class GatewayAudioTranscript:
             "status": "completed",
             "text": self.text,
             "segments": [dict(segment) for segment in self.segments],
+        }
+
+
+@dataclass(frozen=True)
+class PreparedAudioTranscriptionCall:
+    audio_path: str
+    pcm: bytes
+    timeout_seconds: float
+
+
+class AudioTranscriptionApplicationClient(Protocol):
+    application: str
+
+    async def transcribe_pcm(
+        self, pcm: bytes, *, timeout_seconds: float
+    ) -> Mapping[str, Any] | GatewayAudioTranscript: ...
+
+    async def reserve_session(self, *, timeout_seconds: float) -> Any: ...
+
+
+class AudioTranscriptionDriver:
+    """Driver for the realtime audio transcription application protocol."""
+
+    driver_id = "audio.transcription.realtime-websocket@v1"
+
+    async def prepare(
+        self, inputs: Mapping[str, Any], *, deadline: float
+    ) -> PreparedAudioTranscriptionCall:
+        audio_path = inputs.get("audio_path")
+        if not isinstance(audio_path, str) or not audio_path.strip():
+            raise GatewayAudioProtocolError(
+                "audio_input_invalid", "transcription requires one local audio path"
+            )
+        try:
+            pcm = await asyncio.wait_for(
+                asyncio.to_thread(materialize_pcm16_mono_16khz, audio_path),
+                timeout=max(0.001, deadline - time.monotonic()),
+            )
+        except TimeoutError as exc:
+            raise GatewayAudioProtocolError(
+                "audio_materialization_timeout",
+                "audio materialization exceeded the workflow deadline",
+            ) from exc
+        timeout_seconds = max(0.001, deadline - time.monotonic())
+        return PreparedAudioTranscriptionCall(
+            audio_path=audio_path,
+            pcm=pcm,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def invoke(
+        self,
+        application: AudioTranscriptionApplicationClient,
+        prepared: PreparedAudioTranscriptionCall,
+    ) -> Mapping[str, Any]:
+        transcribe_pcm = getattr(application, "transcribe_pcm", None)
+        if callable(transcribe_pcm):
+            result = await transcribe_pcm(
+                prepared.pcm,
+                timeout_seconds=prepared.timeout_seconds,
+            )
+        else:
+            reserve_session = getattr(application, "reserve_session", None)
+            if not callable(reserve_session):
+                raise GatewayAudioProtocolError(
+                    "provider_incompatible",
+                    "audio transcription driver requires a PCM or session application client",
+                )
+            session = await reserve_session(timeout_seconds=prepared.timeout_seconds)
+            result = await stream_transcription_protocol(session, prepared.pcm)
+        if isinstance(result, GatewayAudioTranscript):
+            payload = result.to_result()
+        else:
+            payload = dict(result)
+        return {
+            "raw": payload,
+            "application": application.application,
+            "pcm_bytes": len(prepared.pcm),
+        }
+
+    def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw = result.get("raw")
+        if not isinstance(raw, Mapping):
+            raise GatewayAudioProtocolError(
+                "malformed_result", "transcription application returned a malformed result"
+            )
+        body = raw.get("data") if isinstance(raw.get("data"), Mapping) else raw
+        text = body.get("text") if isinstance(body, Mapping) else None
+        segments = body.get("segments") if isinstance(body, Mapping) else None
+        if not isinstance(text, str) or not text.strip():
+            raise GatewayAudioProtocolError(
+                "malformed_result",
+                "transcription application returned an empty final transcript",
+            )
+        if segments is None:
+            segments = []
+        if not isinstance(segments, list) or not all(
+            isinstance(item, Mapping) for item in segments
+        ):
+            raise GatewayAudioProtocolError(
+                "malformed_result", "transcription application returned malformed segments"
+            )
+        safe_segments = [dict(item) for item in segments]
+        actual_units = body.get("actual_units", 0) if isinstance(body, Mapping) else 0
+        if isinstance(actual_units, bool) or not isinstance(actual_units, int):
+            actual_units = 0
+        return {
+            "status": "completed",
+            "data": {
+                "text": text.strip(),
+                "segments": safe_segments,
+                "chunks": safe_segments,
+                "actual_units": actual_units,
+                "job_ids": list(body.get("job_ids", []))
+                if isinstance(body, Mapping) and isinstance(body.get("job_ids"), list)
+                else [],
+                "work_ids": list(body.get("work_ids", []))
+                if isinstance(body, Mapping) and isinstance(body.get("work_ids"), list)
+                else [],
+                "raw_responses": list(body.get("raw_responses", []))
+                if isinstance(body, Mapping)
+                and isinstance(body.get("raw_responses"), list)
+                else [dict(body)] if isinstance(body, Mapping) else [],
+            },
+            "usage": {"pcm_bytes": int(result.get("pcm_bytes") or 0)},
+            "events": [],
+            "provider_metadata": {
+                "driver_id": self.driver_id,
+                "application": str(result.get("application") or ""),
+                "protocol": GATEWAY_AUDIO_PROFILE,
+                "request_bounds": {
+                    "sample_rate_hz": GATEWAY_AUDIO_SAMPLE_RATE,
+                    "channels": GATEWAY_AUDIO_CHANNELS,
+                    "sample_width_bytes": GATEWAY_AUDIO_SAMPLE_WIDTH,
+                    "chunk_ms": GATEWAY_AUDIO_CHUNK_MS,
+                },
+            },
         }
 
 
@@ -265,10 +403,13 @@ async def stream_transcription_protocol(
 
 
 __all__ = [
+    "AudioTranscriptionApplicationClient",
+    "AudioTranscriptionDriver",
     "GATEWAY_AUDIO_APPLICATION",
     "GATEWAY_AUDIO_PROFILE",
     "GatewayAudioProtocolError",
     "GatewayAudioTranscript",
+    "PreparedAudioTranscriptionCall",
     "materialize_pcm16_mono_16khz",
     "stream_transcription_protocol",
     "transcription_websocket_url",

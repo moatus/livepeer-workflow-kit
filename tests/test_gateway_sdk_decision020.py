@@ -228,17 +228,18 @@ def test_multiple_metered_ticks_exact_bound_and_next_tick_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     per_tick = 11  # ceil(10 * 1012 / 1000)
-    completed, payments, sdk = _run(
+    failed, payments, sdk = _run(
         monkeypatch, [_candidate("a", 10)], budget=per_tick * 3, extra_ticks=2
     )
-    assert completed["status"] == "completed"
-    assert len(payments) == 3
-    assert {p["maxPrice"]["price"] for p in payments} == {str(per_tick)}
-    budget = completed["provider_metadata"]["budget_preflight"]
-    assert budget["cumulative_authorized_wei"] == str(per_tick * 3)
-    assert len(budget["authorization_ticks"]) == 3
-    lifecycle = completed["provider_metadata"]["provider_lifecycle"]
-    assert sdk.runner_request_count == 2
+    assert failed["status"] == "failed"
+    assert failed["data"]["code"] == "sdk_spend_ceiling_unavailable"
+    assert payments == []
+    assert sdk.call_kwargs == []
+    metadata = failed["provider_metadata"]
+    assert metadata["cumulative_authorized_wei"] == "0"
+    assert metadata["payment_observed"] is False
+    lifecycle = metadata["provider_lifecycle"]
+    assert sdk.runner_request_count == 0
     assert lifecycle["runner_request_count"] == {
         "status": "unknown",
         "value": None,
@@ -248,19 +249,18 @@ def test_multiple_metered_ticks_exact_bound_and_next_tick_rejected(
     assert lifecycle["max_payment_challenge_retries"]["status"] == "unknown"
     assert lifecycle["signer_authorization_attempt_count"] == {
         "status": "known",
-        "value": 3,
+        "value": 0,
         "source": "command_authorization_ledger",
     }
-    assert "paid_retry_count" not in json.dumps(completed)
-    assert "max_payment_challenge_retries" not in sdk.call_kwargs[0]
+    assert "paid_retry_count" not in json.dumps(failed)
 
     failed, blocked, _ = _run(
         monkeypatch, [_candidate("a", 10)], budget=per_tick * 2, extra_ticks=2
     )
     assert failed["status"] == "failed"
-    assert failed["data"]["code"] == "native_budget_exceeded"
-    assert len(blocked) == 2
-    assert failed["provider_metadata"]["cumulative_authorized_wei"] == "22"
+    assert failed["data"]["code"] == "sdk_spend_ceiling_unavailable"
+    assert blocked == []
+    assert failed["provider_metadata"]["cumulative_authorized_wei"] == "0"
 
     output = os.environ.get("LIVEPEER_D020_PROBE_OUTPUT")
     if output:
@@ -298,12 +298,11 @@ def test_candidate_activity_shares_ledger_and_sdk_shape_is_not_rejected(
         budget=22,
         reject_after_payment={"first"},
     )
-    assert result["status"] == "completed"
-    assert len(payments) == 2
-    assert [call["runner"].runner_id for call in sdk.call_kwargs] == ["first", "second"]
-    attempts = result["provider_metadata"]["attempt"]["candidate_attempts"]
-    assert [attempt["outcome"] for attempt in attempts] == ["runner_rejected", "completed"]
-    assert attempts[-1]["cumulative_authorized_wei"] == "22"
+    assert result["status"] == "failed"
+    assert result["data"]["code"] == "sdk_spend_ceiling_unavailable"
+    assert payments == []
+    assert sdk.call_kwargs == []
+    assert result["provider_metadata"]["cumulative_authorized_wei"] == "0"
 
 
 def test_one_wei_below_rate_fails_before_signer(
@@ -325,9 +324,10 @@ def test_malformed_unparseable_price_is_skipped(monkeypatch: pytest.MonkeyPatch)
         [_candidate("bad", "NaN", "fixed"), _candidate("good", 10, "fixed")],
         budget=11,
     )
-    assert result["status"] == "completed"
-    assert len(payments) == 1
-    assert [call["runner"].runner_id for call in sdk.call_kwargs] == ["good"]
+    assert result["status"] == "failed"
+    assert result["data"]["code"] == "sdk_spend_ceiling_unavailable"
+    assert payments == []
+    assert sdk.call_kwargs == []
 
 
 def test_signer_boundary_is_truthful_when_public_session_ids_match(
@@ -336,13 +336,14 @@ def test_signer_boundary_is_truthful_when_public_session_ids_match(
     result, payments, _ = _run(
         monkeypatch, [_candidate("fixed", 10, "fixed")], budget=11
     )
-    assert result["status"] == "completed"
-    assert len(payments) == 1
+    assert result["status"] == "failed"
+    assert result["data"]["code"] == "sdk_spend_ceiling_unavailable"
+    assert payments == []
     metadata = result["provider_metadata"]
-    assert metadata["payment_observed"] is True
-    assert metadata["budget_preflight"]["cumulative_authorized_wei"] == "11"
+    assert metadata["payment_observed"] is False
+    assert metadata["cumulative_authorized_wei"] == "0"
     assert result["session"] == {}
     cost = cost_from_capability_result(result)
-    assert cost["native"]["authorized_wei"] == {"status": "known", "value": 11}
-    assert cost["native"]["paid_wei"]["status"] == "unknown"
+    assert cost["native"]["authorized_wei"] == {"status": "known", "value": 0}
+    assert cost["native"]["paid_wei"] == {"status": "known", "value": 0}
     assert cost["usd"] == {"status": "unknown", "actual": None, "source": None}
