@@ -12,6 +12,7 @@ from typing import Any, Mapping
 import pytest
 
 from livepeer_roboflow import cli
+import livepeer_roboflow.runtime as runtime_module
 import livepeer_roboflow.workflow_executor as workflow_executor
 
 
@@ -103,7 +104,7 @@ def test_native_only_workflow_never_invokes_livepeer_runtime_factory(
         calls["factory"] += 1
         raise AssertionError("native-only workflow must not create Livepeer runtime")
 
-    monkeypatch.setattr(workflow_executor, "create_livepeer_runtime", factory)
+    monkeypatch.setattr(runtime_module, "create_livepeer_runtime", factory)
     rc = cli.main(["run", "--workflow", str(native_workflow_path), "--json"])
     payload = json.loads(capsys.readouterr().out)
 
@@ -123,7 +124,7 @@ def test_native_only_workflow_ignores_stale_livepeer_provider_flags(
         calls["factory"] += 1
         raise AssertionError("native-only workflow must not create Livepeer runtime")
 
-    monkeypatch.setattr(workflow_executor, "create_livepeer_runtime", factory)
+    monkeypatch.setattr(runtime_module, "create_livepeer_runtime", factory)
     rc = cli.main(
         [
             "run",
@@ -193,7 +194,7 @@ def test_multiblock_graph_containing_livepeer_block_executes(
         }
     ]
     monkeypatch.setattr(
-        workflow_executor,
+        runtime_module,
         "create_livepeer_runtime",
         lambda **_kwargs: _RuntimeForPhase1(),
     )

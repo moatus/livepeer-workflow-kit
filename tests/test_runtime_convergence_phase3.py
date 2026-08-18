@@ -24,6 +24,7 @@ from livepeer_roboflow.runtime import (
     LivepeerRuntime,
     RunLimits,
 )
+import livepeer_roboflow.runtime as runtime_module
 import livepeer_roboflow.workflow_executor as workflow_executor
 
 
@@ -165,7 +166,7 @@ def test_transcription_and_text_blocks_share_runtime_and_run_limits(
         lambda _path: b"\0\0" * 1600,
     )
     monkeypatch.setattr(
-        workflow_executor, "create_livepeer_runtime", lambda **_kwargs: runtime
+        runtime_module, "create_livepeer_runtime", lambda **_kwargs: runtime
     )
 
     result = workflow_executor.run_workflow(

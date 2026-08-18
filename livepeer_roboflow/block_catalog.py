@@ -24,6 +24,7 @@ _LIVEPEER_PROVIDERS = (ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER)
 _CONVERGED_BLOCK_CAPABILITIES = {
     "roboflow_livepeer_blocks/livepeer_text_completion@v1": "text.completion",
     "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1": "audio.transcription",
+    "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1": "image.analysis",
 }
 
 

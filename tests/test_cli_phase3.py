@@ -371,31 +371,23 @@ def test_direct_helpers_are_explicit_and_surface_normalized_result(
     media.write_bytes(b"fixture")
     calls: list[Dict[str, Any]] = []
 
-    class FakeClient:
-        def _call(self, input: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
-            calls.append({"input": input, **kwargs})
-            return {
-                "schema_version": "livepeer.capability_result.v1",
-                "capability": "test:capability",
-                "offering": "test-offering",
-                "provider": "endpoint",
-                "status": "completed",
-                "data": {"text": "ok"},
-                "events": [],
-                "artifacts": [],
-                "usage": {},
-                "provider_metadata": {},
-                "session": {},
-            }
+    def fake_execute(driver: Any, input: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+        calls.append({"driver": driver, "input": input, **kwargs})
+        return {
+            "schema_version": "livepeer.capability_result.v1",
+            "capability": "test:capability",
+            "offering": "test-offering",
+            "provider": "endpoint",
+            "status": "completed",
+            "data": {"text": "ok"},
+            "events": [],
+            "artifacts": [],
+            "usage": {},
+            "provider_metadata": {},
+            "session": {},
+        }
 
-        transcribe = _call
-        analyze_image = _call
-
-    monkeypatch.setattr(
-        cli,
-        "_direct_capability_client",
-        lambda args: (FakeClient(), []),
-    )
+    monkeypatch.setattr(cli, "execute_livepeer_capability", fake_execute)
     rc = cli.main(
         [
             verb,
@@ -414,33 +406,48 @@ def test_direct_helpers_are_explicit_and_surface_normalized_result(
     assert payload["max_total_units"] == 7
     assert payload["capability_result"]["status"] == "completed"
     assert calls[0]["provider"] == "endpoint"
-    assert calls[0]["options"] == {"max_total_units": 7}
+    assert calls[0]["max_price_wei"] is None
+    assert calls[0]["timeout_seconds"] is None
     if verb == "transcribe":
+        assert calls[0]["input"]["max_total_units"] == 7
+        assert "max_total_units_per_chunk" not in calls[0]["input"]
+    else:
         assert calls[0]["input"]["max_total_units"] == 7
 
 
-def test_runner_provider_is_available_only_for_bounded_image_development() -> None:
+def test_runner_provider_is_not_on_direct_helper_provider_surface() -> None:
     parser = cli.build_parser()
+    for command, path in (("analyze", "frame.png"), ("transcribe", "sample.wav")):
+        with pytest.raises(cli.CLIUsageError):
+            parser.parse_args(
+                [
+                    command,
+                    path,
+                    "--provider",
+                    "runner",
+                    "--json",
+                ]
+            )
+
     analyze = parser.parse_args(
         [
             "analyze",
             "frame.png",
             "--provider",
-            "runner",
+            "endpoint",
             "--max-total-units",
             "1",
             "--offline",
             "--json",
         ]
     )
-    assert analyze.provider == "runner"
+    assert analyze.provider == "endpoint"
     assert analyze.max_total_units == 1
-
     with pytest.raises(cli.CLIUsageError):
         parser.parse_args(
             [
-                "transcribe",
-                "sample.wav",
+                "analyze",
+                "frame.png",
                 "--provider",
                 "runner",
                 "--json",

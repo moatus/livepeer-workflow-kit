@@ -10,14 +10,29 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Runtime convergence Phase 6 fixer, 2026-08-18] Low — direct
+  `transcribe`/`analyze` still accept discovery-only flags (`--offline`,
+  `--catalog`, `--runners-toml`, and Foundation discovery options) inherited
+  from adjacent capability-search surfaces, but the shared runtime-backed
+  helper path ignores them. Decide in Phase 7 whether to reject these flags on
+  direct verbs or wire an explicitly authoring-only discovery source without
+  adding a second execution path.
+- [Runtime convergence Phase 6 fixer, 2026-08-18] Low — endpoint image
+  analysis now receives bounded runtime deadlines from the image driver, but
+  `EndpointImageAnalysisApplicationClient.analyze_image` still delegates to the
+  synchronous legacy image client in a worker thread and does not pass
+  `timeout_seconds` into that client. Replace or wrap this with a cancellable
+  async endpoint image transport during the Phase 7 deletion sweep.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
   runtime provider clients still contain temporary application/route bindings
   (`endpoint` OpenAI chat defaults, endpoint audio defaults, and the
   `gateway_sdk` text canary offering lookup). Phase 4 leaves those decisions
   in place only to avoid a route-binding refactor while fixing endpoint parity;
-  this entry is recorded Phase 5/6 debt, not a structural tracker;
-  move them into installed driver/application binding declarations when the
-  Phase 5 catalog and Phase 6 construction cleanup own that surface.
+  this entry is recorded Phase 5/6 debt, not a structural tracker. Phase 6
+  removed the direct CLI and image-block provider constructors but still leaves
+  these defaults centralized in the one runtime factory. Move them into
+  installed driver/application binding declarations when that binding surface
+  is split from construction.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 4/6 debt —
   Gateway SDK shared-runtime success remains intentionally fail-closed for both
   text (`sdk_spend_ceiling_unavailable`) and transcription

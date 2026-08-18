@@ -69,13 +69,7 @@ from livepeer_roboflow.capabilities import (
     ENDPOINT_PROVIDER,
     GATEWAY_SDK_PROVIDER,
     RUNNER_PROVIDER,
-    CapabilityManifestEntry,
     CapabilityProviderError,
-    CapabilityRegistry,
-    EndpointProvider,
-    GatewaySDKProvider,
-    HandlerEndpointTransport,
-    RunnerProvider,
     VisionCapabilityAdapter,
 )
 
@@ -369,17 +363,19 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
         vision_offering: Optional[str] = None,
         capability_adapter: Optional[VisionCapabilityAdapter] = None,
         analyzer_cls: Type[Florence2InferenceAnalyzer] = Florence2InferenceAnalyzer,
+        livepeer_runtime: Any = None,
     ) -> None:
         self._roboflow_api_key = roboflow_api_key
         self._roboflow_inference_url = roboflow_inference_url
         self._vision_backend = vision_backend or init_vision_backend()
         self._runner_url = florence2_runner_url or init_florence2_runner_url()
-        self._livepeer_api_key = livepeer_api_key or init_open_clearinghouse_api_key()
+        self._livepeer_api_key = livepeer_api_key
         self._livepeer_base_url = livepeer_base_url or init_open_clearinghouse_url()
         self._capability = vision_capability or init_vision_capability()
         self._offering = vision_offering or init_vision_offering()
         self._analyzer_cls = analyzer_cls
         self._capability_adapter = capability_adapter
+        self._runtime = livepeer_runtime
         self._paid_operations_opened = 0
 
     @classmethod
@@ -393,6 +389,7 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
             "livepeer_base_url",
             "vision_capability",
             "vision_offering",
+            "livepeer_runtime",
         ]
 
     @classmethod
@@ -415,67 +412,23 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
     ) -> VisionCapabilityAdapter:
         if self._capability_adapter is not None:
             return self._capability_adapter
-
-        def _analyze(*, invocation: Any, entry: Any) -> Dict[str, Any]:
-            del entry
-
-            def _audit_open(metadata: Dict[str, Any]) -> None:
-                job_audit_path.parent.mkdir(parents=True, exist_ok=True)
-                with job_audit_path.open("a", encoding="utf-8") as stream:
-                    stream.write(json.dumps(metadata, sort_keys=True) + "\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-
-            analyzer = self._analyzer_cls(
-                model_id=model_id,
-                api_key=self._roboflow_api_key,
-                api_url=self._roboflow_inference_url,
-                vision_backend=backend,
-                runner_url=runner_url,
-                livepeer_api_key=self._livepeer_api_key,
-                livepeer_base_url=self._livepeer_base_url,
-                livepeer_capability=capability,
-                livepeer_offering=offering,
-                max_total_units=max_total_units,
-                job_open_callback=_audit_open,
-                selected_livepeer_offering=selected_offering,
-            )
-            try:
-                return analyzer.analyze_image(
-                    invocation.input["image_path"],
-                    tasks=analysis_tasks,
-                )
-            finally:
-                close = getattr(analyzer, "close", None)
-                if callable(close):
-                    close()
-
-        if provider == ENDPOINT_PROVIDER:
-            provider_impl: Any = EndpointProvider(
-                HandlerEndpointTransport({"analyze_image": _analyze})
-            )
-        elif provider == RUNNER_PROVIDER:
-            provider_impl = RunnerProvider(
-                HandlerEndpointTransport({"analyze_image": _analyze})
-            )
-        elif provider == GATEWAY_SDK_PROVIDER:
-            provider_impl = GatewaySDKProvider.from_env()
-        else:
-            raise ValueError(f"unsupported capability provider {provider!r}")
-
-        entry = CapabilityManifestEntry(
-            capability=capability,
-            offering=offering,
-            tasks=("vision", "analyze-image"),
-            transports=("http-json",),
-            providers=(provider,),
-            sources=("workflow-block",),
-            endpoint=runner_url,
-            provider_availability={provider: True},
+        del (
+            model_id,
+            backend,
+            runner_url,
+            capability,
+            offering,
+            provider,
+            analysis_tasks,
+            max_total_units,
+            job_audit_path,
+            selected_offering,
         )
-        return VisionCapabilityAdapter(
-            registry=CapabilityRegistry([entry]),
-            providers={provider: provider_impl},
+        from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+        raise FiniteWorkflowError(
+            "livepeer_runtime_missing",
+            "Livepeer image analysis requires an injected LivepeerRuntime",
         )
 
     @staticmethod
@@ -537,6 +490,23 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
         analysis_mode: str = "image_understanding",
         max_total_units: int = 1,
     ) -> BlockResult:
+        if self._runtime is None and self._capability_adapter is None:
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Livepeer image analysis requires an injected LivepeerRuntime",
+            )
+        if self._runtime is not None and hasattr(self._runtime, "execute"):
+            return self._run_with_runtime(
+                image=image,
+                output_dir=output_dir,
+                livepeer_capability=livepeer_capability,
+                livepeer_offering=livepeer_offering,
+                provider=provider,
+                analysis_mode=analysis_mode,
+                max_total_units=max_total_units,
+            )
         images = (
             list(image)
             if isinstance(image, (Batch, list, tuple))
@@ -597,14 +567,15 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
             normalized_backend == "livepeer_remote"
             and self._capability_adapter is None
         ):
-            if not self._livepeer_api_key:
+            livepeer_api_key = self._livepeer_api_key or init_open_clearinghouse_api_key()
+            if not livepeer_api_key:
                 raise ProviderConfigurationError(
                     "Livepeer image-understanding discovery requires "
                     "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
                 )
             selected = LivepeerModulesProvider(
                 base_url=self._livepeer_base_url,
-                api_key=self._livepeer_api_key,
+                api_key=livepeer_api_key,
             ).choose_image_understanding(
                 capability=capability or None,
                 offering=offering or None,
@@ -677,6 +648,112 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
                     "events": result.get("events", []),
                     "artifacts": result.get("artifacts", []),
                     "usage": usage,
+                    "status": result.get("status", "completed"),
+                }
+            )
+        return results
+
+    def _run_with_runtime(
+        self,
+        *,
+        image: Any,
+        output_dir: str,
+        livepeer_capability: str,
+        livepeer_offering: str,
+        provider: str,
+        analysis_mode: str,
+        max_total_units: int,
+    ) -> BlockResult:
+        if str(provider or "").strip() not in {"", ENDPOINT_PROVIDER}:
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "workflow_provider_field_forbidden",
+                "Livepeer provider selection is a run option, not an image block input",
+            )
+        images = (
+            list(image)
+            if isinstance(image, (Batch, list, tuple))
+            else [image]
+        )
+        normalized_mode = str(analysis_mode or "image_understanding").strip().lower()
+        if normalized_mode not in ANALYSIS_MODES:
+            raise ValueError(
+                f"unsupported vision analysis_mode {analysis_mode!r}; "
+                f"expected one of {sorted(ANALYSIS_MODES)}"
+            )
+        bounded_units = int(max_total_units)
+        analysis_tasks = ANALYSIS_MODES[normalized_mode]
+        if bounded_units < len(analysis_tasks):
+            raise ValueError(
+                "max_total_units cannot be lower than the selected vision "
+                f"operation count ({len(analysis_tasks)})"
+            )
+        if bounded_units != 1:
+            raise ValueError(
+                "bounded image understanding requires max_total_units exactly 1"
+            )
+        if len(analysis_tasks) != 1:
+            raise ValueError(
+                "bounded image understanding requires exactly one operation"
+            )
+        if len(images) != 1:
+            raise ValueError(
+                "bounded image understanding accepts exactly one extracted frame"
+            )
+        if self._paid_operations_opened:
+            raise RuntimeError(
+                "bounded image understanding refuses more than one operation "
+                "per block lifecycle"
+            )
+        directory = (
+            Path(output_dir) / "vision-frames"
+            if output_dir
+            else Path(tempfile.mkdtemp(prefix="livepeer-vision-frame-"))
+        )
+        directory.mkdir(parents=True, exist_ok=True)
+        from livepeer_roboflow.capabilities.image_analysis import ImageAnalysisDriver
+        from livepeer_roboflow.runtime import run_async_sync
+
+        results = []
+        for index, frame in enumerate(images):
+            image_path = self._write_image(
+                frame,
+                directory,
+                index,
+                bound_for_paid=True,
+            )
+            self._paid_operations_opened += 1
+            result = run_async_sync(
+                self._runtime.execute(
+                    ImageAnalysisDriver(),
+                    {
+                        "image_path": str(image_path),
+                        "capability": livepeer_capability or self._capability,
+                        "offering": livepeer_offering or self._offering,
+                        "tasks": analysis_tasks,
+                        "max_total_units": bounded_units,
+                    },
+                )
+            )
+            if not isinstance(result, dict):
+                raise RuntimeError("image analysis runtime returned a non-object result")
+            if result.get("status") != "completed":
+                from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+                data = result.get("data")
+                code = data.get("code") if isinstance(data, dict) else None
+                summary = data.get("error") if isinstance(data, dict) else None
+                raise FiniteWorkflowError(
+                    str(code or "image_analysis_failed"),
+                    str(summary or "image analysis operation failed"),
+                )
+            results.append(
+                {
+                    "result": result,
+                    "events": result.get("events", []),
+                    "artifacts": [],
+                    "usage": result.get("usage", {}),
                     "status": result.get("status", "completed"),
                 }
             )

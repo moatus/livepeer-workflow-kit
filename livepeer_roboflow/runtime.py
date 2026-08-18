@@ -29,6 +29,11 @@ from .capabilities.gateway_sdk import (
     gateway_configuration_fields_present,
     load_gateway_sdk,
 )
+from .capabilities.image_analysis import (
+    IMAGE_ANALYSIS_TASK,
+    ImageAnalysisApplicationClient,
+    ImageAnalysisDriver,
+)
 from .capabilities.text_completion import (
     TEXT_COMPLETION_REQUEST_PROFILE,
     TEXT_COMPLETION_TASK,
@@ -238,7 +243,6 @@ class OpenAITextCompletionDriver:
             },
         }
 
-
 _RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
     TEXT_COMPLETION_TASK: RuntimeDriverBinding(
         capability_id=TEXT_COMPLETION_TASK,
@@ -267,6 +271,21 @@ _RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
             GATEWAY_SDK_PROVIDER: {
                 "executable": False,
                 "reason": "sdk_persistent_spend_ceiling_unavailable",
+            },
+        },
+    ),
+    IMAGE_ANALYSIS_TASK: RuntimeDriverBinding(
+        capability_id=IMAGE_ANALYSIS_TASK,
+        driver_id=ImageAnalysisDriver.driver_id,
+        providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
+        executability={
+            ENDPOINT_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+            GATEWAY_SDK_PROVIDER: {
+                "executable": False,
+                "reason": "sdk_spend_ceiling_unavailable",
             },
         },
     ),
@@ -308,6 +327,7 @@ class _UnconfiguredEndpointAudioTranscriptionClient:
         capability: str = ENDPOINT_AUDIO_CAPABILITY,
         offering: str = ENDPOINT_AUDIO_OFFERING,
         response_format: str = ENDPOINT_AUDIO_RESPONSE_FORMAT,
+        max_total_units: int | None = None,
         max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any]:
         del (
@@ -317,11 +337,41 @@ class _UnconfiguredEndpointAudioTranscriptionClient:
             capability,
             offering,
             response_format,
+            max_total_units,
             max_total_units_per_chunk,
         )
         raise FiniteWorkflowError(
             "provider_credentials_missing",
             "endpoint audio transcription requires an injected application client",
+        )
+
+
+class _UnconfiguredEndpointImageAnalysisClient:
+    application = "endpoint/image-analysis"
+
+    async def analyze_image(
+        self,
+        *,
+        image_path: str,
+        meeting_context_prompt: str = "",
+        tasks: tuple[str, ...] = ("<CAPTION>",),
+        timeout_seconds: float,
+        capability: str = "",
+        offering: str = "",
+        max_total_units: int | None = None,
+    ) -> Mapping[str, Any]:
+        del (
+            image_path,
+            meeting_context_prompt,
+            tasks,
+            timeout_seconds,
+            capability,
+            offering,
+            max_total_units,
+        )
+        raise FiniteWorkflowError(
+            "provider_credentials_missing",
+            "endpoint image analysis requires an injected application client",
         )
 
 
@@ -437,6 +487,7 @@ class EndpointAudioTranscriptionApplicationClient:
         capability: str = ENDPOINT_AUDIO_CAPABILITY,
         offering: str = ENDPOINT_AUDIO_OFFERING,
         response_format: str = ENDPOINT_AUDIO_RESPONSE_FORMAT,
+        max_total_units: int | None = None,
         max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any]:
         with tempfile.NamedTemporaryFile(
@@ -455,6 +506,7 @@ class EndpointAudioTranscriptionApplicationClient:
                 capability=capability,
                 offering=offering,
                 response_format=response_format,
+                max_total_units=max_total_units,
                 max_total_units_per_chunk=max_total_units_per_chunk,
                 timeout_seconds=timeout_seconds,
             )
@@ -462,6 +514,94 @@ class EndpointAudioTranscriptionApplicationClient:
             raise FiniteWorkflowError(
                 "provider_malformed_result",
                 "endpoint audio transcription returned a non-object response",
+            )
+        return dict(result)
+
+    async def aclose(self) -> None:
+        if self._owns_client:
+            closer = getattr(self._client, "close", None)
+            if callable(closer):
+                closer()
+
+
+class EndpointImageAnalysisApplicationClient:
+    """Open Clearinghouse endpoint application client for image analysis."""
+
+    application = "endpoint/image-analysis"
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str = DEFAULT_OPEN_CLEARINGHOUSE_URL,
+        client: Any = None,
+        modules_provider: Any = None,
+    ) -> None:
+        if not str(api_key or "").strip():
+            raise FiniteWorkflowError(
+                "provider_credentials_missing",
+                f"endpoint requires {OPEN_CLEARINGHOUSE_API_KEY_ENV}",
+            )
+        self._api_key = str(api_key)
+        self._base_url = str(base_url or DEFAULT_OPEN_CLEARINGHOUSE_URL)
+        self._client = client
+        self._modules_provider = modules_provider
+        self._owns_client = client is None
+
+    async def analyze_image(
+        self,
+        *,
+        image_path: str,
+        meeting_context_prompt: str = "",
+        tasks: tuple[str, ...] = ("<CAPTION>",),
+        timeout_seconds: float,
+        capability: str = "",
+        offering: str = "",
+        max_total_units: int | None = None,
+    ) -> Mapping[str, Any]:
+        del timeout_seconds
+        client = self._client
+        if client is None:
+            try:
+                from roboflow_livepeer_blocks.florence_client import (
+                    LivepeerImageUnderstandingClient,
+                )
+                from roboflow_livepeer_blocks.providers import LivepeerModulesProvider
+            except ModuleNotFoundError as exc:  # pragma: no cover - minimal package path
+                raise FiniteWorkflowError(
+                    "provider_incompatible",
+                    "endpoint image analysis requires the image-understanding client",
+                ) from exc
+            modules_provider = self._modules_provider
+            if modules_provider is None:
+                modules_provider = LivepeerModulesProvider(
+                    base_url=self._base_url,
+                    api_key=self._api_key,
+                )
+            selected = modules_provider.choose_image_understanding(
+                capability=capability or None,
+                offering=offering or None,
+            )
+            client = LivepeerImageUnderstandingClient(
+                livepeer_api_key=self._api_key,
+                livepeer_base_url=self._base_url,
+                capability=selected.capability,
+                offering=selected.offering,
+                use_livepeer_gateway=True,
+                max_total_units=max_total_units or 1,
+                modules_provider=modules_provider,
+            )
+            self._client = client
+        result = await asyncio.to_thread(
+            client.analyze_image,
+            image_path=image_path,
+            meeting_context_prompt=meeting_context_prompt,
+            tasks=tasks,
+        )
+        if not isinstance(result, Mapping):
+            raise FiniteWorkflowError(
+                "provider_malformed_result",
+                "endpoint image analysis returned a non-object response",
             )
         return dict(result)
 
@@ -537,6 +677,7 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
         capability: str = ENDPOINT_AUDIO_CAPABILITY,
         offering: str = ENDPOINT_AUDIO_OFFERING,
         response_format: str = ENDPOINT_AUDIO_RESPONSE_FORMAT,
+        max_total_units: int | None = None,
         max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any]:
         del (
@@ -546,6 +687,7 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
             capability,
             offering,
             response_format,
+            max_total_units,
             max_total_units_per_chunk,
         )
         if not gateway_configuration_fields_present(self._environ):
@@ -568,6 +710,49 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
         raise FiniteWorkflowError(
             "sdk_persistent_spend_ceiling_unavailable",
             "gateway_sdk transcription cannot prove exact persistent-session spend bounds",
+        )
+
+
+class _GatewaySDKUnavailableImageAnalysisClient:
+    application = "gateway/image-analysis"
+
+    def __init__(
+        self,
+        *,
+        limits: RunLimits | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        self._limits = limits
+        self._environ = dict(os.environ if environ is None else environ)
+
+    async def analyze_image(
+        self,
+        *,
+        image_path: str,
+        meeting_context_prompt: str = "",
+        tasks: tuple[str, ...] = ("<CAPTION>",),
+        timeout_seconds: float,
+        capability: str = "",
+        offering: str = "",
+        max_total_units: int | None = None,
+    ) -> Mapping[str, Any]:
+        del (
+            image_path,
+            meeting_context_prompt,
+            tasks,
+            timeout_seconds,
+            capability,
+            offering,
+            max_total_units,
+        )
+        if not gateway_configuration_fields_present(self._environ):
+            raise FiniteWorkflowError(
+                "provider_credentials_missing",
+                f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
+            )
+        raise FiniteWorkflowError(
+            "sdk_spend_ceiling_unavailable",
+            "gateway_sdk image analysis cannot prove exact spend bounds in this runtime",
         )
 
 
@@ -656,6 +841,7 @@ class LivepeerRuntime:
         limits: RunLimits,
         text_client: TextCompletionApplicationClient | None = None,
         audio_transcription_client: AudioTranscriptionApplicationClient | None = None,
+        image_analysis_client: ImageAnalysisApplicationClient | None = None,
         application_clients: Mapping[str, Any] | None = None,
     ) -> None:
         self.provider = provider
@@ -667,6 +853,12 @@ class LivepeerRuntime:
                 provider=provider,
                 limits=limits,
             )
+        image_binding = image_analysis_client
+        if image_binding is None:
+            image_binding = _default_image_analysis_client(
+                provider=provider,
+                limits=limits,
+            )
         self._application_clients: dict[str, Any] = {
             OpenAITextCompletionDriver.driver_id: text_binding,
         }
@@ -674,6 +866,8 @@ class LivepeerRuntime:
             self._application_clients[AudioTranscriptionDriver.driver_id] = (
                 audio_binding
             )
+        if image_binding is not None:
+            self._application_clients[ImageAnalysisDriver.driver_id] = image_binding
         self._application_clients.update(dict(application_clients or {}))
         self._close_lock = threading.Lock()
         self.close_count = 0
@@ -754,6 +948,16 @@ def _default_audio_transcription_client(
     return _endpoint_audio_transcription_client_from_env()
 
 
+def _default_image_analysis_client(
+    *,
+    provider: Literal["endpoint", "gateway_sdk"],
+    limits: RunLimits,
+) -> ImageAnalysisApplicationClient:
+    if provider == GATEWAY_SDK_PROVIDER:
+        return _GatewaySDKUnavailableImageAnalysisClient(limits=limits)
+    return _endpoint_image_analysis_client_from_env()
+
+
 def _endpoint_text_client_from_env(
     environ: Mapping[str, str] | None = None,
     *,
@@ -786,6 +990,24 @@ def _endpoint_audio_transcription_client_from_env(
     )
 
 
+def _endpoint_image_analysis_client_from_env(
+    environ: Mapping[str, str] | None = None,
+    *,
+    client: Any = None,
+    modules_provider: Any = None,
+) -> ImageAnalysisApplicationClient:
+    env = os.environ if environ is None else environ
+    api_key = str(env.get(OPEN_CLEARINGHOUSE_API_KEY_ENV) or "")
+    if not api_key:
+        return _UnconfiguredEndpointImageAnalysisClient()
+    return EndpointImageAnalysisApplicationClient(
+        api_key=api_key,
+        base_url=str(env.get(OPEN_CLEARINGHOUSE_URL_ENV) or DEFAULT_OPEN_CLEARINGHOUSE_URL),
+        client=client,
+        modules_provider=modules_provider,
+    )
+
+
 def create_livepeer_runtime(
     *,
     provider: str | None,
@@ -805,6 +1027,27 @@ def create_livepeer_runtime(
             max_price_wei=native_budget,
         ),
     )
+
+
+def execute_livepeer_capability(
+    driver: CapabilityDriver,
+    inputs: Mapping[str, Any],
+    *,
+    provider: str | None,
+    max_price_wei: str | int | None = None,
+    timeout_seconds: str | int | None = None,
+) -> Mapping[str, Any]:
+    """Run one convenience capability through the same runtime factory as workflows."""
+
+    runtime = create_livepeer_runtime(
+        provider=provider,
+        max_price_wei=max_price_wei,
+        timeout_seconds=timeout_seconds,
+    )
+    try:
+        return run_async_sync(runtime.execute(driver, inputs))
+    finally:
+        close_runtime_sync(runtime)
 
 
 def validate_livepeer_runtime_options(
@@ -1064,11 +1307,13 @@ __all__ = [
     "CancellationState",
     "LivepeerRuntime",
     "GatewaySDKPersistentApplicationClient",
+    "ImageAnalysisDriver",
     "OpenAITextCompletionDriver",
     "RunLimits",
     "RuntimeDriverBinding",
     "close_runtime_sync",
     "create_livepeer_runtime",
+    "execute_livepeer_capability",
     "run_async_sync",
     "runtime_driver_binding",
     "runtime_driver_bindings",

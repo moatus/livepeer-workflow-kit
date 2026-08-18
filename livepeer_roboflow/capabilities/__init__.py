@@ -70,6 +70,15 @@ from .text_completion import (
     normalize_text_completion_response,
     text_completion_discovery_view,
 )
+from .image_analysis import (
+    IMAGE_ANALYSIS_DEFAULT_TASKS,
+    IMAGE_ANALYSIS_PROFILE,
+    IMAGE_ANALYSIS_TASK,
+    ImageAnalysisApplicationClient,
+    ImageAnalysisDriver,
+    ImageAnalysisProtocolError,
+    PreparedImageAnalysisCall,
+)
 from .gateway_sdk_offline import GatewaySDKSessionTransport
 from .gateway_sdk import (
     DOCTOR_STATES as GATEWAY_SDK_DOCTOR_STATES,
@@ -213,4 +222,11 @@ __all__ = [
     "canonical_text_completion_json_bytes",
     "normalize_text_completion_response",
     "text_completion_discovery_view",
+    "IMAGE_ANALYSIS_DEFAULT_TASKS",
+    "IMAGE_ANALYSIS_PROFILE",
+    "IMAGE_ANALYSIS_TASK",
+    "ImageAnalysisApplicationClient",
+    "ImageAnalysisDriver",
+    "ImageAnalysisProtocolError",
+    "PreparedImageAnalysisCall",
 ]

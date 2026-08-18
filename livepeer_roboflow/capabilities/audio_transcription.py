@@ -67,6 +67,7 @@ class PreparedAudioTranscriptionCall:
     capability: str
     offering: str
     response_format: str
+    max_total_units: int | None
     max_total_units_per_chunk: int | None
 
 
@@ -82,6 +83,7 @@ class AudioTranscriptionApplicationClient(Protocol):
         capability: str = "openai:audio-transcriptions",
         offering: str = "whisper-large-v3",
         response_format: str = "json",
+        max_total_units: int | None = None,
         max_total_units_per_chunk: int | None = None,
     ) -> Mapping[str, Any] | GatewayAudioTranscript: ...
 
@@ -126,6 +128,11 @@ class AudioTranscriptionDriver:
             field="max_total_units_per_chunk",
             code="audio_max_total_units_invalid",
         )
+        max_total_units = _optional_positive_int(
+            inputs.get("max_total_units"),
+            field="max_total_units",
+            code="audio_max_total_units_invalid",
+        )
         try:
             pcm = await asyncio.wait_for(
                 asyncio.to_thread(materialize_pcm16_mono_16khz, audio_path),
@@ -145,6 +152,7 @@ class AudioTranscriptionDriver:
             capability=capability,
             offering=offering,
             response_format=response_format,
+            max_total_units=max_total_units,
             max_total_units_per_chunk=max_total_units_per_chunk,
         )
 
@@ -162,6 +170,7 @@ class AudioTranscriptionDriver:
                 capability=prepared.capability,
                 offering=prepared.offering,
                 response_format=prepared.response_format,
+                max_total_units=prepared.max_total_units,
                 max_total_units_per_chunk=prepared.max_total_units_per_chunk,
             )
         else:
@@ -191,6 +200,18 @@ class AudioTranscriptionDriver:
                 "malformed_result", "transcription application returned a malformed result"
             )
         body = raw.get("data") if isinstance(raw.get("data"), Mapping) else raw
+        prepared = result.get("request")
+        if isinstance(prepared, PreparedAudioTranscriptionCall):
+            actual_units = body.get("actual_units") if isinstance(body, Mapping) else None
+            if (
+                prepared.max_total_units is not None
+                and type(actual_units) is int
+                and actual_units > prepared.max_total_units
+            ):
+                raise GatewayAudioProtocolError(
+                    "audio_max_total_units_exceeded",
+                    "transcription provider exceeded --max-total-units",
+                )
         text = body.get("text") if isinstance(body, Mapping) else None
         segments = body.get("segments") if isinstance(body, Mapping) else None
         if not isinstance(text, str) or not text.strip():
@@ -220,7 +241,6 @@ class AudioTranscriptionDriver:
             ).hexdigest()
         except (TypeError, ValueError, UnicodeEncodeError):
             raw_digest = ""
-        prepared = result.get("request")
         request_bounds: dict[str, Any] = {
             "sample_rate_hz": GATEWAY_AUDIO_SAMPLE_RATE,
             "channels": GATEWAY_AUDIO_CHANNELS,
@@ -234,6 +254,7 @@ class AudioTranscriptionDriver:
                     "capability": prepared.capability,
                     "offering": prepared.offering,
                     "response_format": prepared.response_format,
+                    "max_total_units": prepared.max_total_units,
                     "max_total_units_per_chunk": prepared.max_total_units_per_chunk,
                     "timeout_seconds": prepared.timeout_seconds,
                 }

@@ -356,7 +356,7 @@ def test_livepeer_runtime_aclose_once_on_success_failure_timeout_and_cancellatio
         ),
     )
     monkeypatch.setattr(
-        workflow_executor, "create_livepeer_runtime", lambda **_kwargs: runtime
+        runtime_module, "create_livepeer_runtime", lambda **_kwargs: runtime
     )
 
     if mode == "success":

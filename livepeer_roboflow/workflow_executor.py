@@ -19,8 +19,8 @@ from .finite_workflow import (
     load_finite_workflow,
 )
 from .inference_environment import configure_workflow_only_inference
+from . import runtime as runtime_module
 from .runtime import close_runtime_sync
-from .runtime import create_livepeer_runtime as _create_livepeer_runtime
 from .runtime import validate_livepeer_runtime_options
 
 LIVEPEER_RUNTIME_INIT_PARAMETER = "roboflow_livepeer_blocks.livepeer_runtime"
@@ -84,21 +84,6 @@ def workflow_contains_livepeer_block(workflow: Mapping[str, Any]) -> bool:
     return False
 
 
-def create_livepeer_runtime(
-    *,
-    provider: str | None,
-    max_price_wei: str | int | None,
-    timeout_seconds: str | int | None,
-) -> Any:
-    """Create the one Livepeer runtime for a mixed stock-Roboflow execution."""
-
-    return _create_livepeer_runtime(
-        provider=provider,
-        max_price_wei=max_price_wei,
-        timeout_seconds=timeout_seconds,
-    )
-
-
 def run_workflow(
     workflow: Mapping[str, Any],
     *,
@@ -127,7 +112,7 @@ def run_workflow(
     try:
         engine = factory(workflow, init_parameters, load_livepeer_plugin)
         if uses_livepeer:
-            runtime = create_livepeer_runtime(
+            runtime = runtime_module.create_livepeer_runtime(
                 provider=provider,
                 max_price_wei=max_price_wei,
                 timeout_seconds=timeout_seconds,

@@ -41,7 +41,6 @@ import os
 import shutil
 import sys
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -56,19 +55,16 @@ from .capabilities import (
     CapabilityBroker,
     CapabilityManifestEntry,
     CapabilityRegistry,
-    EndpointProvider,
-    ExistingClientEndpointTransport,
     FoundationDiscoveryClient,
     FoundationDiscoveryError,
-    GatewaySDKProvider,
     gateway_configuration_fields_present,
     gateway_sdk_doctor,
-    LivepeerCapabilityClient,
-    RunnerProvider,
     build_capability_registry,
     load_runners_toml,
     registry_from_foundation,
 )
+from .capabilities.audio_transcription import AudioTranscriptionDriver
+from .capabilities.image_analysis import ImageAnalysisDriver
 from .capabilities.discovery import DEFAULT_RUNNERS_TOML
 from .capabilities.discovery import AUDIO_STREAM_TASK
 from .cli_contract import CLI_EVENT_SCHEMA_VERSION, CLI_SCHEMA_VERSION, envelope, event_record
@@ -117,6 +113,7 @@ from .workflow_executor import (
     run_workflow,
     workflow_contains_livepeer_block,
 )
+from .runtime import execute_livepeer_capability, validate_livepeer_runtime_options
 
 # Plugin namespace + step-type prefix used by the meeting-memory workflow blocks.
 PLUGIN_NAMESPACE = "roboflow_livepeer_blocks"
@@ -2962,168 +2959,15 @@ def cmd_artifacts_get(args: argparse.Namespace) -> int:
 # ======================================================================================
 
 
-def _direct_capability_client(
-    args: argparse.Namespace,
-) -> Tuple[LivepeerCapabilityClient, List[Any]]:
-    closers: List[Any] = []
-    if args.provider == RUNNER_PROVIDER:
-        if getattr(args, "command", "") != "analyze":
-            raise ValueError("runner provider currently supports direct analyze only")
-        if args.max_total_units != 1:
-            raise ValueError("runner image analysis requires max_total_units exactly 1")
-        from roboflow_livepeer_blocks.florence_client import (
-            LivepeerImageUnderstandingClient,
-        )
-
-        broker = CapabilityBroker(load_runners_toml(args.runners_toml))
-        binding = broker.resolve(VISION_SCREEN_TASK)
-        probe = broker.probe(VISION_SCREEN_TASK, timeout=5)
-        if not probe.ok or probe.model_loaded is not True:
-            raise ValueError(f"runner image analysis is unavailable: {probe.detail}")
-        capability = str(binding.capability or VISION_SCREEN_TASK)
-        offering = str(binding.offering or "")
-        if args.capability and args.capability != capability:
-            raise ValueError(
-                f"runner capability is {capability!r}, not {args.capability!r}"
-            )
-        if args.offering and args.offering != offering:
-            raise ValueError(
-                f"runner offering is {offering!r}, not {args.offering!r}"
-            )
-        vision = LivepeerImageUnderstandingClient(
-            base_url=binding.url,
-            capability=capability,
-            offering=offering,
-            use_livepeer_gateway=False,
-            max_total_units=1,
-        )
-        closers.append(vision)
-        provider = RunnerProvider(
-            ExistingClientEndpointTransport({"analyze_image": vision})
-        )
-        registry = CapabilityRegistry(
-            (
-                CapabilityManifestEntry(
-                    capability=capability,
-                    offering=offering,
-                    tasks=("vision", "analyze-image", VISION_SCREEN_TASK),
-                    transports=("http-json",),
-                    providers=(RUNNER_PROVIDER,),
-                    sources=("runners.toml",),
-                    endpoint=binding.url,
-                    configured=True,
-                    provider_availability={RUNNER_PROVIDER: True},
-                    metadata={
-                        "execution_mode": "self_hosted",
-                        "testing_tier": "T1",
-                        "t2_eligible": False,
-                    },
-                ),
-            )
-        )
-    elif (
-        args.provider == GATEWAY_SDK_PROVIDER
-        and getattr(args, "command", "") == "transcribe"
-    ):
-        registry = CapabilityRegistry.from_local_manifests(
-            asset_path("capability-manifests"),
-            gateway_configured=True,
-        )
-    else:
-        registry = _capability_registry(args)
-
-    if args.provider == RUNNER_PROVIDER:
-        pass
-    elif args.provider == GATEWAY_SDK_PROVIDER:
-        provider = GatewaySDKProvider.from_env()
-    elif args.provider == ENDPOINT_PROVIDER:
-        api_key = os.environ.get("LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY")
-        if not api_key:
-            raise ValueError(
-                "endpoint provider requires LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
-            )
-        from roboflow_livepeer_blocks.client import LivepeerOpenClearinghouseClient
-        from roboflow_livepeer_blocks.config import DEFAULT_OPEN_CLEARINGHOUSE_URL
-        from roboflow_livepeer_blocks.florence_client import (
-            LivepeerImageUnderstandingClient,
-        )
-        from roboflow_livepeer_blocks.providers import LivepeerModulesProvider
-
-        base_url = os.environ.get(
-            "LIVEPEER_OPEN_CLEARINGHOUSE_URL",
-            DEFAULT_OPEN_CLEARINGHOUSE_URL,
-        )
-        audio = LivepeerOpenClearinghouseClient(api_key=api_key, base_url=base_url)
-        modules_provider = LivepeerModulesProvider(
-            base_url=base_url,
-            api_key=api_key,
-        )
-        selected_vision = None
-        if getattr(args, "command", "") == "analyze":
-            selected_vision = modules_provider.choose_image_understanding(
-                capability=args.capability,
-                offering=args.offering,
-            )
-            registry = CapabilityRegistry(
-                (
-                    CapabilityManifestEntry(
-                        capability=selected_vision.capability,
-                        offering=selected_vision.offering,
-                        tasks=("vision", "analyze-image"),
-                        transports=("http-json",),
-                        providers=(ENDPOINT_PROVIDER,),
-                        sources=("loc-live-selection",),
-                        configured=True,
-                        provider_availability={ENDPOINT_PROVIDER: True},
-                    ),
-                )
-            )
-        vision = LivepeerImageUnderstandingClient(
-            livepeer_api_key=api_key,
-            livepeer_base_url=base_url,
-            capability=selected_vision.capability if selected_vision else "",
-            offering=selected_vision.offering if selected_vision else "",
-            use_livepeer_gateway=True,
-            max_total_units=args.max_total_units,
-            modules_provider=modules_provider,
-        )
-        closers.extend((audio, vision))
-        provider = EndpointProvider(
-            ExistingClientEndpointTransport(
-                {
-                    "transcribe": audio,
-                    "analyze_image": vision,
-                }
-            ),
-            secret_values=(api_key,),
-        )
-    else:  # pragma: no cover - argparse choices own this invariant
-        raise ValueError(f"unsupported provider: {args.provider}")
-    return LivepeerCapabilityClient(
-        registry=registry,
-        providers={args.provider: provider},
-    ), closers
-
-
-def _close_clients(clients: Sequence[Any]) -> None:
-    for client in clients:
-        closer = getattr(client, "close", None)
-        if callable(closer):
-            closer()
-
-
 def cmd_transcribe(args: argparse.Namespace) -> int:
     audio = Path(args.audio).expanduser()
     if not audio.is_file():
         raise ValueError(f"audio input is not a file: {audio}")
-    gateway_options: Dict[str, Any] = {}
     if args.provider == GATEWAY_SDK_PROVIDER:
-        if args.max_price_wei is None or args.timeout_seconds is None:
-            raise CLIUsageError(
-                "gateway_sdk transcribe requires --max-price-wei and --timeout-seconds"
-            )
-        max_price_wei = parse_max_price_wei(args.max_price_wei)
-        timeout_seconds = _parse_transcription_timeout(args.timeout_seconds)
+        validate_livepeer_runtime_options(
+            provider=args.provider,
+            max_price_wei=args.max_price_wei,
+        )
         if not gateway_configuration_fields_present(os.environ):
             cost = prepayment_run_cost()
             payload = {
@@ -3148,28 +2992,20 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
                 ),
             )
             return 1
-        gateway_options = {
-            "timeout_seconds": timeout_seconds,
-            "budget": {"max_price_wei": max_price_wei},
-        }
-    client, closers = _direct_capability_client(args)
     capability_input: Dict[str, Any] = {"audio_path": str(audio.resolve())}
+    if args.capability:
+        capability_input["capability"] = args.capability
+    if args.offering:
+        capability_input["offering"] = args.offering
     if args.max_total_units is not None:
         capability_input["max_total_units"] = args.max_total_units
-    try:
-        result = client.transcribe(
-            capability_input,
-            provider=args.provider,
-            capability=args.capability,
-            offering=args.offering,
-            options=(
-                gateway_options
-                if args.provider == GATEWAY_SDK_PROVIDER
-                else {"max_total_units": args.max_total_units}
-            ),
-        )
-    finally:
-        _close_clients(closers)
+    result = execute_livepeer_capability(
+        AudioTranscriptionDriver(),
+        capability_input,
+        provider=args.provider,
+        max_price_wei=args.max_price_wei,
+        timeout_seconds=args.timeout_seconds,
+    )
     ok = result.get("status") == "completed"
     data = result.get("data") if isinstance(result.get("data"), Mapping) else {}
     error_code = str(data.get("code") or "transcription_failed") if not ok else None
@@ -3200,63 +3036,26 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def _parse_transcription_timeout(value: Any) -> str:
-    raw = str(value or "").strip()
-    try:
-        parsed = Decimal(raw)
-    except InvalidOperation:
-        raise CLIUsageError("--timeout-seconds must be a decimal in (0, 3600]") from None
-    if (
-        not raw
-        or not parsed.is_finite()
-        or not Decimal(0) < parsed <= Decimal(3600)
-        or parsed.as_tuple().exponent < -9
-    ):
-        raise CLIUsageError("--timeout-seconds must be a decimal in (0, 3600]")
-    return raw
-
-
 def cmd_analyze(args: argparse.Namespace) -> int:
     image = Path(args.image).expanduser()
     if not image.is_file():
         raise ValueError(f"image input is not a file: {image}")
-    if args.provider == RUNNER_PROVIDER:
-        from PIL import Image
-        from roboflow_livepeer_blocks.florence_client import (
-            MAX_PAID_IMAGE_BYTES,
-            MAX_PAID_IMAGE_SIDE_PIXELS,
-        )
-
-        size = image.stat().st_size
-        with Image.open(image) as raster:
-            width, height = raster.size
-            raster.verify()
-        if (
-            size < 1
-            or size > MAX_PAID_IMAGE_BYTES
-            or width < 1
-            or height < 1
-            or width > MAX_PAID_IMAGE_SIDE_PIXELS
-            or height > MAX_PAID_IMAGE_SIDE_PIXELS
-        ):
-            raise ValueError(
-                "runner image must be a valid raster no larger than "
-                "512 pixels per side and 1 MiB"
-            )
-    client, closers = _direct_capability_client(args)
-    try:
-        result = client.analyze_image(
-            {
-                "image_path": str(image.resolve()),
-                "meeting_context_prompt": args.prompt,
-            },
-            provider=args.provider,
-            capability=args.capability,
-            offering=args.offering,
-            options={"max_total_units": args.max_total_units},
-        )
-    finally:
-        _close_clients(closers)
+    capability_input: Dict[str, Any] = {
+        "image_path": str(image.resolve()),
+        "meeting_context_prompt": args.prompt,
+        "max_total_units": args.max_total_units,
+    }
+    if args.capability:
+        capability_input["capability"] = args.capability
+    if args.offering:
+        capability_input["offering"] = args.offering
+    result = execute_livepeer_capability(
+        ImageAnalysisDriver(),
+        capability_input,
+        provider=args.provider,
+        max_price_wei=args.max_price_wei,
+        timeout_seconds=args.timeout_seconds,
+    )
     ok = result.get("status") == "completed"
     payload = {
         "command": "analyze",
@@ -3745,11 +3544,7 @@ def build_parser() -> argparse.ArgumentParser:
         direct.add_argument(
             "--provider",
             required=True,
-            choices=(
-                (ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER, RUNNER_PROVIDER)
-                if verb == "analyze"
-                else (ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER)
-            ),
+            choices=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
             help="provider is explicit; no cross-provider fallback",
         )
         direct.add_argument("--capability", default=None)
@@ -3763,25 +3558,21 @@ def build_parser() -> argparse.ArgumentParser:
                 + (" (paid image understanding requires exactly 1)" if verb == "analyze" else "")
             ),
         )
-        if verb == "transcribe":
-            direct.add_argument(
-                "--max-price-wei",
-                default=None,
-                metavar="INTEGER",
-                help=(
-                    "required gateway_sdk command-wide cumulative native "
-                    "authorization budget"
-                ),
-            )
-            direct.add_argument(
-                "--timeout-seconds",
-                default=None,
-                metavar="DECIMAL",
-                help=(
-                    "required gateway_sdk command timeout, including paced audio "
-                    "streaming (maximum 3600)"
-                ),
-            )
+        direct.add_argument(
+            "--max-price-wei",
+            default=None,
+            metavar="INTEGER",
+            help=(
+                "required gateway_sdk command-wide cumulative native "
+                "authorization budget"
+            ),
+        )
+        direct.add_argument(
+            "--timeout-seconds",
+            default=None,
+            metavar="DECIMAL",
+            help="optional command timeout in seconds (default 5; maximum 3600)",
+        )
         direct.add_argument("--catalog", default=None, help="optional LOC catalog JSON")
         direct.add_argument(
             "--offline",
