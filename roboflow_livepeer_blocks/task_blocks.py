@@ -71,7 +71,7 @@ from .block import (
     LivepeerTrueStreamingTranscriptionSessionManifest,
     LivepeerTrueStreamingTranscriptionSessionV1,
 )
-from .providers import LivepeerModulesProvider, run_capability_adapter
+from .providers import run_capability_adapter
 
 EVENT_SCHEMA_VERSION = "livepeer.event.v1"
 
@@ -512,27 +512,6 @@ class LivepeerScreenUnderstandingV1(LivepeerFlorence2ScreenSlideAnalysisV1):
         resolved_backend = (
             vision_backend or self._vision_backend
         ).strip().lower().replace("-", "_")
-        selected_catalog_offering: Any = None
-        if (
-            resolved_backend in {"livepeer_remote", "livepeer", "livepeer_gateway"}
-            and self._capability_adapter is None
-        ):
-            if not self._livepeer_api_key:
-                raise ValueError(
-                    "Livepeer image-understanding discovery requires "
-                    "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
-                )
-            selected = LivepeerModulesProvider(
-                base_url=self._livepeer_base_url,
-                api_key=self._livepeer_api_key,
-            ).choose_image_understanding(
-                capability=resolved_capability or None,
-                offering=resolved_offering or None,
-            )
-            resolved_capability = selected.capability
-            resolved_offering = selected.offering
-            selected_catalog_offering = selected
-            model_id = model_id or selected.offering
         payload = {
             "capture_descriptor": capture_descriptor,
             "output_dir": output_dir,
@@ -543,8 +522,6 @@ class LivepeerScreenUnderstandingV1(LivepeerFlorence2ScreenSlideAnalysisV1):
             "livepeer_capability": resolved_capability,
             "livepeer_offering": resolved_offering,
         }
-        if selected_catalog_offering is not None:
-            payload["selected_livepeer_offering"] = selected_catalog_offering
         return run_capability_adapter(
             task="vision",
             operation="analyze_image",

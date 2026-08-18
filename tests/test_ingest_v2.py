@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import io
 import json
-import multiprocessing
 import os
-import signal
 import shutil
 import struct
 import subprocess
 import sys
 import threading
 import time
-import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -50,12 +47,10 @@ from livepeer_roboflow.ingest import (
 )
 from livepeer_roboflow.session_runtime.timebase import MediaTimebase, SharedAVTimebase
 from livepeer_roboflow.session_runtime.normalize import normalize_result
-from livepeer_roboflow.ingest.audio import _validated_bounded_transcription
 from roboflow_livepeer_blocks.image_blocks import (
     Batch,
     LivepeerImageScreenUnderstandingV1,
 )
-from roboflow_livepeer_blocks.nemo_client import NemoDiarizedTranscriptionClient
 
 
 class FakeProcess:
@@ -87,132 +82,6 @@ class ProcessFactory:
         process = FakeProcess(argv, **kwargs)
         self.processes.append(process)
         return process
-
-
-def _stubborn_bounded_process(
-    connection: Any,
-    runner_url: str,
-    request: dict[str, Any],
-) -> None:
-    """Simulate a synchronous HTTP client whose close does not unblock it."""
-
-    del connection, runner_url
-    audio_path = Path(request["audio_path"])
-    started_path = audio_path.with_suffix(".started")
-    close_path = audio_path.with_suffix(".close-called")
-    started_path.write_text("started\n", encoding="utf-8")
-
-    def _close_without_unblocking(*_: Any) -> None:
-        close_path.write_text("close did not unblock\n", encoding="utf-8")
-
-    signal.signal(signal.SIGTERM, _close_without_unblocking)
-    while True:
-        time.sleep(0.05)
-
-
-def _blocking_bounded_process(
-    connection: Any,
-    runner_url: str,
-    request: dict[str, Any],
-) -> None:
-    """Simulate a request that exits normally when the process is terminated."""
-
-    del connection, runner_url
-    Path(request["audio_path"]).with_suffix(".started").write_text(
-        "started\n",
-        encoding="utf-8",
-    )
-    while True:
-        time.sleep(0.05)
-
-
-def _real_conformer_bounded_result() -> dict[str, Any]:
-    return {
-        "status": "success",
-        "api_endpoint": "/v1/audio/transcriptions",
-        "actual_units": 1,
-        "mode": "local-direct",
-        "text": "real bounded transcript",
-        "segments": [
-            {
-                "start": 0.0,
-                "end": 0.1,
-                "text": "real bounded transcript",
-                "speaker": "speaker_0",
-            }
-        ],
-        "words": [
-            {
-                "start": 0.0,
-                "end": 0.1,
-                "word": "real",
-                "speaker": "speaker_0",
-            }
-        ],
-        "models": {"asr": "stt_en_conformer_ctc_large"},
-    }
-
-
-class _StaticVerboseResponse:
-    def __init__(self, body: dict[str, Any]) -> None:
-        self._body = body
-        self.status_code = 200
-        self.headers = {"X-Livepeer-Work-Units": "1"}
-        self.text = json.dumps(body)
-
-    def json(self) -> dict[str, Any]:
-        return self._body
-
-
-class _StaticNemoHttpClient:
-    def __init__(self, body: dict[str, Any]) -> None:
-        self.body = body
-        self.calls = 0
-
-    def post(self, *_: Any, **__: Any) -> _StaticVerboseResponse:
-        self.calls += 1
-        return _StaticVerboseResponse(self.body)
-
-
-def _verbose_conformer_body(
-    text: str,
-    *,
-    status: str = "success",
-) -> dict[str, Any]:
-    return {
-        "status": status,
-        "task": "transcribe",
-        "language": "english",
-        "duration": 0.1,
-        "text": text,
-        "transcription_id": "dtx_test",
-        "capability": "openai:audio-transcriptions",
-        "mode": "local-direct",
-        "models": {"asr": "stt_en_conformer_ctc_large"},
-        "usage": {"work_units": 1},
-        "speaker_labeled_text": text,
-        "diarization": {
-            "speaker_count": 1,
-            "speakers": [{"id": "speaker_0", "talk_seconds": 0.1}],
-            "segments": [
-                {
-                    "speaker": "speaker_0",
-                    "start": 0.0,
-                    "end": 0.1,
-                    "text": text,
-                }
-            ],
-            "words": [
-                {
-                    "speaker": "speaker_0",
-                    "start": 0.0,
-                    "end": 0.1,
-                    "word": text.split()[0],
-                }
-            ],
-        },
-        "artifacts": {},
-    }
 
 
 @pytest.fixture
@@ -985,7 +854,7 @@ def test_inference_pipeline_error_status_fails_runner() -> None:
         runner(workflow, {})
 
 
-def test_av_runner_waits_for_finite_bounded_audio_after_fast_video_completion(
+def test_av_runner_closes_streaming_audio_after_fast_video_completion(
     context: SourceContext,
 ) -> None:
     lifecycle: list[str] = []
@@ -1022,7 +891,7 @@ def test_av_runner_waits_for_finite_bounded_audio_after_fast_video_completion(
         def cancel(self, reason: str = "") -> None:
             lifecycle.append(f"video.cancel:{reason}")
 
-    class DelayedBoundedAudio:
+    class DelayedStreamingAudio:
         def __call__(
             self,
             source: ResolvedSource,
@@ -1033,11 +902,13 @@ def test_av_runner_waits_for_finite_bounded_audio_after_fast_video_completion(
             del runtime_parameters, shared_timebase
             assert source.open_audio_tap().read()
             assert "source.stop" not in lifecycle
-            lifecycle.append("audio.eof")
-            time.sleep(0.08)
-            assert "source.stop" not in lifecycle
-            lifecycle.append("audio.http.done")
-            return {"text": "bounded"}
+            lifecycle.append("audio.started")
+            deadline = time.monotonic() + 1
+            while "source.stop" not in lifecycle and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert "source.stop" in lifecycle
+            lifecycle.append("audio.closed")
+            return {"text": "streamed"}
 
         def cancel(self, reason: str = "") -> None:
             lifecycle.append(f"audio.cancel:{reason}")
@@ -1045,7 +916,7 @@ def test_av_runner_waits_for_finite_bounded_audio_after_fast_video_completion(
     runner = AVInferencePipelineRunner(
         video_runner=FastVideo(),  # type: ignore[arg-type]
         resolved_source=resolved,
-        audio_runner=DelayedBoundedAudio(),
+        audio_runner=DelayedStreamingAudio(),
         timebase=MediaTimebase("2026-07-19T12:00:00.000Z"),
         cancellation_grace_seconds=0.01,
     )
@@ -1053,187 +924,15 @@ def test_av_runner_waits_for_finite_bounded_audio_after_fast_video_completion(
     result = runner(
         {},
         {
-            "provider": "runner",
-            "audio_transcription_mode": "bounded_http_at_eof",
+            "provider": "endpoint",
         },
     )
 
-    assert time.monotonic() - started_at >= 0.07
+    assert time.monotonic() - started_at < 1
     assert opens["count"] == 1
-    assert result[-1] == {"text": "bounded"}
-    assert lifecycle.index("video.done") < lifecycle.index("audio.http.done")
-    assert lifecycle.index("audio.http.done") < lifecycle.index("source.stop")
-
-
-def test_av_runner_cancellation_stops_finite_bounded_audio_and_source(
-    context: SourceContext,
-    tmp_path: Path,
-) -> None:
-    video_cancelled: list[str] = []
-    stop_count = {"value": 0}
-
-    class Adapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            return io.BytesIO(b"\x00\x00" * 1600)
-
-        def stop(self) -> None:
-            stop_count["value"] += 1
-
-    resolved = ResolvedSource(
-        Adapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "finite-fixture",
-            2,
-            "fixture://finite",
-            "udp://127.0.0.1:1",
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-            metadata={"finite_source": True, "upstream_open_count": 1},
-        ),
-    )
-
-    class FastVideo:
-        def __call__(self, workflow: Any, params: dict[str, Any]) -> dict[str, Any]:
-            del workflow, params
-            return {"frame": 1}
-
-        def cancel(self, reason: str = "") -> None:
-            video_cancelled.append(reason)
-
-    audio_runner = RuntimeAudioTranscriptionRunner(
-        bounded_process_target=_blocking_bounded_process,
-        bounded_shutdown_grace_seconds=0.1,
-    )
-    runner = AVInferencePipelineRunner(
-        video_runner=FastVideo(),  # type: ignore[arg-type]
-        resolved_source=resolved,
-        audio_runner=audio_runner,
-        timebase=MediaTimebase("2026-07-19T12:00:00.000Z"),
-        cancellation_grace_seconds=0.1,
-    )
-    failures: list[BaseException] = []
-
-    def execute() -> None:
-        try:
-            runner(
-                {},
-                {
-                    "provider": "runner",
-                    "audio_transcription_mode": "bounded_http_at_eof",
-                    "audio_runner_url": "http://runner.test",
-                    "session_id": "sess_cancel",
-                    "output_dir": str(tmp_path),
-                },
-            )
-        except BaseException as error:  # noqa: BLE001 - thread handoff assertion
-            failures.append(error)
-
-    worker = threading.Thread(target=execute)
-    worker.start()
-    started_path = tmp_path / "runtime-audio" / "finite-source-pcm.started"
-    deadline = time.monotonic() + 2.0
-    while not started_path.is_file() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert started_path.is_file()
-    runner.cancel("budget expired")
-    worker.join(timeout=1.0)
-
-    assert not worker.is_alive()
-    assert failures and "cancelled" in str(failures[0])
-    assert video_cancelled == ["budget expired"]
-    assert stop_count["value"] >= 1
-
-
-def test_av_runner_cancellation_kills_stubborn_bounded_http_process(
-    context: SourceContext,
-    tmp_path: Path,
-) -> None:
-    video_cancelled: list[str] = []
-    stop_count = {"value": 0}
-
-    class Adapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            return io.BytesIO(b"\x00\x00" * 1600)
-
-        def stop(self) -> None:
-            stop_count["value"] += 1
-
-    resolved = ResolvedSource(
-        Adapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "finite-fixture",
-            2,
-            "fixture://finite",
-            "udp://127.0.0.1:1",
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-            metadata={"finite_source": True, "upstream_open_count": 1},
-        ),
-    )
-
-    class FastVideo:
-        def __call__(self, workflow: Any, params: dict[str, Any]) -> dict[str, Any]:
-            del workflow, params
-            return {"frame": 1}
-
-        def cancel(self, reason: str = "") -> None:
-            video_cancelled.append(reason)
-
-    audio_runner = RuntimeAudioTranscriptionRunner(
-        bounded_process_target=_stubborn_bounded_process,
-        bounded_shutdown_grace_seconds=0.05,
-    )
-    runner = AVInferencePipelineRunner(
-        video_runner=FastVideo(),  # type: ignore[arg-type]
-        resolved_source=resolved,
-        audio_runner=audio_runner,
-        timebase=MediaTimebase("2026-07-19T12:00:00.000Z"),
-        cancellation_grace_seconds=0.5,
-    )
-    failures: list[BaseException] = []
-
-    def execute() -> None:
-        try:
-            runner(
-                {},
-                {
-                    "provider": "runner",
-                    "audio_transcription_mode": "bounded_http_at_eof",
-                    "audio_runner_url": "http://runner.test",
-                    "audio_bounded_request_timeout_seconds": 60,
-                    "session_id": "sess_stubborn_cancel",
-                    "output_dir": str(tmp_path),
-                },
-            )
-        except BaseException as error:  # noqa: BLE001 - thread handoff assertion
-            failures.append(error)
-
-    worker = threading.Thread(target=execute)
-    worker.start()
-    started_path = (
-        tmp_path / "runtime-audio" / "finite-source-pcm.started"
-    )
-    deadline = time.monotonic() + 2.0
-    while not started_path.is_file() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert started_path.is_file()
-
-    cancelled_at = time.monotonic()
-    runner.cancel("budget expired")
-    worker.join(timeout=2.0)
-
-    assert not worker.is_alive()
-    assert time.monotonic() - cancelled_at < 2.0
-    assert failures and "cancelled" in str(failures[0])
-    assert (
-        tmp_path / "runtime-audio" / "finite-source-pcm.close-called"
-    ).is_file()
-    assert video_cancelled == ["budget expired"]
-    assert stop_count["value"] >= 1
-    assert all(
-        child.name != "livepeer-bounded-audio-http"
-        for child in multiprocessing.active_children()
-    )
+    assert result[-1] == {"text": "streamed"}
+    assert lifecycle.index("video.done") < lifecycle.index("source.stop")
+    assert lifecycle.index("source.stop") < lifecycle.index("audio.closed")
 
 
 def test_runtime_audio_reader_streams_pcm_and_writes_transcript_artifacts(
@@ -1378,488 +1077,6 @@ def test_explicit_endpoint_audio_without_key_never_uses_direct_runner_websocket(
     assert opens["count"] == 0
 
 
-def _run_verbose_body_through_bounded_runtime(
-    body: dict[str, Any],
-    *,
-    tmp_path: Path,
-    context: SourceContext,
-) -> dict[str, Any]:
-    class AudioAdapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            return io.BytesIO(b"\x00\x00" * 1600)
-
-        def stop(self) -> None:
-            return None
-
-    resolved = ResolvedSource(
-        AudioAdapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "audio-fixture",
-            2,
-            "fixture://audio",
-            None,
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-            metadata={"finite_source": True},
-        ),
-    )
-
-    def client_factory(_: str) -> NemoDiarizedTranscriptionClient:
-        return NemoDiarizedTranscriptionClient(
-            base_url="http://runner.test",
-            http_client=_StaticNemoHttpClient(body),
-        )
-
-    return RuntimeAudioTranscriptionRunner(
-        bounded_client_factory=client_factory,
-    )(
-        resolved,
-        runtime_parameters={
-            "session_id": "sess_verbose_body",
-            "output_dir": str(tmp_path),
-            "provider": "runner",
-            "audio_runner_url": "http://runner.test",
-            "audio_transcription_mode": "bounded_http_at_eof",
-        },
-        shared_timebase=SharedAVTimebase(
-            MediaTimebase("2026-07-19T12:00:00.000Z")
-        ),
-    )
-
-
-@pytest.mark.parametrize("body_status", ["failed", "error"])
-def test_2xx_failed_verbose_body_reaches_runtime_validator_and_fails(
-    tmp_path: Path,
-    context: SourceContext,
-    body_status: str,
-) -> None:
-    with pytest.raises(RuntimeError, match="did not report success"):
-        _run_verbose_body_through_bounded_runtime(
-            _verbose_conformer_body("real transcript", status=body_status),
-            tmp_path=tmp_path,
-            context=context,
-        )
-
-
-@pytest.mark.parametrize(
-    "placeholder_text",
-    [
-        "placeholder transcription",
-        "placeholder output",
-        "mock ASR output",
-        "fake ASR text",
-        "mock transcription",
-        "synthetic output text",
-        "synthetic response",
-        "this is placeholder",
-        "This is a placeholder transcription.",
-        "test synthetic ASR output",
-        "faketranscript",
-        "mockoutput",
-        "placeholdertext",
-        "syntheticresponse",
-    ],
-)
-def test_placeholder_variants_fail_through_client_normalizer_and_runtime(
-    tmp_path: Path,
-    context: SourceContext,
-    placeholder_text: str,
-) -> None:
-    with pytest.raises(RuntimeError, match="placeholder transcript text"):
-        _run_verbose_body_through_bounded_runtime(
-            _verbose_conformer_body(placeholder_text),
-            tmp_path=tmp_path,
-            context=context,
-        )
-
-
-@pytest.mark.parametrize(
-    "real_text",
-    [
-        "We reviewed the ASR output during the meeting.",
-        "The transcription label was removed before launch.",
-        "Generated voices can produce useful accessibility transcripts.",
-    ],
-)
-@pytest.mark.parametrize("body_status", ["success", "completed"])
-def test_placeholder_filter_preserves_plausible_real_speech_end_to_end(
-    tmp_path: Path,
-    context: SourceContext,
-    real_text: str,
-    body_status: str,
-) -> None:
-    result = _run_verbose_body_through_bounded_runtime(
-        _verbose_conformer_body(real_text, status=body_status),
-        tmp_path=tmp_path,
-        context=context,
-    )
-
-    normalized = normalize_result(
-        type("Session", (), {"session_id": "sess_verbose_body"})(),
-        result,
-    )
-    assert result["text"] == real_text
-    assert result["models"]["asr"] == "stt_en_conformer_ctc_large"
-    assert len(normalized["events"]) == 1
-    assert normalized["events"][0]["payload"]["text"] == real_text
-    assert normalized["search_documents"][0]["text"] == real_text
-
-
-@pytest.mark.parametrize(
-    "nested",
-    [
-        {"x_livepeer": {"status": "failed"}},
-        {"x_livepeer": {"lifecycle": {"status": "error"}}},
-        {"lifecycle": {"status": "failed"}},
-        {"livepeer": {"execution": {"status": "error"}}},
-    ],
-)
-def test_top_success_nested_failure_reaches_runtime_and_fails(
-    tmp_path: Path,
-    context: SourceContext,
-    nested: dict[str, Any],
-) -> None:
-    body = _verbose_conformer_body("genuine meeting transcript", status="success")
-    body.update(nested)
-
-    with pytest.raises(RuntimeError, match="did not report success"):
-        _run_verbose_body_through_bounded_runtime(
-            body,
-            tmp_path=tmp_path,
-            context=context,
-        )
-
-
-def test_finite_runner_audio_materializes_pcm_once_then_calls_bounded_endpoint(
-    tmp_path: Path,
-    context: SourceContext,
-) -> None:
-    pcm = b"\x01\x00" * 1600
-    opens = {"count": 0}
-    call_log = tmp_path / "bounded-call.log"
-
-    class AudioAdapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            opens["count"] += 1
-            return io.BytesIO(pcm)
-
-        def stop(self) -> None:
-            return None
-
-    class BoundedClient:
-        def openai_transcribe_audio_file(self, **kwargs: Any) -> dict[str, Any]:
-            assert kwargs["response_format"] == "verbose_json"
-            assert kwargs["include_artifacts"] is False
-            with call_log.open("a", encoding="utf-8") as handle:
-                handle.write("request\n")
-            with wave.open(kwargs["audio_path"], "rb") as source:
-                assert source.getnchannels() == 1
-                assert source.getsampwidth() == 2
-                assert source.getframerate() == 16_000
-                assert source.readframes(source.getnframes()) == pcm
-            return {
-                "status": "success",
-                "api_endpoint": "/v1/audio/transcriptions",
-                "actual_units": 1,
-                "mode": "local-direct",
-                "text": "real bounded transcript",
-                "segments": [
-                    {
-                        "start": 0.0,
-                        "end": 0.1,
-                        "text": "real bounded transcript",
-                        "speaker": "speaker_0",
-                    }
-                ],
-                "words": [
-                    {"start": 0.0, "end": 0.1, "word": "real", "speaker": "speaker_0"}
-                ],
-                "models": {"asr": "stt_en_conformer_ctc_large"},
-            }
-
-        def close(self) -> None:
-            return None
-
-    resolved = ResolvedSource(
-        AudioAdapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "audio-fixture",
-            2,
-            "fixture://audio",
-            "udp://127.0.0.1:1",
-            AudioTap(
-                "process://fixture/stdout",
-                "pipe",
-                start_media_seconds=2.5,
-            ),
-            context.timebase,
-            metadata={"finite_source": True, "upstream_open_count": 1},
-        ),
-    )
-    runner = RuntimeAudioTranscriptionRunner(
-        client_factory=lambda _: (_ for _ in ()).throw(
-            AssertionError("finite runner mode must not open the streaming client")
-        ),
-        bounded_client_factory=lambda _: BoundedClient(),
-    )
-    result = runner(
-        resolved,
-        runtime_parameters={
-            "session_id": "sess_bounded_audio",
-            "output_dir": str(tmp_path),
-            "provider": "runner",
-            "audio_runner_url": "http://runner.test",
-            "audio_transcription_mode": "bounded_http_at_eof",
-            "audio_max_total_units": 2,
-        },
-        shared_timebase=SharedAVTimebase(
-            MediaTimebase("2026-07-19T12:00:00.000Z")
-        ),
-    )
-
-    assert opens["count"] == 1
-    assert call_log.read_text(encoding="utf-8").splitlines() == ["request"]
-    assert result["text"] == "real bounded transcript"
-    assert result["provider"] == "runner"
-    assert result["execution_mode"] == "self_hosted"
-    assert result["payment_handling"] == "none"
-    assert result["testing_tier"] == "T1"
-    assert result["t2_eligible"] is False
-    assert result["recorded"] is False
-    assert result["provider_metadata"]["transport"] == "bounded_http_at_eof"
-    assert result["provider_metadata"]["source_materialization_count"] == 1
-    assert result["usage"]["actual_units"] == 1
-    assert result["usage"]["payment_metadata_present"] is False
-    assert result["usage"]["cost_usd"] == 0.0
-    assert result["events"][0]["authority"] == "nemo_bounded_asr"
-    assert result["events"][0]["is_final"] is True
-    assert result["events"][0]["asr_model"] == "stt_en_conformer_ctc_large"
-    assert result["events"][0]["media_start_seconds"] == 2.5
-    assert result["events"][0]["media_end_seconds"] == 2.6
-    assert result["events"][0]["payload"]["text"] == "real bounded transcript"
-    assert result["models"]["asr"] == "stt_en_conformer_ctc_large"
-    assert result["words"] == [
-        {
-            "start": 0.0,
-            "end": 0.1,
-            "word": "real",
-            "speaker": "speaker_0",
-        }
-    ]
-    assert result["timebase"]["latest_media_seconds"]["audio"] == 2.6
-
-    normalized = normalize_result(
-        type("Session", (), {"session_id": "sess_bounded_audio"})(),
-        result,
-    )
-    assert len(normalized["events"]) == 1
-    assert len(normalized["search_documents"]) == 1
-    assert normalized["events"][0]["media_start_seconds"] == 2.5
-    assert normalized["events"][0]["media_end_seconds"] == 2.6
-    assert normalized["events"][0]["payload"]["text"] == "real bounded transcript"
-    assert normalized["search_documents"][0]["text"] == "real bounded transcript"
-    assert normalized["search_documents"][0]["media_start_seconds"] == 2.5
-    assert normalized["search_documents"][0]["media_end_seconds"] == 2.6
-
-
-@pytest.mark.parametrize(
-    "overrides,error",
-    [
-        (
-            {
-                "text": "fake streaming transcript 1",
-                "segments": [
-                    {
-                        "start": 0.0,
-                        "end": 0.1,
-                        "text": "fake streaming transcript 1",
-                    }
-                ],
-            },
-            "placeholder transcript text",
-        ),
-        (
-            {"mode": "fake", "models": {"asr": "fake-asr"}},
-            "fake/mock model identity",
-        ),
-    ],
-)
-def test_finite_runner_audio_rejects_placeholder_or_fake_identity(
-    tmp_path: Path,
-    context: SourceContext,
-    overrides: dict[str, Any],
-    error: str,
-) -> None:
-    class AudioAdapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            return io.BytesIO(b"\x00\x00" * 1600)
-
-        def stop(self) -> None:
-            return None
-
-    class BoundedClient:
-        def openai_transcribe_audio_file(self, **kwargs: Any) -> dict[str, Any]:
-            del kwargs
-            result = {
-                "status": "success",
-                "api_endpoint": "/v1/audio/transcriptions",
-                "actual_units": 1,
-                "mode": "local-direct",
-                "text": "real transcript",
-                "segments": [{"start": 0.0, "end": 0.1, "text": "real transcript"}],
-                "words": [{"start": 0.0, "end": 0.1, "word": "real"}],
-                "models": {"asr": "stt_en_conformer_ctc_large"},
-            }
-            result.update(overrides)
-            return result
-
-        def close(self) -> None:
-            return None
-
-    resolved = ResolvedSource(
-        AudioAdapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "audio-fixture",
-            2,
-            "fixture://audio",
-            None,
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-            metadata={"finite_source": True},
-        ),
-    )
-    with pytest.raises(RuntimeError, match=error):
-        RuntimeAudioTranscriptionRunner(
-            bounded_client_factory=lambda _: BoundedClient()
-        )(
-            resolved,
-            runtime_parameters={
-                "session_id": "sess_fake_audio",
-                "output_dir": str(tmp_path),
-                "provider": "runner",
-                "audio_runner_url": "http://runner.test",
-                "audio_transcription_mode": "bounded_http_at_eof",
-            },
-            shared_timebase=SharedAVTimebase(
-                MediaTimebase("2026-07-19T12:00:00.000Z")
-            ),
-        )
-
-
-@pytest.mark.parametrize(
-    "case,error",
-    [
-        ("failed_status", "did not report success"),
-        ("generic_placeholder", "placeholder transcript text"),
-        ("compact_fake_model", "fake/mock model identity"),
-        ("missing_segments", "no explicit timed segments"),
-        ("empty_segments", "no explicit timed segments"),
-        ("segment_missing_start", "omitted explicit start"),
-        ("segment_missing_end", "omitted explicit end"),
-        ("segment_nonnumeric_start", "nonnumeric start"),
-        ("segment_nan_start", "non-finite start"),
-        ("segment_infinite_end", "non-finite end"),
-        ("missing_models", "omitted ASR model identity"),
-        ("missing_asr_model", "omitted ASR model identity"),
-        ("empty_asr_model", "omitted ASR model identity"),
-        ("missing_words", "no explicit timed words"),
-        ("word_missing_start", "omitted explicit start"),
-        ("word_missing_end", "omitted explicit end"),
-        ("word_nonnumeric_start", "nonnumeric start"),
-        ("word_nan_start", "non-finite start"),
-        ("word_infinite_end", "non-finite end"),
-        ("word_outside_audio", "outside the audio"),
-    ],
-)
-def test_bounded_runner_response_validation_fails_closed(
-    case: str,
-    error: str,
-) -> None:
-    result = _real_conformer_bounded_result()
-    if case == "failed_status":
-        result["status"] = "failed"
-    elif case == "generic_placeholder":
-        result["text"] = "placeholder transcript pending"
-    elif case == "compact_fake_model":
-        result["models"]["asr"] = "fakemodel"
-    elif case == "missing_segments":
-        result.pop("segments")
-    elif case == "empty_segments":
-        result["segments"] = []
-    elif case == "segment_missing_start":
-        result["segments"][0].pop("start")
-    elif case == "segment_missing_end":
-        result["segments"][0].pop("end")
-    elif case == "segment_nonnumeric_start":
-        result["segments"][0]["start"] = "0.0"
-    elif case == "segment_nan_start":
-        result["segments"][0]["start"] = float("nan")
-    elif case == "segment_infinite_end":
-        result["segments"][0]["end"] = float("inf")
-    elif case == "missing_models":
-        result.pop("models")
-    elif case == "missing_asr_model":
-        result["models"].pop("asr")
-    elif case == "empty_asr_model":
-        result["models"]["asr"] = " "
-    elif case == "missing_words":
-        result.pop("words")
-    elif case == "word_missing_start":
-        result["words"][0].pop("start")
-    elif case == "word_missing_end":
-        result["words"][0].pop("end")
-    elif case == "word_nonnumeric_start":
-        result["words"][0]["start"] = "0.0"
-    elif case == "word_nan_start":
-        result["words"][0]["start"] = float("nan")
-    elif case == "word_infinite_end":
-        result["words"][0]["end"] = float("inf")
-    elif case == "word_outside_audio":
-        result["words"][0]["end"] = 0.2
-
-    with pytest.raises(RuntimeError, match=error):
-        _validated_bounded_transcription(result, duration_seconds=0.1)
-
-
-def test_runner_audio_bounded_mode_rejects_live_source_before_opening_tap(
-    tmp_path: Path,
-    context: SourceContext,
-) -> None:
-    class AudioAdapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            raise AssertionError("live source must fail before the tap is opened")
-
-        def stop(self) -> None:
-            return None
-
-    resolved = ResolvedSource(
-        AudioAdapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "audio-fixture",
-            2,
-            "fixture://live",
-            None,
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-            metadata={"finite_source": False},
-        ),
-    )
-    with pytest.raises(RuntimeError, match="requires a finite source"):
-        RuntimeAudioTranscriptionRunner()(
-            resolved,
-            runtime_parameters={
-                "session_id": "sess_live_audio",
-                "output_dir": str(tmp_path),
-                "provider": "runner",
-                "audio_runner_url": "http://runner.test",
-                "audio_transcription_mode": "bounded_http_at_eof",
-            },
-            shared_timebase=SharedAVTimebase(
-                MediaTimebase("2026-07-19T12:00:00.000Z")
-            ),
-        )
-
-
 def test_runtime_audio_uses_budgeted_loc_stream_when_endpoint_key_is_present(
     tmp_path: Path,
     context: SourceContext,
@@ -1994,10 +1211,10 @@ def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
 ) -> None:
     calls: list[dict[str, Any]] = []
 
-    class FakeVisionAdapter:
-        def call(self, input: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-            calls.append({"input": input, **kwargs})
-            assert Path(input["image_path"]).is_file()
+    class FakeRuntime:
+        async def execute(self, driver: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+            calls.append({"driver": driver, "inputs": dict(inputs)})
+            assert Path(inputs["image_path"]).is_file()
             return {
                 "status": "completed",
                 "data": {"caption": "screen"},
@@ -2006,9 +1223,7 @@ def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
                 "usage": {"actual_units": 1},
             }
 
-    block = LivepeerImageScreenUnderstandingV1(
-        capability_adapter=FakeVisionAdapter()  # type: ignore[arg-type]
-    )
+    block = LivepeerImageScreenUnderstandingV1(livepeer_runtime=FakeRuntime())
     def write_fixture(
         _image: Any,
         directory: Path,
@@ -2025,14 +1240,11 @@ def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
     monkeypatch.setattr(block, "_write_image", write_fixture)
     result = block.run(
         image=object(),
-        session_id="sess_image",
         output_dir=str(tmp_path),
-        provider="gateway_sdk",
     )
     assert result[0]["status"] == "completed"
     assert result[0]["events"][0]["event_type"] == "vision.frame"
-    assert calls[0]["session"] == {"session_id": "sess_image"}
-    assert calls[0]["provider"] == "gateway_sdk"
+    assert calls[0]["inputs"]["image_path"].endswith("frame-0.jpg")
 
 
 def test_portable_image_block_unpacks_roboflow_batch(
@@ -2041,14 +1253,12 @@ def test_portable_image_block_unpacks_roboflow_batch(
 ) -> None:
     calls: list[dict[str, Any]] = []
 
-    class FakeVisionAdapter:
-        def call(self, input: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-            calls.append({"input": input, **kwargs})
+    class FakeRuntime:
+        async def execute(self, driver: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+            calls.append({"driver": driver, "inputs": dict(inputs)})
             return {"status": "completed", "data": {}, "events": [], "artifacts": []}
 
-    block = LivepeerImageScreenUnderstandingV1(
-        capability_adapter=FakeVisionAdapter()  # type: ignore[arg-type]
-    )
+    block = LivepeerImageScreenUnderstandingV1(livepeer_runtime=FakeRuntime())
 
     def write_fixture(
         image: Any,
@@ -2069,13 +1279,9 @@ def test_portable_image_block_unpacks_roboflow_batch(
         if hasattr(Batch, "init")
         else ["one", "two"]
     )
-    result = block.run(
-        image=image_batch,
-        output_dir=str(tmp_path),
-        vision_backend="remote",
-    )
-
-    assert len(result) == 2
-    assert len(calls) == 2
-    assert calls[0]["input"]["image_path"].endswith("frame-0-one.jpg")
-    assert calls[1]["input"]["image_path"].endswith("frame-1-two.jpg")
+    with pytest.raises(ValueError, match="exactly one extracted frame"):
+        block.run(
+            image=image_batch,
+            output_dir=str(tmp_path),
+        )
+    assert calls == []

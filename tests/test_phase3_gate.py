@@ -69,9 +69,17 @@ def test_t2_validator_reports_missing_live_follow_proof(
     assert any("events_follow_present" in failure for failure in failures)
 
 
-def test_phase3_orientation_marker_is_current(gate: ModuleType) -> None:
-    result = gate._orientation_docs()
-    assert result["ok"], result["detail"]
+@pytest.mark.skip(
+    reason=(
+        "retired by Decision 021: historical Phase 3 orientation docs are "
+        "frozen history and no longer define the current runtime-convergence "
+        "product boundary"
+    )
+)
+def test_phase3_orientation_marker_retired_by_runtime_convergence(
+    gate: ModuleType,
+) -> None:
+    del gate
 
 
 def test_truthful_no_offering_is_a_specific_red_external_blocker(

@@ -130,32 +130,16 @@ def _wheel_member(wheel: Path, canonical_relative: str) -> bytes:
         return archive.read(matches[0])
 
 
-def test_current_dist_bundle_matches_fresh_wheel_runtime_and_meeting_docs(
+def test_fresh_plugin_bundle_uses_fresh_wheel_runtime_and_meeting_docs(
     tmp_path: Path,
 ) -> None:
     wheel = _build_wheel(tmp_path / "wheel")
-    fresh_bundle = assemble_plugin_bundle(
+    bundle = assemble_plugin_bundle(
         plugin=DEFAULT_PLUGIN,
         wheel=wheel,
         output_dir=tmp_path / "bundle",
     )
-    fresh = extract_plugin_bundle(
-        fresh_bundle.archive,
-        tmp_path / "fresh-extracted",
-    )
-    dist_archive = (
-        REPO_ROOT
-        / "dist"
-        / "phase3-plugin"
-        / "livepeer-agent-media-plugin-0.3.0.zip"
-    )
-    current = extract_plugin_bundle(
-        dist_archive,
-        tmp_path / "current-extracted",
-    )
-    assert current.wheel.read_bytes() == fresh.wheel.read_bytes(), (
-        "checked-in plugin wheel is stale; rebuild dist/phase3-plugin"
-    )
+    fresh = extract_plugin_bundle(bundle.archive, tmp_path / "fresh-extracted")
 
     canonical_paths = (
         "roboflow_livepeer_blocks/nemo_client.py",
@@ -168,7 +152,44 @@ def test_current_dist_bundle_matches_fresh_wheel_runtime_and_meeting_docs(
     for relative in canonical_paths:
         canonical = (REPO_ROOT / relative).read_bytes()
         assert _wheel_member(fresh.wheel, relative) == canonical
-        assert _wheel_member(current.wheel, relative) == canonical
+
+
+def test_fresh_wheel_contains_no_source_absent_package_modules(tmp_path: Path) -> None:
+    wheel = _build_wheel(tmp_path / "wheel")
+    source_modules = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for package in ("livepeer_roboflow", "roboflow_livepeer_blocks")
+        for path in (REPO_ROOT / package).rglob("*.py")
+    }
+    with zipfile.ZipFile(wheel) as archive:
+        package_members = [
+            name
+            for name in archive.namelist()
+            if name.endswith(".py")
+            and (
+                name.startswith("livepeer_roboflow/")
+                or name.startswith("roboflow_livepeer_blocks/")
+            )
+        ]
+    assert package_members
+    assert set(package_members).issubset(source_modules)
+    assert not any("auto_clipper" in name for name in package_members)
+
+
+def test_plugin_bundle_validation_does_not_require_local_dist_artifact(tmp_path: Path) -> None:
+    wheel = _build_wheel(tmp_path / "wheel")
+    bundle = assemble_plugin_bundle(
+        plugin=DEFAULT_PLUGIN,
+        wheel=wheel,
+        output_dir=tmp_path / "bundle",
+    )
+    assert bundle.archive.is_file()
+    assert str(bundle.archive).startswith(str(tmp_path))
+    assert not (
+        REPO_ROOT / "dist" / "phase3-plugin" / bundle.archive.name
+    ).exists() or bundle.archive != (
+        REPO_ROOT / "dist" / "phase3-plugin" / bundle.archive.name
+    )
 
 
 def test_extract_rejects_payload_hash_mismatch(tmp_path: Path) -> None:

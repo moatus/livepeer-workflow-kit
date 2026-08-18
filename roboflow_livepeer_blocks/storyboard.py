@@ -384,8 +384,7 @@ class LivepeerStoryboardContentGenerationManifest(WorkflowBlockManifest):
     )
 
     type: Literal[
-        "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
-        "LivepeerStoryboardContentGeneration",
+        "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1"
     ]
     recipe: Union[Selector(kind=[DICTIONARY_KIND]), Dict[str, Any]] = Field(
         description=(

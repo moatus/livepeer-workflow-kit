@@ -22,7 +22,9 @@ from .capabilities.audio_transcription import (
     AudioTranscriptionDriver,
     GATEWAY_AUDIO_APPLICATION,
 )
-from .capabilities.adapters import GatewaySDKConfig
+from .capabilities.adapters import (
+    GatewaySDKConfig,
+)
 from .capabilities.gateway_sdk import (
     GATEWAY_TOKEN_ENV,
     GatewaySDKConfigurationError,
@@ -565,7 +567,6 @@ class EndpointImageAnalysisApplicationClient:
                 from roboflow_livepeer_blocks.florence_client import (
                     LivepeerImageUnderstandingClient,
                 )
-                from roboflow_livepeer_blocks.providers import LivepeerModulesProvider
             except ModuleNotFoundError as exc:  # pragma: no cover - minimal package path
                 raise FiniteWorkflowError(
                     "provider_incompatible",
@@ -573,9 +574,11 @@ class EndpointImageAnalysisApplicationClient:
                 ) from exc
             modules_provider = self._modules_provider
             if modules_provider is None:
-                modules_provider = LivepeerModulesProvider(
-                    base_url=self._base_url,
-                    api_key=self._api_key,
+                modules_provider = create_endpoint_modules_provider(
+                    environ={
+                        OPEN_CLEARINGHOUSE_API_KEY_ENV: self._api_key,
+                        OPEN_CLEARINGHOUSE_URL_ENV: self._base_url,
+                    }
                 )
             selected = modules_provider.choose_image_understanding(
                 capability=capability or None,
@@ -613,7 +616,13 @@ class EndpointImageAnalysisApplicationClient:
 
 
 class _GatewaySDKTextClient:
-    def __init__(self, *, limits: RunLimits, environ: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        limits: RunLimits,
+        environ: Mapping[str, str] | None = None,
+        sdk: Any | None = None,
+    ) -> None:
         self._environ = dict(os.environ if environ is None else environ)
         from .capabilities import build_capability_registry
 
@@ -637,6 +646,7 @@ class _GatewaySDKTextClient:
             self._entry
         ).application
         self._limits = limits
+        self._sdk = sdk
 
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float
@@ -647,12 +657,17 @@ class _GatewaySDKTextClient:
                 "provider_credentials_missing",
                 f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
             )
-        # Phase 4/6 debt: this consolidated driver/runtime path must stay
-        # fail-closed until the official SDK exposes an exact safe spend
-        # primitive for single-shot application calls.
+        try:
+            GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            raise FiniteWorkflowError(
+                str(code or "provider_credentials_missing"),
+                "gateway_sdk configuration is invalid or incomplete",
+            ) from exc
         raise FiniteWorkflowError(
             "sdk_spend_ceiling_unavailable",
-            "gateway_sdk text completion cannot prove exact spend bounds in this runtime",
+            "gateway_sdk text completion cannot prove exact spend bounds before Phase 10 SDK feature detection",
         )
 
 
@@ -1008,11 +1023,35 @@ def _endpoint_image_analysis_client_from_env(
     )
 
 
+def create_endpoint_modules_provider(
+    environ: Mapping[str, str] | None = None,
+) -> Any:
+    env = os.environ if environ is None else environ
+    api_key = str(env.get(OPEN_CLEARINGHOUSE_API_KEY_ENV) or "")
+    if not api_key:
+        raise FiniteWorkflowError(
+            "provider_credentials_missing",
+            f"endpoint requires {OPEN_CLEARINGHOUSE_API_KEY_ENV}",
+        )
+    try:
+        from roboflow_livepeer_blocks.providers import LivepeerModulesProvider
+    except ModuleNotFoundError as exc:  # pragma: no cover - minimal package path
+        raise FiniteWorkflowError(
+            "provider_incompatible",
+            "endpoint discovery requires the Livepeer modules provider",
+        ) from exc
+    return LivepeerModulesProvider(
+        base_url=str(env.get(OPEN_CLEARINGHOUSE_URL_ENV) or DEFAULT_OPEN_CLEARINGHOUSE_URL),
+        api_key=api_key,
+    )
+
+
 def create_livepeer_runtime(
     *,
     provider: str | None,
     max_price_wei: str | int | None,
     timeout_seconds: str | int | None,
+    application_clients: Mapping[str, Any] | None = None,
 ) -> LivepeerRuntime:
     selected, native_budget = validate_livepeer_runtime_options(
         provider=provider,
@@ -1026,6 +1065,7 @@ def create_livepeer_runtime(
             cancellation=CancellationState(),
             max_price_wei=native_budget,
         ),
+        application_clients=application_clients,
     )
 
 

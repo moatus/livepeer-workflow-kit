@@ -264,18 +264,30 @@ class FakeFlorenceAnalyzer:
 
 
 def test_block_returns_named_aggregate_fields():
+    class Runtime:
+        async def execute(self, *_args, **_kwargs):
+            return {
+                "status": "completed",
+                "data": {
+                    "text": "hello world",
+                    "chunks": [{"text": "hello world"}],
+                },
+                "usage": {},
+                "events": [],
+                "provider_metadata": {},
+            }
+
     block = LivepeerAudioTranscribeV1(
         api_key="key",
         base_url="https://loc.cloudspe.com",
-        capability_adapter=FakeCapabilityAdapter(),
+        livepeer_runtime=Runtime(),
     )
 
     result = block.run(audio_path="/tmp/audio.mp3")
 
     assert result["text"] == "hello world"
-    assert result["actual_units"] == 12
-    assert result["job_ids"] == ["job-1"]
-    assert result["result"]["work_ids"] == ["work-1"]
+    assert result["chunks"] == [{"text": "hello world"}]
+    assert result["result"]["status"] == "completed"
 
 
 def test_local_diarized_block_returns_normalized_fields():
@@ -1437,16 +1449,20 @@ def test_florence2_screen_slide_analysis_can_route_to_livepeer_gateway(
 
     monkeypatch.setattr("roboflow_livepeer_blocks.block.record_vdo_segment", fake_record_vdo_segment)
     monkeypatch.setattr("roboflow_livepeer_blocks.block.extract_video_frames", fake_extract_video_frames)
+    class _Provider:
+        def choose_image_understanding(self, **_kwargs):
+            return type(
+                "SelectedVisionOffering",
+                (),
+                {
+                    "capability": "vision:image-understanding",
+                    "offering": "vlm-test",
+                },
+            )()
+
     monkeypatch.setattr(
-        "roboflow_livepeer_blocks.block.LivepeerModulesProvider.choose_image_understanding",
-        lambda self, **kwargs: type(
-            "SelectedVisionOffering",
-            (),
-            {
-                "capability": "vision:image-understanding",
-                "offering": "vlm-test",
-            },
-        )(),
+        "livepeer_roboflow.runtime.create_endpoint_modules_provider",
+        lambda **_kwargs: _Provider(),
     )
 
     block = LivepeerFlorence2ScreenSlideAnalysisV1(

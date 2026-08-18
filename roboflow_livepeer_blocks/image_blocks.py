@@ -78,12 +78,6 @@ from .config import (
     DEFAULT_VISION_BACKEND,
     DEFAULT_VISION_CAPABILITY,
     DEFAULT_VISION_OFFERING,
-    init_florence2_runner_url,
-    init_open_clearinghouse_api_key,
-    init_open_clearinghouse_url,
-    init_vision_backend,
-    init_vision_capability,
-    init_vision_offering,
 )
 from .vision import Florence2InferenceAnalyzer
 from .florence_client import (
@@ -91,7 +85,7 @@ from .florence_client import (
     MAX_PAID_IMAGE_BYTES,
     MAX_PAID_IMAGE_SIDE_PIXELS,
 )
-from .providers import LivepeerModulesProvider, ProviderConfigurationError
+from .providers import ProviderConfigurationError
 
 
 DETAILED_CAPTION_TASKS = ("<DETAILED_CAPTION>",)
@@ -367,12 +361,12 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
     ) -> None:
         self._roboflow_api_key = roboflow_api_key
         self._roboflow_inference_url = roboflow_inference_url
-        self._vision_backend = vision_backend or init_vision_backend()
-        self._runner_url = florence2_runner_url or init_florence2_runner_url()
+        self._vision_backend = vision_backend or DEFAULT_VISION_BACKEND
+        self._runner_url = florence2_runner_url or DEFAULT_FLORENCE2_RUNNER_URL
         self._livepeer_api_key = livepeer_api_key
-        self._livepeer_base_url = livepeer_base_url or init_open_clearinghouse_url()
-        self._capability = vision_capability or init_vision_capability()
-        self._offering = vision_offering or init_vision_offering()
+        self._livepeer_base_url = livepeer_base_url or DEFAULT_OPEN_CLEARINGHOUSE_URL
+        self._capability = vision_capability or DEFAULT_VISION_CAPABILITY
+        self._offering = vision_offering or DEFAULT_VISION_OFFERING
         self._analyzer_cls = analyzer_cls
         self._capability_adapter = capability_adapter
         self._runtime = livepeer_runtime
@@ -486,174 +480,36 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
         analysis_mode: str = "image_understanding",
         max_total_units: int = 1,
     ) -> BlockResult:
-        if self._runtime is None and self._capability_adapter is None:
+        if self._runtime is None:
             from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
             raise FiniteWorkflowError(
                 "livepeer_runtime_missing",
                 "Livepeer image analysis requires an injected LivepeerRuntime",
             )
-        if self._runtime is not None and hasattr(self._runtime, "execute"):
-            self._reject_runtime_legacy_fields(
-                session_id=session_id,
-                model_id=model_id,
-                vision_backend=vision_backend,
-                florence2_runner_url=florence2_runner_url,
+        execute = getattr(self._runtime, "execute", None)
+        if not callable(execute):
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Livepeer image analysis requires an injected LivepeerRuntime",
             )
-            return self._run_with_runtime(
-                image=image,
-                output_dir=output_dir,
-                livepeer_capability=livepeer_capability,
-                livepeer_offering=livepeer_offering,
-                provider=provider,
-                analysis_mode=analysis_mode,
-                max_total_units=max_total_units,
-            )
-        images = (
-            list(image)
-            if isinstance(image, (Batch, list, tuple))
-            else [image]
+        self._reject_runtime_legacy_fields(
+            session_id=session_id,
+            model_id=model_id,
+            vision_backend=vision_backend,
+            florence2_runner_url=florence2_runner_url,
         )
-        directory = (
-            Path(output_dir) / "vision-frames"
-            if output_dir
-            else Path(tempfile.mkdtemp(prefix="livepeer-vision-frame-"))
-        )
-        directory.mkdir(parents=True, exist_ok=True)
-        backend = vision_backend or self._vision_backend
-        runner_url = florence2_runner_url or self._runner_url
-        capability = livepeer_capability or self._capability
-        offering = livepeer_offering or self._offering
-        normalized_mode = str(analysis_mode or "image_understanding").strip().lower()
-        if normalized_mode not in ANALYSIS_MODES:
-            raise ValueError(
-                f"unsupported vision analysis_mode {analysis_mode!r}; "
-                f"expected one of {sorted(ANALYSIS_MODES)}"
-            )
-        bounded_units = int(max_total_units)
-        analysis_tasks = ANALYSIS_MODES[normalized_mode]
-        if bounded_units < len(analysis_tasks):
-            raise ValueError(
-                "max_total_units cannot be lower than the selected vision "
-                f"operation count ({len(analysis_tasks)})"
-            )
-        normalized_backend = backend.strip().lower().replace("-", "_")
-        if provider == _LEGACY_RUNNER_PROVIDER and normalized_backend == "livepeer_remote":
-            backend = "remote"
-            normalized_backend = "remote"
-        paid_execution = (
-            normalized_backend == "livepeer_remote"
-            or provider == GATEWAY_SDK_PROVIDER
-        )
-        bounded_image_execution = paid_execution or provider == _LEGACY_RUNNER_PROVIDER
-        selected_catalog_offering: Any = None
-        if bounded_image_execution:
-            if bounded_units != 1:
-                raise ValueError(
-                    "bounded image understanding requires max_total_units exactly 1"
-                )
-            if len(analysis_tasks) != 1:
-                raise ValueError(
-                    "bounded image understanding requires exactly one operation"
-                )
-            if len(images) != 1:
-                raise ValueError(
-                    "bounded image understanding accepts exactly one extracted frame"
-                )
-            if self._paid_operations_opened:
-                raise RuntimeError(
-                    "bounded image understanding refuses more than one operation "
-                    "per block lifecycle"
-                )
-        if (
-            normalized_backend == "livepeer_remote"
-            and self._capability_adapter is None
-        ):
-            livepeer_api_key = self._livepeer_api_key or init_open_clearinghouse_api_key()
-            if not livepeer_api_key:
-                raise ProviderConfigurationError(
-                    "Livepeer image-understanding discovery requires "
-                    "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
-                )
-            selected = LivepeerModulesProvider(
-                base_url=self._livepeer_base_url,
-                api_key=livepeer_api_key,
-            ).choose_image_understanding(
-                capability=capability or None,
-                offering=offering or None,
-            )
-            capability = selected.capability
-            offering = selected.offering
-            selected_catalog_offering = selected
-        resolved_model_id = model_id or offering
-        if not resolved_model_id and self._capability_adapter is None:
-            raise ProviderConfigurationError(
-                "No compatible Livepeer image-understanding offering supplied a model id"
-            )
-        adapter = self._adapter(
-            model_id=resolved_model_id,
-            backend=backend,
-            runner_url=runner_url,
-            capability=capability,
-            offering=offering,
+        return self._run_with_runtime(
+            image=image,
+            output_dir=output_dir,
+            livepeer_capability=livepeer_capability,
+            livepeer_offering=livepeer_offering,
             provider=provider,
-            analysis_tasks=analysis_tasks,
-            max_total_units=bounded_units,
-            job_audit_path=directory / "vision-jobs.jsonl",
-            selected_offering=selected_catalog_offering,
+            analysis_mode=analysis_mode,
+            max_total_units=max_total_units,
         )
-        results = []
-        for index, frame in enumerate(images):
-            image_path = self._write_image(
-                frame,
-                directory,
-                index,
-                bound_for_paid=bounded_image_execution,
-            )
-            if bounded_image_execution:
-                # Burn the allowance before delegation so a failed/ambiguous
-                # call cannot be retried into another operation.
-                self._paid_operations_opened += 1
-            result = adapter.call(
-                {"image_path": str(image_path)},
-                provider=provider,
-                capability=capability,
-                offering=offering,
-                session={"session_id": session_id},
-            )
-            usage = result.get("usage", {})
-            if bounded_image_execution:
-                # Fail closed on any failed/error/invalid remote result BEFORE
-                # attaching local model-input proof, so a broken self-hosted
-                # runner or paid endpoint can never be normalized into a
-                # successful bounded operation.
-                _require_successful_capability_result(result, provider=provider)
-                # Enrich the emitted workflow usage with the authoritative proof
-                # of the one image the analyzer received; the self-hosted runner
-                # otherwise reports only coarse work_units/operations.
-                proof = _model_input_proof(image_path, index)
-                usage = _enrich_bounded_usage(
-                    usage,
-                    proof,
-                    provider=provider,
-                    capability=capability,
-                    offering=offering,
-                    max_total_units=bounded_units,
-                )
-                data = result.get("data") if isinstance(result, dict) else None
-                if isinstance(data, dict):
-                    for key, value in proof.items():
-                        data.setdefault(key, value)
-            results.append(
-                {
-                    "result": result,
-                    "events": result.get("events", []),
-                    "artifacts": result.get("artifacts", []),
-                    "usage": usage,
-                    "status": result.get("status", "completed"),
-                }
-            )
-        return results
 
     @staticmethod
     def _reject_runtime_legacy_fields(

@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-import jsonschema
 import pytest
 from pydantic import ValidationError
 
@@ -296,9 +295,7 @@ def test_manifest_has_unique_type_and_strict_outputs() -> None:
     block = LivepeerStoryboardContentGenerationV1
     manifest = block.get_manifest()
     schema = manifest.model_json_schema()
-    assert STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE in schema["properties"]["type"][
-        "enum"
-    ]
+    assert schema["properties"]["type"]["const"] == STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE
     assert schema["properties"]["execution_approved"]["default"] is False
     assert "storyboard_base_url" not in schema["properties"]
     output_names = {output.name for output in manifest.describe_outputs()}
@@ -321,26 +318,14 @@ def test_manifest_has_unique_type_and_strict_outputs() -> None:
             "type"
         ]
         type_literals.extend(type_schema.get("enum", []))
-    assert type_literals.count(STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE) == 1
+    assert STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE not in type_literals
+    storyboard_schema = manifest.model_json_schema()["properties"]["type"]
+    assert storyboard_schema["const"] == STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE
 
 
-def test_authoring_registry_and_portable_golden() -> None:
-    workflow = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    validate_workflow_dict(workflow)
-    loaded = load_workflow(GOLDEN)
-    assert loaded == workflow
-    step = workflow["steps"][0]
-    assert step["type"] == STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE
-    assert step["recipe"] == "$inputs.recipe"
-    assert all("source" not in str(item["name"]).lower() for item in workflow["inputs"])
-    assert workflow["inputs"][1]["default_value"] is False
-    assert {output["name"] for output in workflow["outputs"]} >= {
-        "recipe_sha256",
-        "assets",
-        "approval_required",
-        "publish_performed",
-    }
-
+def test_storyboard_has_no_shipped_golden_or_catalog_manifest() -> None:
+    assert not GOLDEN.exists()
+    assert not CAPABILITY_MANIFEST.exists()
     builder = WorkflowBuilder()
     recipe_input = builder.input("recipe")
     approved = builder.input("execution_approved")
@@ -351,31 +336,12 @@ def test_authoring_registry_and_portable_golden() -> None:
         execution_approved=approved,
     )
     builder.output("status", step_handle.output("status"))
-    assert builder.to_dict()["steps"][0]["type"] == STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE
-
-
-def test_capability_manifest_is_discoverable_and_approval_gated() -> None:
-    capability = json.loads(CAPABILITY_MANIFEST.read_text(encoding="utf-8"))
-    schema = json.loads(
-        (ROOT / "schemas" / "capabilities" / "capability_metadata.v1.json").read_text(
+    with pytest.raises(ValueError, match="unregistered block type"):
+        builder.to_dict()
+    indexed_ids = {
+        item["id"]
+        for item in json.loads((ROOT / "example-workflows" / "index.json").read_text(
             encoding="utf-8"
-        )
-    )
-    jsonschema.validate(capability, schema)
-    assert capability["task"] == "content.generate.storyboard"
-    assert (
-        capability["block_type"] == STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE
-    )
-    assert capability["api_profile_id"] == "livepeer.storyboard.creative-job.http@1"
-    assert capability["provider_neutral"] is True
-    assert capability["endpoint"]["submit"] == {
-        "method": "POST",
-        "path": "/api/creative/submit",
+        ))["patterns"]
     }
-    assert capability["approval_policy"] == {
-        "external_execution_default": "denied",
-        "workflow_input": "execution_approved",
-        "storyboard_cost_confirmation": "never_automatic",
-        "external_publishing": "never",
-    }
-    assert "mcp" not in json.dumps(capability).lower()
+    assert "storyboard-approved-recipe" not in indexed_ids

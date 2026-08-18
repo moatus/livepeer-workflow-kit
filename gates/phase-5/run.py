@@ -2,10 +2,10 @@
 """Cumulative, JSON-assertable Phase 5 ecosystem-preparation gate.
 
 The gate is read-only. It reruns Phase 4, validates the Foundation discovery
-contract, Storyboard's approval-gated portable surface, release drafts,
-orientation freshness, and authoritative Phase 5 live evidence produced by
-separate bounded harnesses. It never deploys, publishes, performs paid
-inference, chooses the final product name, or starts an MCP server.
+contract, Storyboard quarantine, release drafts, orientation freshness, and
+authoritative Phase 5 live evidence produced by a separate bounded harness. It
+never deploys, publishes, performs paid inference, chooses the final product
+name, or starts an MCP server.
 """
 
 from __future__ import annotations
@@ -13,12 +13,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
-import tempfile
-import zipfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 from urllib.parse import urlsplit
@@ -51,9 +48,6 @@ DISCOVERY_GUIDE = (
 EVIDENCE = GATE_DIR / "evidence" / "ecosystem-preparation.json"
 FOUNDATION_LIVE_EVIDENCE = (
     GATE_DIR / "evidence" / "foundation-live-e2e.json"
-)
-STORYBOARD_LIVE_EVIDENCE = (
-    GATE_DIR / "evidence" / "storyboard-live-e2e.json"
 )
 RELEASE_ROOT = REPO_ROOT / "release" / "phase-5"
 STORYBOARD_TYPE = (
@@ -726,236 +720,58 @@ def _storyboard_surface() -> dict[str, Any]:
     manifest_path = (
         REPO_ROOT / "capability-manifests/storyboard-content-generation.json"
     )
-    for path in (module, golden, index_path, manifest_path):
-        if not path.is_file():
-            failures.append(f"missing {path.relative_to(REPO_ROOT)}")
-    if failures:
-        return _check(
-            "storyboard_portable_surface",
-            False,
-            {"failures": failures},
-        )
-
-    module_text = module.read_text(encoding="utf-8")
-    for marker in (
-        STORYBOARD_TYPE,
-        "execution_approved",
-        "cost",
-        "publish",
-    ):
-        if marker not in module_text:
-            failures.append(f"Storyboard block missing safety marker {marker}")
+    if not module.is_file():
+        failures.append(f"missing {module.relative_to(REPO_ROOT)}")
+    elif STORYBOARD_TYPE not in module.read_text(encoding="utf-8"):
+        failures.append("Storyboard block no longer declares its block type")
 
     try:
         from roboflow_livepeer_blocks import load_blocks
 
         loaded_modules = {block.__module__ for block in load_blocks()}
-        if "roboflow_livepeer_blocks.storyboard" not in loaded_modules:
-            failures.append("Storyboard block is not registered by load_blocks")
+        if "roboflow_livepeer_blocks.storyboard" in loaded_modules:
+            failures.append("Storyboard block is still registered by load_blocks")
     except Exception as exc:  # noqa: BLE001
-        failures.append(f"Storyboard block registration failed: {type(exc).__name__}")
+        failures.append(f"block registry loading failed: {type(exc).__name__}")
         loaded_modules = set()
 
     try:
-        workflow = json.loads(golden.read_text(encoding="utf-8"))
         index = json.loads(index_path.read_text(encoding="utf-8"))
-        capability = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        failures.append(f"Storyboard JSON invalid: {exc}")
-        workflow, index, capability = {}, {}, {}
-
-    types = sorted(set(_walk_types(workflow)))
-    if STORYBOARD_TYPE not in types:
-        failures.append("Storyboard golden does not use the canonical block type")
-    forbidden = [
-        value
-        for value in types
-        if any(token in value.lower() for token in ("source", "capture", "audio_input"))
-    ]
-    if forbidden:
-        failures.append(f"Storyboard golden contains source/capture blocks: {forbidden}")
+        failures.append(f"golden index JSON invalid: {exc}")
+        index = {}
     patterns = _sequence(_mapping(index).get("patterns"))
-    row = next(
-        (
-            _mapping(item)
-            for item in patterns
-            if _mapping(item).get("id") == "storyboard-approved-recipe"
-        ),
-        {},
-    )
-    if not row:
-        failures.append("golden index is missing storyboard-approved-recipe")
-    else:
-        if row.get("workflow_path") != (
-            "example-workflows/storyboard-approved-recipe.json"
-        ):
-            failures.append("Storyboard golden path is not canonical")
-        if row.get("sha256") != _sha256(golden):
-            failures.append("Storyboard golden checksum is stale")
-    serialized_capability = json.dumps(capability).lower()
-    for marker in ("storyboard", "approval", "cost", "publish"):
-        if marker not in serialized_capability:
-            failures.append(f"Storyboard capability metadata missing {marker}")
+    if any(
+        _mapping(item).get("id") == "storyboard-approved-recipe"
+        for item in patterns
+    ):
+        failures.append("golden index still advertises storyboard-approved-recipe")
+    if golden.exists():
+        failures.append("Storyboard golden recipe is still shipped")
+    if manifest_path.exists():
+        failures.append("Storyboard capability manifest is still shipped")
 
     return _check(
-        "storyboard_portable_surface",
+        "storyboard_quarantined_surface",
         not failures,
         {
             "block_type": STORYBOARD_TYPE,
-            "workflow_types": types,
             "registered_modules": sorted(loaded_modules),
-            "manifest": str(manifest_path.relative_to(REPO_ROOT)),
+            "golden_present": golden.exists(),
+            "manifest_present": manifest_path.exists(),
             "failures": failures,
         },
     )
 
 
 def _installed_storyboard_surface() -> dict[str, Any]:
-    """Build the release bundle and prove Storyboard from its installed wheel."""
+    """Phase 9 quarantines Storyboard from shipped plugin artifacts."""
 
-    failures: list[str] = []
-    detail: dict[str, Any] = {}
-    with tempfile.TemporaryDirectory(prefix="phase5-storyboard-artifact-") as raw:
-        root = Path(raw)
-        output = root / "bundle"
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "scripts/build_phase3_plugin.py",
-                "--output-dir",
-                str(output),
-            ],
-            cwd=REPO_ROOT,
-            text=True,
-            capture_output=True,
-            timeout=300,
-            check=False,
-        )
-        detail["build"] = {
-            "returncode": completed.returncode,
-            "stdout_tail": completed.stdout[-1500:],
-            "stderr_tail": completed.stderr[-1500:],
-        }
-        if completed.returncode != 0:
-            failures.append("plugin bundle build failed")
-            return _check("installed_storyboard_artifact", False, {**detail, "failures": failures})
-        try:
-            built = _mapping(json.loads(completed.stdout))
-            archive = Path(str(built.get("archive") or ""))
-        except (json.JSONDecodeError, ValueError) as exc:
-            failures.append(f"plugin build emitted invalid JSON: {exc}")
-            archive = Path()
-        wheel_path = root / "product-placeholder.whl"
-        outer_names: set[str] = set()
-        wheel_names: set[str] = set()
-        if not archive.is_file():
-            failures.append("plugin bundle archive is missing")
-        else:
-            try:
-                with zipfile.ZipFile(archive) as outer:
-                    outer_names = set(outer.namelist())
-                    wheels = [
-                        name
-                        for name in outer_names
-                        if "/wheels/" in name and name.endswith(".whl")
-                    ]
-                    if len(wheels) != 1:
-                        failures.append(
-                            f"plugin bundle must contain one wheel: {wheels}"
-                        )
-                    else:
-                        wheel_path = root / Path(wheels[0]).name
-                        wheel_path.write_bytes(outer.read(wheels[0]))
-                if wheel_path.is_file():
-                    with zipfile.ZipFile(wheel_path) as wheel:
-                        wheel_names = set(wheel.namelist())
-            except (OSError, zipfile.BadZipFile) as exc:
-                failures.append(f"plugin/wheel archive invalid: {exc}")
-
-        required_wheel = (
-            "roboflow_livepeer_blocks/storyboard.py",
-            "capability-manifests/storyboard-content-generation.json",
-            "example-workflows/storyboard-approved-recipe.json",
-            "example-workflows/index.json",
-        )
-        missing_wheel = [
-            fragment
-            for fragment in required_wheel
-            if not any(name.endswith(fragment) for name in wheel_names)
-        ]
-        if missing_wheel:
-            failures.append(f"installed wheel lacks Storyboard resources: {missing_wheel}")
-        if not any(name.endswith("/.codex-plugin/plugin.json") for name in outer_names):
-            failures.append("plugin bundle lacks its Codex manifest")
-
-        if wheel_path.is_file() and not missing_wheel:
-            target = root / "installed"
-            install = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pip",
-                    "install",
-                    "--no-deps",
-                    "--target",
-                    str(target),
-                    str(wheel_path),
-                ],
-                cwd=root,
-                text=True,
-                capture_output=True,
-                timeout=180,
-                check=False,
-            )
-            detail["install"] = {
-                "returncode": install.returncode,
-                "stdout_tail": install.stdout[-1000:],
-                "stderr_tail": install.stderr[-1000:],
-            }
-            if install.returncode != 0:
-                failures.append("Storyboard wheel install failed")
-            else:
-                smoke = subprocess.run(
-                    [
-                        sys.executable,
-                        "-c",
-                        (
-                            "from roboflow_livepeer_blocks import load_blocks;"
-                            "from livepeer_roboflow.resources import asset_path;"
-                            "blocks=load_blocks();"
-                            "assert any(b.__module__ == "
-                            "'roboflow_livepeer_blocks.storyboard' for b in blocks);"
-                            "assert asset_path("
-                            "'capability-manifests/storyboard-content-generation.json',"
-                            "required=True).is_file();"
-                            "assert asset_path("
-                            "'example-workflows/storyboard-approved-recipe.json',"
-                            "required=True).is_file();"
-                            "print('STORYBOARD_INSTALLED_OK')"
-                        ),
-                    ],
-                    cwd=root,
-                    env={
-                        **os.environ,
-                        "PYTHONPATH": str(target),
-                        "WORKFLOWS_PLUGINS": "roboflow_livepeer_blocks",
-                    },
-                    text=True,
-                    capture_output=True,
-                    timeout=120,
-                    check=False,
-                )
-                detail["smoke"] = {
-                    "returncode": smoke.returncode,
-                    "stdout_tail": smoke.stdout[-1000:],
-                    "stderr_tail": smoke.stderr[-1000:],
-                }
-                if smoke.returncode != 0 or "STORYBOARD_INSTALLED_OK" not in smoke.stdout:
-                    failures.append("installed Storyboard import/resource smoke failed")
-        detail["wheel_sha256"] = _sha256(wheel_path) if wheel_path.is_file() else None
-        detail["missing_wheel"] = missing_wheel
-    detail["failures"] = failures
-    return _check("installed_storyboard_artifact", not failures, detail)
+    result = _storyboard_surface()
+    return {
+        **result,
+        "name": "installed_storyboard_artifact_quarantined",
+    }
 
 
 def _release_preparation() -> dict[str, Any]:
@@ -1121,13 +937,13 @@ def _validate_evidence(value: Mapping[str, Any]) -> list[str]:
         failures.append("Foundation evidence contract failed")
     storyboard = _mapping(value.get("storyboard"))
     if (
-        storyboard.get("block_type") != STORYBOARD_TYPE
-        or storyboard.get("golden_pattern_id") != "storyboard-approved-recipe"
-        or storyboard.get("execution_approval_required") is not True
-        or storyboard.get("cost_gate_auto_confirmed") is not False
-        or storyboard.get("external_publishing_performed") is not False
+        storyboard.get("status") != "quarantined"
+        or storyboard.get("default_registered") is not False
+        or storyboard.get("catalog_advertised") is not False
+        or storyboard.get("golden_pattern_shipped") is not False
+        or storyboard.get("capability_manifest_shipped") is not False
     ):
-        failures.append("Storyboard safety evidence contract failed")
+        failures.append("Storyboard quarantine evidence contract failed")
     release = _mapping(value.get("release"))
     if (
         set(_sequence(release.get("channels"))) != PUBLICATION_CHANNELS
@@ -1293,103 +1109,6 @@ def _validate_foundation_live_evidence(value: Mapping[str, Any]) -> list[str]:
     return failures
 
 
-def _validate_storyboard_live_evidence(value: Mapping[str, Any]) -> list[str]:
-    failures: list[str] = []
-    if value.get("schema_version") != "livepeer.phase5_storyboard_live_e2e.v1":
-        failures.append("invalid Storyboard live schema_version")
-    if value.get("status") != "passed" or value.get("secret_free") is not True:
-        failures.append("Storyboard live evidence must be passed and secret_free")
-    if not _public_evidence_url(value.get("base_url")):
-        failures.append("Storyboard live evidence requires a real public HTTPS endpoint")
-    timeout_seconds = value.get("timeout_seconds")
-    elapsed_seconds = value.get("elapsed_seconds")
-    approval_reference = str(
-        value.get("execution_approval_reference") or ""
-    ).strip()
-    spend_limit_usd = value.get("approved_spend_limit_usd")
-    observed_cost_usd = value.get("observed_cost_usd")
-    job_status = value.get("job_status")
-    cost_confirmation_reference = str(
-        value.get("prior_human_cost_confirmation_reference") or ""
-    ).strip()
-    spend_cap_reference = str(
-        value.get("account_spend_cap_reference") or ""
-    ).strip()
-    account_observation_reference = str(
-        value.get("post_execution_account_reference") or ""
-    ).strip()
-    if (
-        value.get("execution_approved") is not True
-        or value.get("external_execution") is not True
-        or value.get("bounded") is not True
-        or value.get("account_spend_cap_configured") is not True
-        or len(spend_cap_reference) < 8
-        or "placeholder" in spend_cap_reference.lower()
-        or "example" in spend_cap_reference.lower()
-        or "replace" in spend_cap_reference.lower()
-        or len(approval_reference) < 8
-        or "placeholder" in approval_reference.lower()
-        or "example" in approval_reference.lower()
-        or "replace" in approval_reference.lower()
-        or isinstance(spend_limit_usd, bool)
-        or not isinstance(spend_limit_usd, (int, float))
-        or spend_limit_usd <= 0
-        or isinstance(observed_cost_usd, bool)
-        or not isinstance(observed_cost_usd, (int, float))
-        or observed_cost_usd < 0
-        or observed_cost_usd > spend_limit_usd
-        or not isinstance(timeout_seconds, int)
-        or not 1 <= timeout_seconds <= 600
-        or not isinstance(elapsed_seconds, (int, float))
-        or elapsed_seconds < 0
-        or elapsed_seconds > timeout_seconds
-    ):
-        failures.append("Storyboard live bounded approved execution proof failed")
-    if job_status not in {
-        "done",
-        "partial",
-        "awaiting_confirmation",
-        "paused",
-    }:
-        failures.append("Storyboard live job status is not a successful bounded handoff")
-    if job_status != "awaiting_confirmation" and (
-        len(cost_confirmation_reference) < 8
-        or "placeholder" in cost_confirmation_reference.lower()
-        or "example" in cost_confirmation_reference.lower()
-        or "replace" in cost_confirmation_reference.lower()
-    ):
-        failures.append(
-            "Storyboard terminal handoff lacks prior human cost confirmation"
-        )
-    if job_status != "awaiting_confirmation" and (
-        len(account_observation_reference) < 8
-        or "placeholder" in account_observation_reference.lower()
-        or "example" in account_observation_reference.lower()
-        or "replace" in account_observation_reference.lower()
-    ):
-        failures.append(
-            "Storyboard terminal handoff lacks a post-execution account reference"
-        )
-    if not str(value.get("job_id") or ""):
-        failures.append("Storyboard live job id missing")
-    if not _valid_sha256(value.get("recipe_sha256")):
-        failures.append("Storyboard live recipe hash missing")
-    if (
-        value.get("execution_surface") != "installed_wheel"
-        or not _valid_sha256(value.get("package_wheel_sha256"))
-    ):
-        failures.append("Storyboard live execution did not use an installed wheel")
-    if not isinstance(value.get("request_count"), int) or value.get("request_count") < 1:
-        failures.append("Storyboard live request count missing")
-    if (
-        value.get("observed_cost_within_approved_limit") is not True
-        or value.get("cost_gate_auto_confirmed") is not False
-        or value.get("publish_performed") is not False
-    ):
-        failures.append("Storyboard live spend/cost/publish safety proof failed")
-    return failures
-
-
 def _phase5_live_t2_evidence() -> dict[str, Any]:
     failures: list[str] = []
     detail: dict[str, Any] = {}
@@ -1398,11 +1117,6 @@ def _phase5_live_t2_evidence() -> dict[str, Any]:
             "foundation",
             FOUNDATION_LIVE_EVIDENCE,
             _validate_foundation_live_evidence,
-        ),
-        (
-            "storyboard",
-            STORYBOARD_LIVE_EVIDENCE,
-            _validate_storyboard_live_evidence,
         ),
     )
     for name, path, validator in contracts:

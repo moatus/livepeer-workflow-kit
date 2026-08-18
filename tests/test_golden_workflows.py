@@ -39,7 +39,6 @@ def test_golden_index_is_machine_readable_and_complete() -> None:
         "auto-clipper-context",
         "meeting-memory-av",
         "screen-understanding",
-        "storyboard-approved-recipe",
         "text-completion-single-block",
     ]
     assert {item["id"] for item in raw["patterns"]} == {

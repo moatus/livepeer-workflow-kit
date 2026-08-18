@@ -80,7 +80,11 @@ from .workflow_executor import (
     run_workflow,
     workflow_contains_livepeer_block,
 )
-from .runtime import execute_livepeer_capability, validate_livepeer_runtime_options
+from .runtime import (
+    create_endpoint_modules_provider,
+    execute_livepeer_capability,
+    validate_livepeer_runtime_options,
+)
 
 # Plugin namespace + step-type prefix used by the meeting-memory workflow blocks.
 PLUGIN_NAMESPACE = "roboflow_livepeer_blocks"
@@ -323,7 +327,6 @@ def _doctor_declared_capability_entries(
                 "ok": True,
                 "step": task_text,
                 "capability": task_text,
-                "runner_url": "",
                 "optional": optional,
                 "message": (
                     "capability contract declared; execution resolves through "
@@ -560,7 +563,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 "ok": False,
                 "step": "pack",
                 "capability": args.pack,
-                "runner_url": "",
                 "message": pack_error or f"could not load pack '{args.pack}'.",
                 "suggested_fix": "Check the pack id/path and that pack.yaml + workflow.json exist.",
             }
@@ -637,9 +639,7 @@ def _doctor_provider_checks(
     tasks = _required_capability_tasks(pack)
     if args.provider == ENDPOINT_PROVIDER:
         try:
-            from roboflow_livepeer_blocks.providers import LivepeerModulesProvider
-
-            provider = LivepeerModulesProvider.from_env()
+            provider = create_endpoint_modules_provider()
             catalog = provider.discover()
         except Exception as exc:  # noqa: BLE001 - doctor reports configuration/discovery
             return [
@@ -647,7 +647,6 @@ def _doctor_provider_checks(
                     "ok": False,
                     "step": task,
                     "capability": task,
-                    "runner_url": "",
                     "message": f"endpoint discovery failed: {exc}",
                     "suggested_fix": (
                         "Check LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY and the endpoint URL, "
@@ -693,13 +692,11 @@ def _doctor_provider_checks(
                             interaction_mode=interaction_mode,
                         )
                 route = provider.require_route(offering)
-                runner_url = str(route.get("worker_url") or "")
                 entries.append(
                     {
-                        "ok": bool(runner_url),
+                        "ok": bool(route.get("worker_url")),
                         "step": task,
                         "capability": task,
-                        "runner_url": runner_url,
                         "message": (
                             "LOC route resolved for "
                             f"{offering.capability}/{offering.offering}; "
@@ -707,7 +704,7 @@ def _doctor_provider_checks(
                         ),
                         "suggested_fix": (
                             ""
-                            if runner_url
+                            if route.get("worker_url")
                             else "Retry endpoint discovery or select another configured offering."
                         ),
                     }
@@ -718,7 +715,6 @@ def _doctor_provider_checks(
                         "ok": False,
                         "step": task,
                         "capability": task,
-                        "runner_url": "",
                         "message": f"endpoint route resolution failed: {exc}",
                         "suggested_fix": (
                             f"Search for an endpoint offering matching {task!r}, "
@@ -798,7 +794,6 @@ def _gateway_sdk_doctor_entry(
         "ok": bool(diagnostic.get("ok")),
         "step": task,
         "capability": task,
-        "runner_url": "",
         "provider": GATEWAY_SDK_PROVIDER,
         "state": state,
         "optional": optional,
@@ -1236,7 +1231,6 @@ def _doctor_source_adapter_check(args: argparse.Namespace) -> Dict[str, Any]:
             "ok": True,
             "step": "source",
             "capability": f"media.source.{selected.get('adapter_id', 'unknown')}",
-            "runner_url": args.source,
             "message": (
                 f"Source resolved by adapter {selected.get('adapter_id')} "
                 f"(tier {selected.get('tier', 'unknown')})."
@@ -1253,7 +1247,6 @@ def _doctor_source_adapter_check(args: argparse.Namespace) -> Dict[str, Any]:
         "ok": False,
         "step": "source",
         "capability": f"media.source.{selected.get('adapter_id', 'unresolved')}",
-        "runner_url": args.source,
         "message": message,
         "suggested_fix": "; ".join(actions) or "Check the URI and adapter requirements.",
         "adapter": selected or None,
@@ -1362,7 +1355,6 @@ def _doctor_artifact_sink_check(args: argparse.Namespace) -> Dict[str, Any]:
             "ok": True,
             "step": "artifacts",
             "capability": "artifact.sink.local",
-            "runner_url": str(sessions_root),
             "message": f"Artifact sink is writable at {sessions_root}.",
             "suggested_fix": "",
         }
@@ -1371,7 +1363,6 @@ def _doctor_artifact_sink_check(args: argparse.Namespace) -> Dict[str, Any]:
             "ok": False,
             "step": "artifacts",
             "capability": "artifact.sink.local",
-            "runner_url": str(sessions_root),
             "message": f"Artifact sink not writable at {sessions_root}: {exc}",
             "suggested_fix": "Ensure the sessions directory is writable or pass --sessions-root.",
         }
@@ -1387,7 +1378,6 @@ def _doctor_search_sink_check(args: argparse.Namespace, pack: Any) -> Dict[str, 
             "ok": True,
             "step": "search",
             "capability": "search.index.local",
-            "runner_url": "",
             "message": "Search indexing is disabled for this pack (nothing to check).",
             "suggested_fix": "",
             "optional": True,
@@ -1399,7 +1389,6 @@ def _doctor_search_sink_check(args: argparse.Namespace, pack: Any) -> Dict[str, 
             "ok": True,
             "step": "search",
             "capability": "search.index.local",
-            "runner_url": str(sessions_root),
             "message": f"Search sink is writable (local) under {sessions_root}.",
             "suggested_fix": "",
         }
@@ -1408,7 +1397,6 @@ def _doctor_search_sink_check(args: argparse.Namespace, pack: Any) -> Dict[str, 
             "ok": False,
             "step": "search",
             "capability": "search.index.local",
-            "runner_url": str(sessions_root),
             "message": f"Search sink not writable under {sessions_root}: {exc}",
             "suggested_fix": "Ensure the sessions directory is writable or pass --sessions-root.",
         }
@@ -1438,7 +1426,6 @@ def _doctor_budget_check(pack: Any) -> Dict[str, Any]:
             "ok": True,
             "step": "budget",
             "capability": "runtime.budget",
-            "runner_url": "",
             "message": f"Budget policy configured ({detail or 'bounded session'}).",
             "suggested_fix": "",
         }
@@ -1446,7 +1433,6 @@ def _doctor_budget_check(pack: Any) -> Dict[str, Any]:
         "ok": False,
         "step": "budget",
         "capability": "runtime.budget",
-        "runner_url": "",
         "message": "Unbounded session with no stop policy (max_cost/max_gpu/max_duration).",
         "suggested_fix": (
             "Set runtime.bounded: true or a budget (max_cost_usd / max_gpu_seconds) or "
@@ -1473,7 +1459,6 @@ def _doctor_secrets_check() -> Dict[str, Any]:
         "ok": True,
         "step": "secrets",
         "capability": "secrets",
-        "runner_url": "",
         "message": (
             f"Secrets present: {', '.join(present)}."
             if present
@@ -1710,25 +1695,6 @@ def _render_workflow_run(payload: Dict[str, Any]) -> str:
     )
 
 
-def _run_contract(result: Any) -> Dict[str, Any]:
-    """Map a :class:`SessionResult` to the spec's product contract dict."""
-
-    return {
-        "session_id": result.session_id,
-        "state": result.state,
-        "degraded": getattr(result, "degraded", False),
-        "degradation_reasons": getattr(result, "degradation_reasons", []),
-        "events": {"path": result.events_path, "count": result.event_count},
-        "artifacts": {"manifest_path": result.artifact_manifest_path},
-        "search": {
-            "index_path": result.search_index_path,
-            "doc_count": result.search_doc_count,
-        },
-        "status": result.status_path,
-        "error": result.error,
-    }
-
-
 def _read_session_id(status_path: Path) -> Optional[str]:
     try:
         data = json.loads(status_path.read_text(encoding="utf-8"))
@@ -1879,9 +1845,7 @@ def _load_catalog(
     if not path:
         if offline or not os.environ.get("LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"):
             return None
-        from roboflow_livepeer_blocks.providers import LivepeerModulesProvider
-
-        return dict(LivepeerModulesProvider.from_env().discover().raw)
+        return dict(create_endpoint_modules_provider().discover().raw)
     catalog_path = Path(path).expanduser()
     try:
         raw = json.loads(catalog_path.read_text(encoding="utf-8"))
@@ -3238,14 +3202,15 @@ def _main(actual_argv: Sequence[str]) -> int:
                 if _requested_command(actual_argv) == "run"
                 else {}
             )
+            safe_code, safe_summary = _unexpected_cli_error(exc)
             sys.stdout.write(
                 json.dumps(
                     envelope(
                         command=_requested_command(actual_argv),
                         ok=False,
                         result=safe_result,
-                        error="command failed",
-                        compatibility={"error_code": "command_failed"},
+                        error=safe_summary,
+                        compatibility={"error_code": safe_code},
                         secret_values=_configured_secret_values(),
                     ),
                     indent=2,
@@ -3262,14 +3227,15 @@ def _main(actual_argv: Sequence[str]) -> int:
                 if _requested_command(actual_argv) == "run"
                 else {}
             )
+            safe_code, safe_summary = _unexpected_cli_error(exc)
             sys.stdout.write(
                 json.dumps(
                     envelope(
                         command=_requested_command(actual_argv),
                         ok=False,
                         result=safe_result,
-                        error="command failed",
-                        compatibility={"error_code": "command_failed"},
+                        error=safe_summary,
+                        compatibility={"error_code": safe_code},
                         secret_values=_configured_secret_values(),
                     ),
                     indent=2,
@@ -3279,6 +3245,22 @@ def _main(actual_argv: Sequence[str]) -> int:
         else:
             sys.stderr.write(f"{parser.prog}: {type(exc).__name__}: {exc}\n")
         return 1
+
+
+def _unexpected_cli_error(exc: BaseException) -> tuple[str, str]:
+    if isinstance(exc, PackError):
+        code = "pack_invalid"
+    elif isinstance(exc, SessionAccessError):
+        code = "session_access_failed"
+    elif isinstance(exc, OSError):
+        code = "file_access_failed"
+    elif isinstance(exc, ValueError):
+        code = "invalid_value"
+    elif isinstance(exc, LookupError):
+        code = "lookup_failed"
+    else:
+        code = "unexpected_cli_exception"
+    return code, f"{type(exc).__name__}: {exc}"
 
 
 def _requested_command(argv: Sequence[str]) -> str:

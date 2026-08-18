@@ -78,9 +78,18 @@ class _SDKProxy:
     LivePaymentSession = livepeer_gateway.LivePaymentSession
     LivepeerHTTPError = livepeer_gateway.LivepeerHTTPError
     NoRunnerAvailableError = livepeer_gateway.NoRunnerAvailableError
-    runner_selector = staticmethod(livepeer_gateway.runner_selector)
-    call_runner = staticmethod(livepeer_gateway.call_runner)
-    reserve_session = staticmethod(livepeer_gateway.reserve_session)
+
+    @staticmethod
+    async def runner_selector(**kwargs: Any) -> Any:
+        return await sdk_selection.runner_selector(**kwargs)
+
+    @staticmethod
+    async def call_runner(**kwargs: Any) -> Any:
+        return await livepeer_gateway.call_runner(**kwargs)
+
+    @staticmethod
+    async def reserve_session(**kwargs: Any) -> Any:
+        return await livepeer_gateway.reserve_session(**kwargs)
 
 
 class _FakeWebSocket:
@@ -323,7 +332,7 @@ def test_official_sdk_persistent_multitick_exact_rate_and_close(
         protocol_delay=0.006,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
     assert payments == []
     assert requests == []
     assert websocket.sent_text == []
@@ -345,7 +354,7 @@ def test_exact_bound_succeeds_and_next_metered_tick_is_rejected(
         protocol_delay=0.02,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
     assert payments == []
     assert result["provider_metadata"]["payment_observed"] is False
 
@@ -358,7 +367,7 @@ def test_one_wei_below_initial_tick_fails_before_signer(
         budget=PADDED_PRICE_WEI - 1,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "native_budget_exceeded"
     assert payments == []
     assert result["provider_metadata"]["payment_observed"] is False
 
@@ -373,7 +382,7 @@ def test_sdk_candidate_iteration_advances_and_shares_one_ledger(
         paid_reject={"first"},
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
     assert payments == []
     assert requests == []
 
@@ -388,7 +397,7 @@ def test_unsigned_rejection_advances_without_authorization(
         unsigned_reject={"first"},
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
     assert requests == []
     assert payments == []
 
@@ -407,7 +416,7 @@ def test_malformed_or_arbitrary_result_is_sanitized(
         frames=frames,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
     encoded = json.dumps(result)
     assert "unsafe body text" not in encoded
     assert "not-json" not in encoded
@@ -468,7 +477,7 @@ def test_timeout_cancels_protocol_and_closes_once(
         protocol_hang=True,
     )
     assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
     assert result["provider_metadata"]["payment_observed"] is False
 
 

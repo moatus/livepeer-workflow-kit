@@ -355,26 +355,43 @@ def _build_wheel(output_dir: Path) -> Path:
         bool(builder_python),
         "wheel build requires a local Python with setuptools.build_meta",
     )
-    completed = subprocess.run(
-        [
-            builder_python,
-            "-m",
-            "pip",
-            "wheel",
-            "--no-index",
-            "--no-deps",
-            "--no-build-isolation",
-            "--wheel-dir",
-            str(output_dir),
-            ".",
-        ],
-        cwd=REPO_ROOT,
-        env=environment,
-        text=True,
-        capture_output=True,
-        timeout=300,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory(prefix="phase3-wheel-source-") as raw:
+        source_root = Path(raw) / "source"
+
+        def _ignore(_directory: str, names: list[str]) -> set[str]:
+            ignored = {
+                ".git",
+                ".mypy_cache",
+                ".pytest_cache",
+                "__pycache__",
+                "build",
+                "dist",
+                ".env",
+            } & set(names)
+            ignored.update(name for name in names if name.endswith((".pyc", ".pyo")))
+            return ignored
+
+        shutil.copytree(REPO_ROOT, source_root, symlinks=False, ignore=_ignore)
+        completed = subprocess.run(
+            [
+                builder_python,
+                "-m",
+                "pip",
+                "wheel",
+                "--no-index",
+                "--no-deps",
+                "--no-build-isolation",
+                "--wheel-dir",
+                str(output_dir),
+                ".",
+            ],
+            cwd=source_root,
+            env=environment,
+            text=True,
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
     _require(completed.returncode == 0, f"wheel build failed: {completed.stderr[-1200:]}")
     wheels = sorted(output_dir.glob("*.whl"))
     _require(len(wheels) == 1, f"expected one built wheel, found {len(wheels)}")

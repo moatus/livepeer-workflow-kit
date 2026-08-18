@@ -265,12 +265,6 @@ class AVInferencePipelineRunner:
     def __call__(self, workflow_definition: Any, runtime_parameters: dict[str, Any]) -> Any:
         outcome: dict[str, Any] = {}
         error: list[BaseException] = []
-        finite_runner_eof = (
-            str(runtime_parameters.get("provider") or "") == "runner"
-            and str(runtime_parameters.get("audio_transcription_mode") or "")
-            == "bounded_http_at_eof"
-            and bool(self.resolved_source.plan.metadata.get("finite_source", False))
-        )
 
         def _audio() -> None:
             try:
@@ -305,36 +299,6 @@ class AVInferencePipelineRunner:
         finally:
             if video_failed:
                 pass
-            elif finite_runner_eof:
-                # The audio worker owns the existing finite PCM tap through EOF and
-                # then performs one bounded HTTP call. Stopping the fanout when video
-                # returns would truncate that tap or abort the post-EOF request.
-                request_timeout = float(
-                    runtime_parameters.get("audio_bounded_request_timeout_seconds")
-                    or 1800.0
-                )
-                completion_timeout = (
-                    request_timeout
-                    + (2 * max(0.0, self.cancellation_grace_seconds))
-                    + 1.0
-                )
-                audio_thread.join(timeout=completion_timeout)
-                if audio_thread.is_alive():
-                    _cancel_audio_runner(
-                        self.audio_runner,
-                        "bounded EOF audio completion timed out",
-                    )
-                    self.resolved_source.stop()
-                    audio_thread.join(timeout=max(0.0, self.cancellation_grace_seconds))
-                    if audio_thread.is_alive():
-                        raise RuntimeError(
-                            "runtime bounded audio worker violated the bounded "
-                            "shutdown contract after request timeout"
-                        )
-                    raise RuntimeError(
-                        "runtime bounded audio worker exceeded its completion timeout"
-                    )
-                self.resolved_source.stop()
             else:
                 # Streaming audio is tied to the video/session window. Closing the
                 # single fanout process makes its PCM reader reach EOF.

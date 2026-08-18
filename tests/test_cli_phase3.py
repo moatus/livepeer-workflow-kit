@@ -703,6 +703,7 @@ def test_recursive_secret_redaction_covers_errors(
     rc = cli.main(["version", "--json"])
     payload = _json(capsys)
     assert rc == 1
+    assert payload["error_code"] == "invalid_value"
     serialized = json.dumps(payload)
     assert "super-secret" not in serialized
     assert "[REDACTED]" in serialized

@@ -81,9 +81,9 @@ unknown unless an authenticated PymtHouse usage result supplies it.
   Foundation response and reports an explicit LOC/local fallback when it is
   unavailable; catalog fallback does not change the selected execution
   provider.
-- Phase 5 also adds a portable Storyboard content-generation block and the
-  source-agnostic `storyboard-approved-recipe` golden. Execution is
-  approval- and cost-gated. No external publishing has been performed.
+- The experimental Storyboard block remains quarantined: it is not default
+  registered, catalog-advertised, or shipped with a golden workflow until it
+  is bound through the current runtime/driver path.
 - No Phase 5 MCP trigger was found. The skill plus stable JSON CLI remains the
   agent API, and MCP stays deferred.
 - Gateway SDK Primary M5 exposes exactly one provider-neutral
@@ -181,8 +181,6 @@ https://localhost:9443/statusz
 - `workflow-packs/meeting-memory/`: the canonical bounded meeting-memory pack.
 - `workflow-packs/auto-clipper/`: the Phase 4 recording-to-captioned-shorts flagship pack.
 - `example-workflows/`: portable golden workflows for supported patterns.
-- `example-workflows/storyboard-approved-recipe.json`: the Phase 5 portable,
-  execution-approval-gated Storyboard golden.
 - `example-workflows/text-completion-single-block.json`: the M4 portable,
   provider-parameterized bounded text-completion golden.
 - `plugins/livepeer-agent-media/`: the Phase 3 skill + CLI plugin scaffold;

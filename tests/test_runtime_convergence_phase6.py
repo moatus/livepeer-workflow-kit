@@ -126,6 +126,7 @@ def _phase6_no_live_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_phase6_structural_single_runtime_construction_location() -> None:
     definitions: list[tuple[str, str]] = []
     forbidden_calls: list[tuple[str, int, str]] = []
+    endpoint_provider_constructions: list[tuple[str, int, str]] = []
     package_paths = sorted(
         path
         for package in ("livepeer_roboflow", "roboflow_livepeer_blocks")
@@ -137,10 +138,53 @@ def test_phase6_structural_single_runtime_construction_location() -> None:
         "ExistingClientEndpointTransport",
         "GatewaySDKProvider.from_env",
         "HandlerEndpointTransport",
+        "livepeer_roboflow.capabilities.adapters.EndpointProvider",
+        "livepeer_roboflow.capabilities.adapters.ExistingClientEndpointTransport",
+        "livepeer_roboflow.capabilities.adapters.GatewaySDKProvider.from_env",
+        "livepeer_roboflow.capabilities.adapters.HandlerEndpointTransport",
+    }
+    from roboflow_livepeer_blocks import load_blocks
+
+    default_block_modules = {
+        Path(__import__(block.__module__, fromlist=["__file__"]).__file__)
+        .resolve()
+        .relative_to(ROOT)
+        .as_posix()
+        for block in load_blocks()
+    }
+    raw_block_client_calls = {
+        "http.client.HTTPConnection",
+        "http.client.HTTPSConnection",
+        "httpx.AsyncClient",
+        "httpx.Client",
+        "requests.get",
+        "requests.post",
+        "requests.request",
+        "requests.Session",
+        "socket.create_connection",
+        "socket.socket",
+        "urllib.request.build_opener",
+        "urllib.request.Request",
+        "urllib.request.urlopen",
+        "websockets.connect",
+        "websockets.sync.client.connect",
+    }
+    block_provider_factory_calls = {
+        "create_endpoint_modules_provider",
+        "LivepeerModulesProvider.from_env",
+        "require_livepeer_modules_provider",
+        "livepeer_roboflow.runtime.create_endpoint_modules_provider",
+        "roboflow_livepeer_blocks.providers.LivepeerModulesProvider.from_env",
+        "roboflow_livepeer_blocks.providers.require_livepeer_modules_provider",
     }
     for path in package_paths:
         relative = str(path.relative_to(ROOT))
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        import_aliases = _import_aliases(tree)
+        parents: dict[ast.AST, ast.AST] = {}
+        for parent in ast.walk(tree):
+            for child in ast.iter_child_nodes(parent):
+                parents[child] = parent
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if node.name == "create_livepeer_runtime":
@@ -148,12 +192,70 @@ def test_phase6_structural_single_runtime_construction_location() -> None:
                 if node.name == "_direct_capability_client":
                     forbidden_calls.append((relative, node.lineno, node.name))
             if isinstance(node, ast.Call):
-                name = _call_name(node.func)
+                name = _resolved_call_name(node.func, import_aliases)
                 if name in forbidden_constructor_calls:
+                    forbidden_calls.append((relative, node.lineno, name))
+                if (
+                    relative in default_block_modules
+                    and name in block_provider_factory_calls
+                ):
+                    forbidden_calls.append((relative, node.lineno, name))
+                if name in {
+                    "LivepeerModulesProvider",
+                    "LivepeerModulesProvider.from_env",
+                }:
+                    if not (
+                        relative == "livepeer_roboflow/runtime.py"
+                        and _enclosing_function(node, parents)
+                        == "create_endpoint_modules_provider"
+                    ):
+                        endpoint_provider_constructions.append(
+                            (relative, node.lineno, name)
+                        )
+                if relative in default_block_modules and name in raw_block_client_calls:
                     forbidden_calls.append((relative, node.lineno, name))
 
     assert definitions == [("livepeer_roboflow/runtime.py", "create_livepeer_runtime")]
     assert forbidden_calls == []
+    assert endpoint_provider_constructions == []
+
+
+def test_phase6_structural_call_scan_resolves_provider_and_http_aliases() -> None:
+    tree = ast.parse(
+        """
+import httpx as hx
+import requests as req
+import socket as sock_mod
+import websockets as ws
+from urllib.request import urlopen as open_url
+from websockets.sync.client import connect as sync_connect
+from livepeer_roboflow.runtime import create_endpoint_modules_provider as factory
+
+hx.Client()
+req.Session()
+sock_mod.socket()
+ws.connect("wss://example.invalid")
+sync_connect("wss://example.invalid")
+open_url("https://example.invalid")
+factory(environ={"LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY": "block-held"})
+"""
+    )
+    aliases = _import_aliases(tree)
+    observed = {
+        _resolved_call_name(node.func, aliases)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+    }
+
+    assert {
+        "httpx.Client",
+        "requests.Session",
+        "socket.socket",
+        "websockets.connect",
+        "websockets.sync.client.connect",
+        "urllib.request.urlopen",
+        "livepeer_roboflow.runtime.create_endpoint_modules_provider",
+    } <= observed
 
 
 def test_transcribe_direct_success_matches_authored_workflow_result(
@@ -350,8 +452,8 @@ def test_image_block_missing_runtime_fails_before_credentials_discovery_or_provi
     def forbidden(*_args: Any, **_kwargs: Any) -> Any:
         raise AssertionError("provider, credential, network, or image work attempted")
 
-    monkeypatch.setattr(image_blocks_module, "init_open_clearinghouse_api_key", forbidden)
-    monkeypatch.setattr(image_blocks_module, "LivepeerModulesProvider", forbidden)
+    assert not hasattr(image_blocks_module, "init_open_clearinghouse_api_key")
+    assert not hasattr(image_blocks_module, "LivepeerModulesProvider")
     monkeypatch.setattr(
         LivepeerImageScreenUnderstandingV1,
         "_write_image",
@@ -518,6 +620,42 @@ def _call_name(node: ast.AST) -> str:
     if isinstance(node, ast.Attribute):
         base = _call_name(node.value)
         return f"{base}.{node.attr}" if base else node.attr
+    return ""
+
+
+def _import_aliases(tree: ast.AST) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound_name = alias.asname or alias.name.split(".")[0]
+                aliases[bound_name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                bound_name = alias.asname or alias.name
+                aliases[bound_name] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _resolved_call_name(node: ast.AST, aliases: Mapping[str, str]) -> str:
+    name = _call_name(node)
+    if not name:
+        return ""
+    head, separator, tail = name.partition(".")
+    if head not in aliases:
+        return name
+    resolved = aliases[head]
+    return f"{resolved}{separator}{tail}" if separator else resolved
+
+
+def _enclosing_function(node: ast.AST, parents: Mapping[ast.AST, ast.AST]) -> str:
+    current = parents.get(node)
+    while current is not None:
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return current.name
+        current = parents.get(current)
     return ""
 
 

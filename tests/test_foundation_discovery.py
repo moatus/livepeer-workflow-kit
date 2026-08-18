@@ -511,18 +511,13 @@ def test_cli_capabilities_prefers_foundation_and_keeps_stable_envelope(
         item["api_profile_id"] == "openai.audio-transcriptions.multipart@1"
         for item in output["manifest"]["items"]
     )
-    storyboard = next(
-        item
+    assert not any(
+        item["capability"] == "content.generate.storyboard"
         for item in output["manifest"]["items"]
-        if item["capability"] == "content.generate.storyboard"
-    )
-    assert storyboard["sources"] == ["local_manifest", "roboflow_blocks"]
-    assert storyboard["metadata"]["block_type"].endswith(
-        "livepeer_storyboard_content_generation@v1"
     )
 
 
-def test_cli_search_exposes_local_storyboard_metadata_with_foundation_enabled(
+def test_cli_search_does_not_expose_quarantined_storyboard_metadata(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -543,14 +538,8 @@ def test_cli_search_exposes_local_storyboard_metadata_with_foundation_enabled(
     output = _output(capsys)
 
     assert rc == 0
-    assert output["count"] == 1
-    assert output["items"][0]["api_profile_id"] == (
-        "livepeer.storyboard.creative-job.http@1"
-    )
-    assert output["items"][0]["sources"] == [
-        "local_manifest",
-        "roboflow_blocks",
-    ]
+    assert output["count"] == 0
+    assert output["items"] == []
 
 
 def test_cli_search_can_resolve_exact_foundation_access_without_secrets(

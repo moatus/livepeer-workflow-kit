@@ -41,47 +41,6 @@
       }
     },
     {
-      "id": "storyboard-approved-recipe",
-      "version": "1.0.0",
-      "title": "Storyboard Approved Recipe Execution",
-      "description": "Storyboard defines a reviewed provider-neutral scene recipe; Livepeer Agent Media runs that exact recipe only after explicit approval and returns artifacts without publishing.",
-      "workflow_path": "example-workflows/storyboard-approved-recipe.json",
-      "sha256": "a50b2e32e7e2a8986ea7fa66cd6427789fa9503ed4720c4225162a14c005efe1",
-      "audiences": [
-        "example",
-        "community"
-      ],
-      "tags": [
-        "storyboard",
-        "content-generation",
-        "approved-recipe",
-        "provider-neutral",
-        "portable"
-      ],
-      "runtime_recipe": {
-        "source_boundary": null,
-        "video": null,
-        "audio": null,
-        "content_generation": {
-          "owner": "storyboard",
-          "api_profile": "livepeer.storyboard.creative-job.http@1",
-          "workflow_block": "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
-          "external_execution_default": "denied",
-          "storyboard_confirmation": "never_automatic",
-          "external_publishing": false
-        }
-      },
-      "source_map": {
-        "steps": {
-          "run_approved_storyboard_recipe": {
-            "role": "content.generate.storyboard",
-            "source": "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
-            "capability_manifest": "capability-manifests/storyboard-content-generation.json"
-          }
-        }
-      }
-    },
-    {
       "id": "auto-clipper-context",
       "version": "1.0.0",
       "title": "Auto-Clipper Visual Context",

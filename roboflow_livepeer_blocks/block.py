@@ -113,7 +113,6 @@ from .florence_client import (
     DEFAULT_IMAGE_UNDERSTANDING_TASKS,
     bound_image_for_paid_model,
 )
-from .providers import LivepeerModulesProvider, run_capability_adapter
 from .streaming import LivepeerVDONinjaAudioSegmentSource
 from .true_streaming import (
     LocalAudioIngestWebSocketClient,
@@ -574,10 +573,6 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         self._client_cls = client_cls
         self._capability_adapter = capability_adapter
         self._runtime = livepeer_runtime
-        self._legacy_direct_enabled = (
-            capability_adapter is not None
-            or client_cls is not LivepeerOpenClearinghouseClient
-        )
 
     @classmethod
     def get_init_parameters(cls) -> List[str]:
@@ -597,76 +592,47 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
         max_total_units_per_chunk: Optional[int] = None,
         provider: str = "endpoint",
     ) -> BlockResult:
-        if self._runtime is not None and hasattr(self._runtime, "execute"):
-            if str(provider or "").strip() not in {"", "endpoint"}:
-                from livepeer_roboflow.finite_workflow import FiniteWorkflowError
-
-                raise FiniteWorkflowError(
-                    "workflow_provider_field_forbidden",
-                    "Livepeer provider selection is a run option, not an audio block input",
-                )
-            from livepeer_roboflow.capabilities.audio_transcription import (
-                AudioTranscriptionDriver,
-            )
-            from livepeer_roboflow.runtime import run_async_sync
-
-            result = run_async_sync(
-                self._runtime.execute(
-                    AudioTranscriptionDriver(),
-                    {
-                        "audio_path": audio_path,
-                        "chunk_size_seconds": chunk_size_seconds,
-                        "capability": capability,
-                        "offering": offering,
-                        "response_format": response_format,
-                        "max_total_units_per_chunk": max_total_units_per_chunk,
-                    },
-                )
-            )
-            return self._project_runtime_result(result)
-        if self._runtime is None and not self._legacy_direct_enabled:
+        if self._runtime is None:
             from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
             raise FiniteWorkflowError(
                 "livepeer_runtime_missing",
                 "Livepeer audio transcription requires an injected LivepeerRuntime",
             )
+        execute = getattr(self._runtime, "execute", None)
+        if not callable(execute):
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
-        payload = {
-            "audio_path": audio_path,
-            "chunk_size_seconds": float(chunk_size_seconds),
-            "capability": capability,
-            "offering": offering,
-            "response_format": response_format,
-            "max_total_units_per_chunk": max_total_units_per_chunk,
-        }
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Livepeer audio transcription requires an injected LivepeerRuntime",
+            )
+        if str(provider or "").strip() not in {"", "endpoint"}:
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
-        def legacy_handler(**params: Any) -> Dict[str, Any]:
-            with self._client_cls(
-                api_key=self._api_key,
-                base_url=self._base_url,
-            ) as client:
-                return client.transcribe_audio_file(**params)
-
-        result = run_capability_adapter(
-            task="transcribe",
-            operation="transcribe",
-            capability=capability,
-            offering=offering,
-            payload=payload,
-            legacy_handler=legacy_handler,
-            capability_adapter=self._capability_adapter,
-            provider=provider,
+            raise FiniteWorkflowError(
+                "workflow_provider_field_forbidden",
+                "Livepeer provider selection is a run option, not an audio block input",
+            )
+        from livepeer_roboflow.capabilities.audio_transcription import (
+            AudioTranscriptionDriver,
         )
-        return {
-            "text": result["text"],
-            "chunks": result["chunks"],
-            "actual_units": result["actual_units"],
-            "job_ids": result["job_ids"],
-            "work_ids": result["work_ids"],
-            "raw_responses": result["raw_responses"],
-            "result": result,
-        }
+        from livepeer_roboflow.runtime import run_async_sync
+
+        result = run_async_sync(
+            execute(
+                AudioTranscriptionDriver(),
+                {
+                    "audio_path": audio_path,
+                    "chunk_size_seconds": chunk_size_seconds,
+                    "capability": capability,
+                    "offering": offering,
+                    "response_format": response_format,
+                    "max_total_units_per_chunk": max_total_units_per_chunk,
+                },
+            )
+        )
+        return self._project_runtime_result(result)
 
     @staticmethod
     def _project_runtime_result(result: Any) -> BlockResult:
@@ -3094,13 +3060,25 @@ class LivepeerFlorence2ScreenSlideAnalysisV1(WorkflowBlock):
                 )
             selected = selected_catalog_offering
             if selected is None:
-                selected = LivepeerModulesProvider(
-                    base_url=self._livepeer_base_url,
-                    api_key=self._livepeer_api_key,
-                ).choose_image_understanding(
-                    capability=resolved_livepeer_capability or None,
-                    offering=resolved_livepeer_offering or None,
-                )
+                if not resolved_livepeer_capability or not resolved_livepeer_offering:
+                    raise ValueError(
+                        "vision_backend=livepeer_remote requires a runtime-selected "
+                        "Livepeer image-understanding offering"
+                    )
+                selected = type(
+                    "SelectedImageUnderstandingOffering",
+                    (),
+                    {
+                        "capability": resolved_livepeer_capability,
+                        "offering": resolved_livepeer_offering,
+                        "extra": {
+                            "interaction_mode": "http-reqresp@v0",
+                            "input_modalities": ["text", "image"],
+                            "task": "image-understanding",
+                        },
+                        "interaction_mode": "http-reqresp@v0",
+                    },
+                )()
             selected_catalog_offering = selected
             resolved_livepeer_capability = selected.capability
             resolved_livepeer_offering = selected.offering

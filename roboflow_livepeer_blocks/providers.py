@@ -549,7 +549,9 @@ class LivepeerModulesProvider:
 
 def require_livepeer_modules_provider() -> LivepeerModulesProvider:
     """Return the default Livepeer provider or fail with an actionable message."""
-    return LivepeerModulesProvider.from_env()
+    from livepeer_roboflow.runtime import create_endpoint_modules_provider
+
+    return create_endpoint_modules_provider()
 
 
 def run_capability_adapter(

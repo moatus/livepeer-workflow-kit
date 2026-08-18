@@ -60,7 +60,9 @@ class LivepeerChatRankingClient:
 
     @classmethod
     def from_env(cls, **kwargs: Any) -> "LivepeerChatRankingClient":
-        return cls(modules_provider=LivepeerModulesProvider.from_env(), **kwargs)
+        from livepeer_roboflow.runtime import create_endpoint_modules_provider
+
+        return cls(modules_provider=create_endpoint_modules_provider(), **kwargs)
 
     def close(self) -> None:
         if self._owns_client and hasattr(self._client, "close"):

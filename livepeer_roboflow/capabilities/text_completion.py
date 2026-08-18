@@ -14,9 +14,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping
+from typing import Any, Dict, Mapping, Optional
 
 from ..cli_contract import redact as redact_cli_credentials
+from ..schemas.capability import CapabilityResult
 from .gateway_sdk import (
     GATEWAY_CANDIDATE_IDENTITY_FIELD_ORDER,
     GATEWAY_CANDIDATE_IDENTITY_SCHEMA,
@@ -897,6 +898,191 @@ def _contains_control_claim(value: Any) -> bool:
     return False
 
 
+class TextCompletionCapabilityAdapter:
+    """Legacy direct adapter whose domain behavior lives with text completion."""
+
+    task = TEXT_COMPLETION_TASK
+    operation = TEXT_COMPLETION_OPERATION
+
+    def __init__(
+        self,
+        *,
+        registry: Any,
+        providers: Mapping[str, Any],
+    ) -> None:
+        self.registry = registry
+        self.providers = dict(providers)
+
+    async def acall(
+        self,
+        input: Optional[Mapping[str, Any]] = None,
+        *,
+        provider: Optional[str] = None,
+        capability: Optional[str] = None,
+        offering: Optional[str] = None,
+        transport: Optional[str] = None,
+        options: Optional[Mapping[str, Any]] = None,
+        session: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if provider is None:
+            from .adapters import CapabilityProviderError
+
+            raise CapabilityProviderError(
+                "text completion requires an explicit provider; no fallback is allowed"
+            )
+        provider_impl = self.providers.get(provider)
+        if provider_impl is None:
+            from .adapters import CapabilityProviderError
+
+            raise CapabilityProviderError(f"provider {provider!r} is not configured")
+        entry = self.registry.require(
+            task=self.task,
+            provider=provider,
+            capability=capability,
+            offering=offering,
+            transport=transport,
+        )
+        try:
+            inputs = TextCompletionInputs.validate(
+                dict(input or {}), options=options, session=session
+            )
+            application = ""
+            invocation_input: Mapping[str, Any] = {
+                "prompt": inputs.prompt,
+                "max_tokens": inputs.max_tokens,
+                "temperature": inputs.temperature,
+                "stream": False,
+                "operation_count": 1,
+            }
+            if provider == "gateway_sdk":
+                application = TextCompletionApplicationContract.from_entry(
+                    entry
+                ).application
+                if application != str(entry.runner_app or "").strip():
+                    raise TextCompletionProfileError(
+                        "sdk_application_contract_mismatch",
+                        "selected application differs from the reviewed request contract",
+                    )
+                invocation_input = inputs.application_payload(application=application)
+            from .adapters import CapabilityInvocation
+
+            invocation = CapabilityInvocation(
+                task=self.task,
+                operation=self.operation,
+                capability=entry.capability,
+                offering=entry.offering,
+                input=dict(invocation_input),
+                options=dict(options or {}),
+                session={},
+            )
+        except TextCompletionProfileError as exc:
+            return _text_completion_profile_failure(
+                provider=str(provider),
+                entry=entry,
+                error=exc,
+            )
+        result = await provider_impl.aexecute(invocation, entry)
+        if result.get("status") != "completed":
+            return result
+        try:
+            normalized = normalize_text_completion_response(
+                result.get("data", {}),
+                inputs=inputs,
+                application=application or entry.runner_app or entry.offering,
+            )
+        except TextCompletionProfileError as exc:
+            return _text_completion_profile_failure(
+                provider=str(provider),
+                entry=entry,
+                error=exc,
+                base_result=result,
+            )
+        metadata = dict(result.get("provider_metadata") or {})
+        metadata.update(
+            {
+                "task_identity": TEXT_COMPLETION_TASK,
+                "request_profile": TEXT_COMPLETION_REQUEST_PROFILE,
+                "reserved_block_discriminator": TEXT_COMPLETION_BLOCK_DISCRIMINATOR,
+                "request_bounds": inputs.request_bounds(),
+                "response_sha256": normalized.response_sha256,
+                "response_content_type": normalized.content_type,
+                "operation_count": 1,
+                "provider_fallback": False,
+            }
+        )
+        return {
+            **result,
+            "data": dict(normalized.data),
+            "usage": dict(normalized.usage),
+            "provider_metadata": metadata,
+        }
+
+    def call(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        from .adapters import _run_sync
+
+        return _run_sync(self.acall(*args, **kwargs))
+
+
+def _text_completion_profile_failure(
+    *,
+    provider: str,
+    entry: Any,
+    error: TextCompletionProfileError,
+    base_result: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Return no hostile/raw response material on a profile validation failure."""
+
+    prior = dict(base_result or {})
+    prior_metadata = prior.get("provider_metadata")
+    metadata = (
+        dict(prior_metadata)
+        if provider == "gateway_sdk" and isinstance(prior_metadata, Mapping)
+        else {
+            "sources": list(entry.sources),
+            "transports": list(entry.transports),
+            "runner_app": entry.runner_app,
+        }
+    )
+    metadata.update(
+        {
+            "task_identity": TEXT_COMPLETION_TASK,
+            "request_profile": TEXT_COMPLETION_REQUEST_PROFILE,
+            "provider_fallback": False,
+            "response_rejected": bool(base_result),
+        }
+    )
+    may_have_been_charged = bool(base_result) and provider == "gateway_sdk"
+    return CapabilityResult(
+        capability=entry.capability,
+        offering=entry.offering,
+        provider=provider,
+        status="failed",
+        data={
+            "code": error.code,
+            "error": error.summary,
+            "retryable": False,
+            "may_have_been_charged": may_have_been_charged,
+        },
+        events=[
+            {
+                "event_type": "capability.failed",
+                "capability": entry.capability,
+                "offering": entry.offering,
+                "provider": provider,
+                "code": error.code,
+            }
+        ],
+        artifacts=[],
+        usage={},
+        provider_metadata=metadata,
+        session=(
+            dict(prior["session"])
+            if provider == "gateway_sdk" and isinstance(prior.get("session"), Mapping)
+            else {}
+        ),
+    ).model_dump(mode="json")
+
+
 __all__ = [
     "NormalizedTextCompletion",
     "TEXT_COMPLETION_BLOCK_DISCRIMINATOR",
@@ -910,6 +1096,7 @@ __all__ = [
     "TEXT_COMPLETION_RESPONSE_PROFILE",
     "TEXT_COMPLETION_TASK",
     "TextCompletionApplicationContract",
+    "TextCompletionCapabilityAdapter",
     "TextCompletionInputs",
     "TextCompletionProfileError",
     "normalize_text_completion_response",

@@ -156,22 +156,16 @@ class LivepeerTextCompletionV1(WorkflowBlock):
         max_tokens: int = 1,
         temperature: float = 0.0,
     ) -> BlockResult:
-        if self._runtime is not None and not hasattr(self._runtime, "execute"):
-            result = self._runtime.call(
-                {
-                    "prompt": prompt,
-                    "max_tokens": max_tokens,
-                    "temperature": temperature,
-                    "stream": False,
-                    "operation_count": 1,
-                },
-                provider=provider,
-                offering=offering or None,
-            )
-            return self._project_result(result)
-
         del provider, offering
         if self._runtime is None:
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Livepeer text completion requires an injected LivepeerRuntime",
+            )
+        execute = getattr(self._runtime, "execute", None)
+        if not callable(execute):
             from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
             raise FiniteWorkflowError(
@@ -181,7 +175,7 @@ class LivepeerTextCompletionV1(WorkflowBlock):
         from livepeer_roboflow.runtime import OpenAITextCompletionDriver, run_async_sync
 
         result = run_async_sync(
-            self._runtime.execute(
+            execute(
                 OpenAITextCompletionDriver(),
                 {
                     "prompt": prompt,

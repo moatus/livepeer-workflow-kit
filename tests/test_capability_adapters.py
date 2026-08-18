@@ -490,21 +490,16 @@ def test_recorded_real_loc_catalog_merges_with_all_local_bindings_and_provenance
     )
     manifest = registry.to_manifest()
 
-    assert len(registry.entries) == 23
+    assert len(registry.entries) == 22
     assert manifest["source_counts"] == {
         "loc": 16,
         "runners.toml": 4,
-        "local_manifest": 3,
-        "roboflow_blocks": 2,
+        "local_manifest": 2,
+        "roboflow_blocks": 1,
     }
     assert manifest["merge_policy"]["metadata_conflicts"] == "later_source_wins"
     assert all(entry.sources for entry in registry.entries)
-    storyboard = registry.search(task="content.generate.storyboard")
-    assert len(storyboard) == 1
-    assert storyboard[0].sources == ("local_manifest", "roboflow_blocks")
-    assert storyboard[0].metadata["block_type"].endswith(
-        "livepeer_storyboard_content_generation@v1"
-    )
+    assert registry.search(task="content.generate.storyboard") == []
     audio = registry.search(
         task="transcribe",
         provider="gateway_sdk",
@@ -525,13 +520,18 @@ def test_registry_merges_loc_with_all_runners_toml_bindings():
     loc_count = sum(len(item["offerings"]) for item in raw["items"])
     assert len(registry.entries) >= loc_count + 4
     assert {entry.sources for entry in registry.entries}
-    assert registry.search(task="audio.transcribe.stream", provider="runner")
-    assert registry.search(task="vision.screen_understanding", provider="runner")
+    assert registry.search(task="audio.transcribe.stream")
+    assert registry.search(task="vision.screen_understanding")
     assert any("loc" in entry.sources for entry in registry.entries)
     assert any("runners.toml" in entry.sources for entry in registry.entries)
+    assert all(
+        "endpoint" not in entry.providers and "gateway_sdk" not in entry.providers
+        for entry in registry.entries
+        if entry.sources == ("runners.toml",)
+    )
 
 
-def test_runner_registry_uses_resolved_urls_only_as_endpoint_metadata():
+def test_runner_registry_uses_resolved_urls_only_as_legacy_local_metadata():
     registry = build_capability_registry(
         runners_path=REPO_ROOT / "runners.toml",
         environ={"FLORENCE2_RUNNER_URL": "http://127.0.0.1:18081"},
@@ -539,9 +539,12 @@ def test_runner_registry_uses_resolved_urls_only_as_endpoint_metadata():
 
     entry = registry.require(
         task="vision.screen_understanding",
-        provider="runner",
     )
+    assert entry.providers == ()
+    assert entry.provider_availability == {}
     assert entry.endpoint == "http://127.0.0.1:18081"
+    assert entry.metadata["binding_kind"] == "legacy_local_runner"
+    assert entry.metadata["public_provider"] is False
     assert entry.metadata["health_url"] == "http://127.0.0.1:18081/healthz"
     assert all("florence2-runner:8080" not in feature for feature in entry.features)
 
@@ -963,7 +966,7 @@ def test_gateway_transport_redacts_secrets_embedded_in_exception_text():
 
     assert result["status"] == "failed"
     assert secret not in json.dumps(result)
-    assert result["data"]["code"] == "sdk_driver_required"
+    assert result["data"]["code"] == "discovery_unavailable"
 
 
 
@@ -1106,26 +1109,39 @@ def test_bounded_transcription_block_delegates_and_preserves_flat_outputs():
         "work_ids": ["work-1"],
         "raw_responses": [{"status_code": 200}],
     }
-    spy = _SpyCapabilityAdapter(adapter_data)
+    class _Runtime:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        async def execute(self, driver: Any, inputs: Mapping[str, Any]) -> Mapping[str, Any]:
+            self.calls.append({"driver": driver, "inputs": dict(inputs)})
+            return {
+                "status": "completed",
+                "data": dict(adapter_data),
+            }
+
+    runtime = _Runtime()
     block = LivepeerAudioTranscribeV1(
         api_key="unused",
-        capability_adapter=spy,
+        livepeer_runtime=runtime,
     )
 
     result = block.run(
         "fixture.wav",
         capability="cap:audio",
         offering="batch-offering",
-        provider="gateway_sdk",
     )
 
     assert result == {
-        **adapter_data,
-        "result": adapter_data,
+        "text": "hello",
+        "chunks": [{"text": "hello"}],
+        "result": {
+            "status": "completed",
+            "data": adapter_data,
+        },
     }
-    assert spy.calls[0]["provider"] == "gateway_sdk"
-    assert spy.calls[0]["capability"] == "cap:audio"
-    assert spy.calls[0]["offering"] == "batch-offering"
+    assert runtime.calls[0]["inputs"]["capability"] == "cap:audio"
+    assert runtime.calls[0]["inputs"]["offering"] == "batch-offering"
 
 
 def test_compatibility_bridge_uses_injected_adapter_without_output_shape_change():

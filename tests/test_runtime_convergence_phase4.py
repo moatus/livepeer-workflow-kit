@@ -11,10 +11,12 @@ from typing import Any, Mapping
 import pytest
 
 from livepeer_roboflow.capabilities import audio_transcription
+import livepeer_roboflow.capabilities.adapters as adapters_module
 from livepeer_roboflow.capabilities.gateway_sdk import GATEWAY_CONFIGURATION_ENVS
 from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 from livepeer_roboflow.runtime import (
     CancellationState,
+    _GatewaySDKTextClient,
     LivepeerRuntime,
     RunLimits,
 )
@@ -172,90 +174,154 @@ def _mixed_audio_text_workflow(audio_path: str) -> dict[str, Any]:
     }
 
 
-def test_same_mixed_workflow_has_endpoint_gateway_domain_parity(
+def _text_result_workflow() -> dict[str, Any]:
+    return {
+        "version": "1.0",
+        "inputs": [],
+        "steps": [
+            {
+                "type": "roboflow_core/expression@v1",
+                "name": "stock_seed",
+                "data": {},
+                "switch": {
+                    "type": "CasesDefinition",
+                    "cases": [],
+                    "default": {"type": "StaticCaseResult", "value": "spoken words"},
+                },
+            },
+            {
+                "type": LIVEPEER_TEXT,
+                "name": "complete",
+                "prompt": "$steps.stock_seed.output",
+                "max_tokens": 1,
+                "temperature": 0.0,
+            },
+        ],
+        "outputs": [
+            {
+                "type": "JsonField",
+                "name": "completion",
+                "selector": "$steps.complete.text",
+            },
+            {
+                "type": "JsonField",
+                "name": "completion_result",
+                "selector": "$steps.complete.result",
+            },
+        ],
+    }
+
+
+class FakeGatewaySDK:
+    class LiveRunnerPriceInfo:
+        def __init__(self, *, price: int, currency: str, unit: str) -> None:
+            self.price = price
+            self.currency = currency
+            self.unit = unit
+
+    class LiveRunnerInstance:
+        def __init__(self, *, price_info: Any) -> None:
+            self.url = "https://gateway.invalid/v1/chat/completions"
+            self.app = "vllm/qwen3-coder-30b"
+            self.runner_id = "gateway-fake"
+            self.mode = "single-shot"
+            self.price_info = price_info
+
+    class LiveRunnerSession:
+        pass
+
+    class LiveRunnerCallResult:
+        def __init__(self, data: Mapping[str, Any]) -> None:
+            self.data = dict(data)
+            self.content = None
+            self.content_type = "application/json"
+
+    def __init__(self) -> None:
+        self.selector_calls = 0
+        self.runner_calls: list[Mapping[str, Any]] = []
+
+    async def runner_selector(self, **_kwargs: Any) -> Any:
+        self.selector_calls += 1
+        candidate = self.LiveRunnerInstance(
+            price_info=self.LiveRunnerPriceInfo(
+                price=0, currency="wei", unit="seconds"
+            )
+        )
+        return SimpleNamespace(candidates=[candidate])
+
+    async def call_runner(self, **kwargs: Any) -> Any:
+        self.runner_calls.append(dict(kwargs))
+        payload = kwargs["payload"]
+        prompt = str(payload["messages"][0]["content"])
+        return self.LiveRunnerCallResult(
+            _chat_completion(
+                payload,
+                f"completion:{prompt}",
+                model="gateway-private-model",
+                extra={"gateway_body": {"shape": "sdk-call-runner"}},
+            )
+        )
+
+
+def test_endpoint_text_workflow_uses_real_endpoint_transport(
     tmp_path: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    audio_file = tmp_path / "audio.wav"
-    audio_file.write_bytes(b"fixture")
-    workflow = _mixed_audio_text_workflow(str(audio_file))
+    del tmp_path
+    workflow = _text_result_workflow()
     _assert_no_forbidden_workflow_controls(workflow)
 
-    monkeypatch.setattr(
-        audio_transcription,
-        "materialize_pcm16_mono_16khz",
-        lambda _path: b"\0\0" * 1600,
-    )
-    _install_parity_provider_clients(monkeypatch)
+    text_http = EndpointTextHttpClient()
+    monkeypatch.setenv(OPEN_CLEARINGHOUSE_API_KEY_ENV, "test-key")
+    monkeypatch.setattr(runtime_module, "_httpx_client", lambda: text_http)
 
     endpoint = workflow_executor.run_workflow(
         workflow, provider="endpoint", timeout_seconds=30
     )
-    gateway = workflow_executor.run_workflow(
-        workflow,
-        provider="gateway_sdk",
-        max_price_wei=10,
-        timeout_seconds=30,
-    )
-
     endpoint_output = dict(endpoint.outputs[0])
-    gateway_output = dict(gateway.outputs[0])
 
-    assert _without_provider_metadata(endpoint_output) == _without_provider_metadata(
-        gateway_output
-    )
-    assert _schema_without_provider_metadata(endpoint_output) == (
-        _schema_without_provider_metadata(gateway_output)
-    )
     assert (
         endpoint_output["completion_result"]["provider_metadata"]["provider"]
         == "endpoint"
     )
-    gateway_metadata = gateway_output["completion_result"]["provider_metadata"]
-    assert gateway_metadata["provider"] == "gateway_sdk"
-    assert gateway_metadata["cost"]["native"]["authorized_wei"] == "2"
     assert "raw" not in endpoint_output["completion_result"]["data"]
     assert "model" not in endpoint_output["completion_result"]["data"]
     assert "raw_sha256" not in endpoint_output["completion_result"]["data"]
-    assert (
-        endpoint_output["completion_result"]["provider_metadata"]["response_sha256"]
-        != gateway_metadata["response_sha256"]
-    )
+    assert text_http.calls
     assert (
         endpoint_output["completion_result"]["provider_metadata"]["request_bounds"][
             "max_tokens"
         ]
         == 1
     )
-    assert (
-        endpoint_output["transcript_result"]["provider_metadata"]["request_bounds"][
-            "chunk_ms"
-        ]
-        == 100
+
+
+def test_gateway_text_runtime_reaches_fake_sdk_config_then_fails_closed_before_execution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_gateway = FakeGatewaySDK()
+    for name in GATEWAY_CONFIGURATION_ENVS:
+        monkeypatch.delenv(name, raising=False)
+    environ = {
+        "LIVEPEER_GATEWAY_SIGNER_URL": "https://signer.invalid",
+        "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": '{"Authorization":"Bearer gateway-test"}',
+    }
+    client = _GatewaySDKTextClient(
+        limits=RunLimits(
+            deadline=time.monotonic() + 30,
+            cancellation=CancellationState(),
+            max_price_wei=10,
+        ),
+        environ=environ,
+        sdk=fake_gateway,
     )
-    assert (
-        gateway_output["transcript_result"]["provider_metadata"]["request_bounds"][
-            "chunk_ms"
-        ]
-        == 100
-    )
-    for output in (endpoint_output, gateway_output):
-        transcript_data = output["transcript_result"]["data"]
-        assert set(transcript_data) == {"text", "segments", "chunks"}
-        transcript_metadata = output["transcript_result"]["provider_metadata"]
-        assert len(transcript_metadata["response_sha256"]) == 64
-        assert "actual_units" not in transcript_data
-        assert "job_ids" not in transcript_data
-        assert "work_ids" not in transcript_data
-        assert "raw_responses" not in transcript_data
-    assert endpoint_output["transcript_result"]["provider_metadata"]["actual_units"] == 1
-    assert endpoint_output["transcript_result"]["provider_metadata"]["job_ids"] == [
-        "endpoint_job"
-    ]
-    assert gateway_output["transcript_result"]["provider_metadata"]["actual_units"] == 9
-    assert gateway_output["transcript_result"]["provider_metadata"]["work_ids"] == [
-        "gateway_work"
-    ]
+
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        asyncio.run(client.complete_chat({"messages": []}, timeout_seconds=30))
+
+    assert exc_info.value.code == "sdk_spend_ceiling_unavailable"
+    assert fake_gateway.selector_calls == 0
+    assert fake_gateway.runner_calls == []
 
 
 def test_audio_manifest_exposes_no_provider_input_or_provider_mechanic_outputs() -> None:
@@ -389,10 +455,11 @@ class EndpointTextHttpClient:
             )
         if url == "https://broker.example/v1/cap":
             payload = kwargs["json"]
+            prompt = str(payload["messages"][0]["content"])
             return EndpointHttpResponse(
                 _chat_completion(
                     payload,
-                    "completion:spoken words",
+                    f"completion:{prompt}",
                     model="endpoint-lower-client-model",
                     extra={"endpoint_body": {"shape": "loc-text"}},
                 ),

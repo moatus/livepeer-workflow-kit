@@ -17,7 +17,6 @@ from livepeer_roboflow.workflow_executor import WorkflowRunResult
 from roboflow_livepeer_blocks import load_blocks
 from roboflow_livepeer_blocks.image_blocks import LivepeerImageScreenUnderstandingV1
 from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
-from roboflow_livepeer_blocks.storyboard import LivepeerStoryboardContentGenerationV1
 from roboflow_livepeer_blocks.text_completion import LivepeerTextCompletionV1
 
 
@@ -62,7 +61,6 @@ def test_default_load_blocks_registers_only_task_capability_blocks() -> None:
     assert tuple(load_blocks()) == (
         LivepeerAudioTranscribeV1,
         LivepeerImageScreenUnderstandingV1,
-        LivepeerStoryboardContentGenerationV1,
         LivepeerTextCompletionV1,
     )
 

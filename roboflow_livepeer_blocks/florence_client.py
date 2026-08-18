@@ -50,6 +50,18 @@ class _BrokeredResponse:
         return self._body
 
 
+class _ExplicitImageUnderstandingOffering:
+    def __init__(self, *, capability: str, offering: str) -> None:
+        self.capability = capability
+        self.offering = offering
+        self.extra = {
+            "interaction_mode": "http-reqresp@v0",
+            "input_modalities": ["text", "image"],
+            "task": "image-understanding",
+        }
+        self.interaction_mode = "http-reqresp@v0"
+
+
 class LivepeerImageUnderstandingClient:
     """Image-first client for compatible Livepeer understanding offerings.
 
@@ -100,6 +112,19 @@ class LivepeerImageUnderstandingClient:
         self._catalog_selection_metadata: Dict[str, Any] = {}
         if selected_offering is not None:
             self._record_selected_offering(selected_offering)
+        elif (
+            self.use_livepeer_gateway
+            and modules_provider is None
+            and livepeer_api_key
+            and self.capability
+            and self.offering
+        ):
+            self._record_selected_offering(
+                _ExplicitImageUnderstandingOffering(
+                    capability=self.capability,
+                    offering=self.offering,
+                )
+            )
         if http_client is not None:
             self._client = http_client
             self._owns_client = False
@@ -281,23 +306,17 @@ class LivepeerImageUnderstandingClient:
     def _ensure_compatible_livepeer_offering(self) -> None:
         if self._offering_validated:
             return
-        if not self.livepeer_api_key:
-            raise ValueError(
-                "image-understanding endpoint execution requires "
-                "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
-            )
         if self._modules_provider is None:
-            from .providers import LivepeerModulesProvider
-
-            self._modules_provider = LivepeerModulesProvider(
-                base_url=self.livepeer_base_url,
-                api_key=self.livepeer_api_key,
+            raise ValueError(
+                "image-understanding endpoint execution requires a runtime-selected "
+                "Livepeer offering"
             )
-        selected = self._modules_provider.choose_image_understanding(
-            capability=self.capability or None,
-            offering=self.offering or None,
+        self._record_selected_offering(
+            self._modules_provider.choose_image_understanding(
+                capability=self.capability or None,
+                offering=self.offering or None,
+            )
         )
-        self._record_selected_offering(selected)
 
     def _record_selected_offering(self, selected: Any) -> None:
         from .providers import (

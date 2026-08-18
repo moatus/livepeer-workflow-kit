@@ -206,7 +206,7 @@ def test_livepeer_catalog_driver_metadata_matches_runtime_bindings() -> None:
             "executability": livepeer["executability"],
         } == binding.catalog_metadata()
     assert seen_converged == set(CONVERGED_LIVEPEER_BLOCKS)
-    assert seen_unbound
+    assert seen_unbound == set()
 
 
 class SyntheticManifest(WorkflowBlockManifest):

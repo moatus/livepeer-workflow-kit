@@ -209,9 +209,14 @@ def test_gateway_sdk_transports_have_no_task_protocol_or_module_coupling() -> No
         / "capabilities"
         / "adapters.py"
     )
+    assert adapters_path.is_absolute()
     legacy_source = adapters_path.read_text(encoding="utf-8")
     legacy_tree = ast.parse(legacy_source, filename=str(adapters_path))
     for token in (
+        "importlib",
+        "livepeer_roboflow.capabilities.text_completion",
+        ".text_completion",
+        "TextCompletionCapabilityAdapter",
         "_execute_persistent_transcription",
         "materialize_pcm16_mono_16khz",
         "stream_transcription_protocol",
@@ -219,32 +224,21 @@ def test_gateway_sdk_transports_have_no_task_protocol_or_module_coupling() -> No
         "setattr(",
         "_pad_runner_price",
         "LivePaymentSession",
+        "TEXT_COMPLETION_TASK",
+        "from .text_completion import",
+        "_gateway_application_payload",
     ):
         assert token not in legacy_source
 
-    explicit_text_imports = {
-        alias.name
-        for node in ast.walk(legacy_tree)
-        if isinstance(node, ast.ImportFrom)
-        and node.module == "text_completion"
-        and node.level == 1
-        for alias in node.names
-    }
-    assert {
-        "TEXT_COMPLETION_BLOCK_DISCRIMINATOR",
-        "TEXT_COMPLETION_OPERATION",
-        "TEXT_COMPLETION_REQUEST_PROFILE",
-        "TEXT_COMPLETION_TASK",
-        "TextCompletionApplicationContract",
-        "TextCompletionInputs",
-        "TextCompletionProfileError",
-        "normalize_text_completion_response",
-    } <= explicit_text_imports
     assert not any(
         isinstance(node, ast.ImportFrom)
+        and node.module == "text_completion"
         and node.level == 1
-        and node.module is None
-        and any(alias.name == "text_completion" for alias in node.names)
+        for node in ast.walk(legacy_tree)
+    )
+    assert not any(
+        isinstance(node, ast.Import)
+        and any(alias.name == "importlib" for alias in node.names)
         for node in ast.walk(legacy_tree)
     )
     assert '"TEXT" "_COMPLETION' not in legacy_source
@@ -253,17 +247,32 @@ def test_gateway_sdk_transports_have_no_task_protocol_or_module_coupling() -> No
             return node.value
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             return constant_text(node.left) + constant_text(node.right)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(constant_text(value) for value in node.values)
+        if isinstance(node, ast.FormattedValue):
+            return constant_text(node.value)
         return ""
 
     assert not any(
         isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "getattr"
+        and _call_name(node.func) in {"getattr", "importlib.import_module", "__import__"}
         and len(node.args) >= 2
-        and "TEXT_COMPLETION" in constant_text(node.args[1])
+        and any(
+            marker in constant_text(arg)
+            for arg in node.args
+            for marker in ("TEXT_COMPLETION", "text_completion")
+        )
         for node in ast.walk(legacy_tree)
     )
-    assert "_gateway_application_payload" in legacy_source
+
+
+def _call_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _call_name(node.value)
+        return f"{base}.{node.attr}" if base else node.attr
+    return ""
 
 
 def test_official_sdk_object_is_unmodified_after_runtime_client_construction() -> None:
@@ -350,12 +359,10 @@ class ThirdDriverError(ValueError):
 
 
 def test_synthetic_third_driver_executes_without_runtime_or_transport_edits() -> None:
-    runtime = LivepeerRuntime(
+    runtime = runtime_module.create_livepeer_runtime(
         provider="endpoint",
-        limits=RunLimits(
-            deadline=time.monotonic() + 30,
-            cancellation=CancellationState(),
-        ),
+        max_price_wei=None,
+        timeout_seconds=30,
         application_clients={
             ThirdDriver.driver_id: ThirdApplicationClient(),
         },

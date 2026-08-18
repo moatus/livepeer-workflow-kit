@@ -74,13 +74,11 @@ def load_blocks():
     """
     from .block import LivepeerAudioTranscribeV1
     from .image_blocks import LivepeerImageScreenUnderstandingV1
-    from .storyboard import LivepeerStoryboardContentGenerationV1
     from .text_completion import LivepeerTextCompletionV1
 
     return [
         LivepeerAudioTranscribeV1,
         LivepeerImageScreenUnderstandingV1,
-        LivepeerStoryboardContentGenerationV1,
         LivepeerTextCompletionV1,
     ]
 

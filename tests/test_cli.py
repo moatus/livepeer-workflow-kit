@@ -174,8 +174,9 @@ def test_doctor_meeting_memory_json(
 
     # Every check entry follows the spec doctor shape.
     for entry in payload["checks"]:
-        for key in ("ok", "step", "capability", "runner_url", "message", "suggested_fix"):
+        for key in ("ok", "step", "capability", "message", "suggested_fix"):
             assert key in entry, f"missing {key!r} in doctor entry: {entry}"
+        assert "runner_url" not in entry
 
     steps = {entry["step"] for entry in payload["checks"]}
     # Required capabilities are declared by the workflow pack and not probed
@@ -183,7 +184,6 @@ def test_doctor_meeting_memory_json(
     assert "vision.screen_understanding" in steps
     vision = next(entry for entry in payload["checks"] if entry["step"] == "vision.screen_understanding")
     assert vision["ok"] is True
-    assert vision["runner_url"] == ""
     assert "contract declared" in vision["message"]
     # Runtime/source/sink checks present.
     assert "source" in steps
@@ -232,12 +232,10 @@ def test_doctor_endpoint_resolves_dynamic_loc_routes_without_paid_work(
                 "quote_id": "not-emitted",
             }
 
-    from roboflow_livepeer_blocks import providers
-
     monkeypatch.setattr(
-        providers.LivepeerModulesProvider,
-        "from_env",
-        classmethod(lambda cls: _EndpointProvider()),
+        cli,
+        "create_endpoint_modules_provider",
+        lambda: _EndpointProvider(),
     )
     source = tmp_path / "fixture.mp4"
     source.write_bytes(b"fixture")
@@ -266,7 +264,7 @@ def test_doctor_endpoint_resolves_dynamic_loc_routes_without_paid_work(
         if row["step"] in {"audio.transcribe.stream", "vision.screen_understanding"}
     }
     assert all(row["ok"] is True for row in required.values())
-    assert all(row["runner_url"].startswith("https://worker.example/") for row in required.values())
+    assert all("runner_url" not in row for row in required.values())
     assert "quote_id" not in json.dumps(payload)
     assert all("paid execution was not started" in row["message"] for row in required.values())
 
@@ -316,12 +314,10 @@ def test_doctor_auto_clipper_resolves_batch_audio_vision_and_chat_routes(
         def require_route(self, offering: Any) -> Dict[str, Any]:
             return {"worker_url": f"https://worker.example/{offering.offering}"}
 
-    from roboflow_livepeer_blocks import providers
-
     monkeypatch.setattr(
-        providers.LivepeerModulesProvider,
-        "from_env",
-        classmethod(lambda cls: _EndpointProvider()),
+        cli,
+        "create_endpoint_modules_provider",
+        lambda: _EndpointProvider(),
     )
     monkeypatch.setenv("LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY", "test-key")
     source = tmp_path / "fixture.mp4"

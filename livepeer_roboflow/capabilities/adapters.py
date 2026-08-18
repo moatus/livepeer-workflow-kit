@@ -34,21 +34,6 @@ from .gateway_sdk import (
     resolve_gateway_sdk_config,
 )
 from .registry import CapabilityManifestEntry, CapabilityRegistry
-from .text_completion import (
-    TEXT_COMPLETION_BLOCK_DISCRIMINATOR,
-    TEXT_COMPLETION_OPERATION,
-    TEXT_COMPLETION_REQUEST_PROFILE,
-    TEXT_COMPLETION_TASK,
-    TextCompletionApplicationContract,
-    TextCompletionInputs,
-    TextCompletionProfileError,
-    normalize_text_completion_response,
-)
-
-_TEXT_BLOCK_DISCRIMINATOR = TEXT_COMPLETION_BLOCK_DISCRIMINATOR
-_TEXT_OPERATION = TEXT_COMPLETION_OPERATION
-_TEXT_REQUEST_PROFILE = TEXT_COMPLETION_REQUEST_PROFILE
-_TEXT_TASK = TEXT_COMPLETION_TASK
 
 ENDPOINT_PROVIDER = "endpoint"
 GATEWAY_SDK_PROVIDER = "gateway_sdk"
@@ -503,11 +488,7 @@ class GatewaySDKSessionTransport:
                 "no_compatible_runner",
                 summary=f"gateway_sdk capability {entry.id} has no runner application",
             )
-        application_payload = _gateway_application_payload(
-            invocation=invocation,
-            entry=entry,
-            application=application,
-        )
+        application_payload = dict(invocation.input)
         timeout = _gateway_timeout(invocation.options)
         command_budget = invocation.options.get("budget")
         if not isinstance(command_budget, Mapping):
@@ -1133,106 +1114,6 @@ class ChatRankingCapabilityAdapter(CapabilityAdapter):
         return await super().acall(input, provider=provider, **kwargs)
 
 
-class TextCompletionCapabilityAdapter(CapabilityAdapter):
-    """Strict one-operation direct canary shared by recorded and SDK providers."""
-
-    task = _TEXT_TASK
-    operation = _TEXT_OPERATION
-
-    async def acall(
-        self,
-        input: Optional[Mapping[str, Any]] = None,
-        *,
-        provider: Optional[str] = None,
-        capability: Optional[str] = None,
-        offering: Optional[str] = None,
-        transport: Optional[str] = None,
-        options: Optional[Mapping[str, Any]] = None,
-        session: Optional[Mapping[str, Any]] = None,
-    ) -> Dict[str, Any]:
-        if provider is None:
-            raise CapabilityProviderError(
-                "text completion requires an explicit provider; no fallback is allowed"
-            )
-        provider_impl = self.providers.get(provider)
-        if provider_impl is None:
-            raise CapabilityProviderError(f"provider {provider!r} is not configured")
-        entry = self.registry.require(
-            task=self.task,
-            provider=provider,
-            capability=capability,
-            offering=offering,
-            transport=transport,
-        )
-        try:
-            inputs = TextCompletionInputs.validate(
-                dict(input or {}), options=options, session=session
-            )
-            application = ""
-            if provider == GATEWAY_SDK_PROVIDER:
-                application = TextCompletionApplicationContract.from_entry(
-                    entry
-                ).application
-            invocation = CapabilityInvocation(
-                task=self.task,
-                operation=self.operation,
-                capability=entry.capability,
-                offering=entry.offering,
-                input={
-                    "prompt": inputs.prompt,
-                    "max_tokens": inputs.max_tokens,
-                    "temperature": inputs.temperature,
-                    "stream": False,
-                    "operation_count": 1,
-                },
-                options=dict(options or {}),
-                session={},
-            )
-        except TextCompletionProfileError as exc:
-            return _text_completion_profile_failure(
-                provider=provider,
-                entry=entry,
-                error=exc,
-            )
-        result = await provider_impl.aexecute(invocation, entry)
-        if result.get("status") != "completed":
-            return result
-        try:
-            normalized = normalize_text_completion_response(
-                result.get("data", {}),
-                inputs=inputs,
-                application=application or entry.runner_app or entry.offering,
-            )
-        except TextCompletionProfileError as exc:
-            return _text_completion_profile_failure(
-                provider=provider,
-                entry=entry,
-                error=exc,
-                base_result=result,
-            )
-        metadata = dict(result.get("provider_metadata") or {})
-        metadata.update(
-            {
-                "task_identity": _TEXT_TASK,
-                "request_profile": _TEXT_REQUEST_PROFILE,
-                "reserved_block_discriminator": (
-                    _TEXT_BLOCK_DISCRIMINATOR
-                ),
-                "request_bounds": inputs.request_bounds(),
-                "response_sha256": normalized.response_sha256,
-                "response_content_type": normalized.content_type,
-                "operation_count": 1,
-                "provider_fallback": False,
-            }
-        )
-        return {
-            **result,
-            "data": dict(normalized.data),
-            "usage": dict(normalized.usage),
-            "provider_metadata": metadata,
-        }
-
-
 class SessionCapabilityAdapter(CapabilityAdapter):
     task = "session"
     operation = "run_session"
@@ -1246,6 +1127,7 @@ class LivepeerCapabilityClient:
         *,
         registry: CapabilityRegistry,
         providers: Mapping[str, CapabilityProvider],
+        text_adapter_cls: Any = None,
     ) -> None:
         kwargs = {"registry": registry, "providers": providers}
         self.transcription = TranscriptionCapabilityAdapter(**kwargs)
@@ -1253,7 +1135,11 @@ class LivepeerCapabilityClient:
         self.vision = VisionCapabilityAdapter(**kwargs)
         self.detection = DetectionCapabilityAdapter(**kwargs)
         self.ranking = ChatRankingCapabilityAdapter(**kwargs)
-        self.text_completion = TextCompletionCapabilityAdapter(**kwargs)
+        self._text_adapter = (
+            text_adapter_cls(**kwargs)
+            if text_adapter_cls is not None
+            else None
+        )
         self.sessions = SessionCapabilityAdapter(**kwargs)
 
     def transcribe(self, input: Mapping[str, Any], **kwargs: Any) -> Dict[str, Any]:
@@ -1274,7 +1160,11 @@ class LivepeerCapabilityClient:
         return self.ranking.call(input, **kwargs)
 
     def complete_text(self, input: Mapping[str, Any], **kwargs: Any) -> Dict[str, Any]:
-        return self.text_completion.call(input, **kwargs)
+        if self._text_adapter is None:
+            raise CapabilityProviderError(
+                "text completion requires an injected text adapter binding"
+            )
+        return self._text_adapter.call(input, **kwargs)
 
     def run_session(self, input: Mapping[str, Any], **kwargs: Any) -> Dict[str, Any]:
         return self.sessions.call(input, **kwargs)
@@ -1564,98 +1454,6 @@ def _failed_result(
         provider_metadata=_redact_secrets(metadata, secret_values=secret_values),
         session=_redact_secrets(dict(session or {}), secret_values=secret_values),
     ).model_dump(mode="json")
-
-
-def _text_completion_profile_failure(
-    *,
-    provider: str,
-    entry: CapabilityManifestEntry,
-    error: TextCompletionProfileError,
-    base_result: Optional[Mapping[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Return no hostile/raw response material on a profile validation failure."""
-
-    prior = dict(base_result or {})
-    prior_metadata = prior.get("provider_metadata")
-    metadata = (
-        dict(prior_metadata)
-        if provider == GATEWAY_SDK_PROVIDER
-        and isinstance(prior_metadata, Mapping)
-        else {
-            "sources": list(entry.sources),
-            "transports": list(entry.transports),
-            "runner_app": entry.runner_app,
-        }
-    )
-    metadata.update(
-        {
-            "task_identity": _TEXT_TASK,
-            "request_profile": _TEXT_REQUEST_PROFILE,
-            "provider_fallback": False,
-            "response_rejected": bool(base_result),
-        }
-    )
-    may_have_been_charged = bool(base_result) and provider == GATEWAY_SDK_PROVIDER
-    return CapabilityResult(
-        capability=entry.capability,
-        offering=entry.offering,
-        provider=provider,
-        status="failed",
-        data={
-            "code": error.code,
-            "error": error.summary,
-            "retryable": False,
-            "may_have_been_charged": may_have_been_charged,
-        },
-        events=[
-            {
-                "event_type": "capability.failed",
-                "capability": entry.capability,
-                "offering": entry.offering,
-                "provider": provider,
-                "code": error.code,
-            }
-        ],
-        artifacts=[],
-        usage={},
-        provider_metadata=metadata,
-        session=(
-            dict(prior["session"])
-            if provider == GATEWAY_SDK_PROVIDER
-            and isinstance(prior.get("session"), Mapping)
-            else {}
-        ),
-    ).model_dump(mode="json")
-
-
-def _gateway_application_payload(
-    *,
-    invocation: CapabilityInvocation,
-    entry: CapabilityManifestEntry,
-    application: str,
-) -> Mapping[str, Any]:
-    """Construct app-native payloads for surviving reviewed legacy profiles."""
-
-    try:
-        contract = TextCompletionApplicationContract.from_entry(entry)
-        if contract.application != application:
-            raise TextCompletionProfileError(
-                "sdk_application_contract_mismatch",
-                "selected application differs from the reviewed request contract",
-            )
-        inputs = TextCompletionInputs.validate(
-            invocation.input,
-            options=invocation.options,
-            session=invocation.session,
-        )
-    except TextCompletionProfileError as exc:
-        if exc.code == "sdk_application_contract_unknown":
-            raise GatewaySDKExecutionError(
-                "sdk_driver_required",
-                summary="gateway_sdk capability execution requires a bound capability driver",
-            ) from exc
-        raise GatewaySDKExecutionError(exc.code, summary=exc.summary) from exc
-    return inputs.application_payload(application=contract.application)
 
 
 def _gateway_timeout(

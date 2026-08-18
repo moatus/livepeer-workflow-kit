@@ -12,11 +12,11 @@
     "provenance_and_freshness_present": true
   },
   "storyboard": {
-    "block_type": "roboflow_livepeer_blocks/livepeer_storyboard_content_generation@v1",
-    "golden_pattern_id": "storyboard-approved-recipe",
-    "execution_approval_required": true,
-    "cost_gate_auto_confirmed": false,
-    "external_publishing_performed": false
+    "status": "quarantined",
+    "default_registered": false,
+    "catalog_advertised": false,
+    "golden_pattern_shipped": false,
+    "capability_manifest_shipped": false
   },
   "release": {
     "channels": ["pypi", "plugin_registry", "roboflow_community", "upstream_audio_kind", "opencode_models_dev"],

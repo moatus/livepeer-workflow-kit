@@ -43,22 +43,22 @@ def test_phase5_example_satisfies_evidence_validator(gate: ModuleType) -> None:
     assert gate._validate_evidence(_example()) == []
 
 
-def test_evidence_rejects_publication_mcp_and_storyboard_bypasses(
+def test_evidence_rejects_publication_mcp_and_storyboard_dequarantine(
     gate: ModuleType,
 ) -> None:
     value = _example()
     value["release"]["external_actions_performed"] = True
     value["release"]["final_product_name_selected"] = True
     value["mcp"]["implementation_added"] = True
-    value["storyboard"]["cost_gate_auto_confirmed"] = True
-    value["storyboard"]["external_publishing_performed"] = True
+    value["storyboard"]["default_registered"] = True
+    value["storyboard"]["catalog_advertised"] = True
     value["faceless_channel_engine"]["skill_added"] = True
 
     failures = gate._validate_evidence(value)
 
     assert any("release preparation" in failure for failure in failures)
     assert any("MCP deferral" in failure for failure in failures)
-    assert any("Storyboard safety" in failure for failure in failures)
+    assert any("Storyboard quarantine" in failure for failure in failures)
     assert any("Faceless deferral" in failure for failure in failures)
 
 
@@ -277,21 +277,12 @@ def test_phase5_live_evidence_contracts_require_dynamic_resources_and_safety(
     assert any("resource hash mismatch" in failure for failure in failures)
     assert any("dynamic freshness" in failure for failure in failures)
 
-    storyboard = json.loads(
-        (
-            EVIDENCE_DIR / "storyboard-live-e2e.example.json"
-        ).read_text(encoding="utf-8")
-    )
-    storyboard["example"] = False
-    storyboard["base_url"] = "https://storyboard.daydream.monster"
-    storyboard["execution_approval_reference"] = "execution-approved-20260719"
-    storyboard["account_spend_cap_reference"] = "account-cap-ticket-20260719"
-    assert gate._validate_storyboard_live_evidence(storyboard) == []
-    storyboard["cost_gate_auto_confirmed"] = True
-    storyboard["publish_performed"] = True
+    ecosystem = _example()
+    assert gate._validate_evidence(ecosystem) == []
+    ecosystem["storyboard"]["golden_pattern_shipped"] = True
     assert any(
-        "spend/cost/publish" in failure
-        for failure in gate._validate_storyboard_live_evidence(storyboard)
+        "Storyboard quarantine" in failure
+        for failure in gate._validate_evidence(ecosystem)
     )
 
 

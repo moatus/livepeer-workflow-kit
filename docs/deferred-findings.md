@@ -16,9 +16,6 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   --help` still describes Gateway authorization with old budget/signer wording;
   and `resolve-source --help` still exposes diagnostic session options. The
   skill and references do not use these terms as the normal authoring path.
-  Also, the ignored local `dist/phase3-plugin` bundle is stale against a fresh
-  build in this workspace and continues to fail the historical bundle parity
-  test until rebuilt by packaging work.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
   runtime provider clients still contain temporary application/route bindings
   (`endpoint` OpenAI chat defaults, endpoint audio defaults, and the
