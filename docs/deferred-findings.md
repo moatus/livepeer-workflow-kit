@@ -10,6 +10,22 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Runtime convergence Phase 10 fixer, 2026-08-18] Medium — duplicate
+  persistent-session reservation primitives remain in `runtime.py`:
+  `GatewaySDKPersistentApplicationClient` is retained for structural SDK
+  compatibility tests while the product audio path uses
+  `_GatewaySDKUnavailableAudioTranscriptionClient`. Consolidate them in a
+  later cleanup without weakening the Phase 3 no-private-SDK-mutation checks.
+- [Runtime convergence Phase 10 fixer, 2026-08-18] Low — Phase 10 review
+  cleanup left naming and spend-control vocabulary polish for scheduled work:
+  Gateway audio/image class names still include `Unavailable` after text/audio
+  became executable under detected SDK hooks, `exact_spend_ceiling` remains a
+  compatibility argument on the test persistent client, throwaway `RunLimits`
+  fallbacks remain in default Gateway clients constructed without run limits,
+  fake signer I/O counters model stricter behavior than the real SDK exposes,
+  detection-off wording still describes missing spend controls as SDK
+  unavailability, and legacy native budget/spend-control terminology still
+  coexists across older adapter surfaces.
 - [Runtime convergence Phase 8 fixer, 2026-08-18] Informational — non-Phase8
   vocabulary remains in general CLI/help surfaces outside the rewritten skill:
   top-level help still advertises `status`, `events`, and `artifacts`; `run
@@ -26,13 +42,11 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   these defaults centralized in the one runtime factory. Move them into
   installed driver/application binding declarations when that binding surface
   is split from construction.
-- [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 4/6 debt —
-  Gateway SDK shared-runtime success remains intentionally fail-closed for both
-  text (`sdk_spend_ceiling_unavailable`) and transcription
-  (`sdk_persistent_spend_ceiling_unavailable`) until the official SDK exposes
-  exact spend-ceiling primitives for single-shot calls and persistent sessions.
-  Phase 4 tests therefore verify endpoint success plus Gateway fail-closed
-  parity; they must not label this as Gateway SDK success.
+- [Runtime convergence Phase 10, 2026-08-18] Compatibility debt — Gateway SDK
+  shared-runtime execution now uses upstream SDK spend controls when detected.
+  Older stock 1.0 SDK installations still fail closed with
+  `sdk_spend_controls_unavailable` until they expose `max_price` and
+  `payment_authorizer` on the required public SDK call surfaces.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
   endpoint transports now pass the runtime deadline as bounded request
   timeouts to open, broker, and settle calls, but the LOC clients are
@@ -50,16 +64,6 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   the endpoint client adapts an HTTP LOC call into the driver contract. This is
   a driver-contract marker, not proof of HTTP/WebSocket transport identity;
   split protocol and transport metadata during driver binding cleanup.
-- [Runtime convergence Phase 4 re-review, 2026-08-18] Low — the reviewed
-  `GatewaySDKPersistentApplicationClient` test path still authorizes a
-  placeholder one-wei unit when `exact_spend_ceiling=True`. The normal
-  shared-runtime client remains fail-closed before this path; replace the
-  placeholder only when an SDK-native persistent spend primitive exists.
-- [Runtime convergence Phase 3b, 2026-08-17] Phase 4/6 debt — the
-  consolidated `gateway_sdk` text-completion runtime path intentionally fails
-  closed with `sdk_spend_ceiling_unavailable` until the official SDK exposes an
-  exact safe spend primitive for single-shot application calls. Do not record
-  this as Gateway SDK execution success.
 - [Runtime convergence Phase 3b, 2026-08-17] Phase 4/7 debt —
   `livepeer_roboflow/capabilities/adapters.py` still contains the legacy
   `_gateway_application_payload` text-completion domain coupling. It is now
@@ -104,30 +108,37 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Resolved
 
-- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
+  `0d896d8`] Fixed —
   default `load_blocks()` registers only task/capability blocks. Legacy
   source, capture, and session wrappers are no longer part of the default
   plugin surface, which removes their reachable provider constructors from the
   shipped block registry.
-- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
+  `0d896d8`] Fixed —
   runtime image execution rejects non-empty legacy `session_id`, `model_id`,
   `vision_backend`, and `florence2_runner_url` fields before provider work.
-- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
+  `0d896d8`] Fixed —
   image block `image_understanding` defaults now use the same `("<CAPTION>",)`
   task set as the direct `analyze` runtime driver.
-- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
+  `0d896d8`] Fixed —
   public provider surfaces no longer export or advertise `runner`; CLI help,
   skill guidance, pack docs, and default capability output are limited to
   production providers.
-- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
+  `0d896d8`] Fixed —
   public CLI/block result scans assert that `testing_tier`, `t2_eligible`,
   `phase`, `gate`, and `evidence` fields are not emitted by the current
   product surfaces.
-- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
+  `0d896d8`] Fixed —
   direct `transcribe`/`analyze` no longer accept discovery-only flags. The
   shared runtime-backed helper path remains the only execution path for those
   verbs.
-- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
+  `0d896d8`] Fixed —
   `EndpointImageAnalysisApplicationClient.analyze_image` now passes the
   bounded runtime `timeout_seconds` into the endpoint image-understanding
   client. The remaining synchronous worker-thread cancellation limitation is

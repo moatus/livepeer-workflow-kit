@@ -285,10 +285,45 @@ def test_official_sdk_object_is_unmodified_after_runtime_client_construction() -
     }
     GatewaySDKSessionTransport(sdk=livepeer_gateway)
 
-    async def reserve_session(**_kwargs: Any) -> Any:
+    async def runner_selector(**_kwargs: Any) -> Any:
+        return SimpleNamespace(candidates=[])
+
+    async def call_runner(
+        *,
+        max_price: int | None = None,
+        payment_authorizer: Any = None,
+        **_kwargs: Any,
+    ) -> Any:
+        del max_price, payment_authorizer
+        return SimpleNamespace(data={})
+
+    async def reserve_session(
+        *,
+        max_price: int | None = None,
+        payment_authorizer: Any = None,
+        **_kwargs: Any,
+    ) -> Any:
+        del max_price, payment_authorizer
         return SimpleNamespace(aclose=lambda: None)
 
-    sdk = SimpleNamespace(reserve_session=reserve_session, marker=object())
+    async def start_scope(
+        _orch_url: Any,
+        _req: Any,
+        *,
+        max_price: int | None = None,
+        payment_authorizer: Any = None,
+        **_kwargs: Any,
+    ) -> Any:
+        del max_price, payment_authorizer
+        return SimpleNamespace()
+
+    sdk = SimpleNamespace(
+        runner_selector=runner_selector,
+        call_runner=call_runner,
+        reserve_session=reserve_session,
+        start_scope=start_scope,
+        marker=object(),
+    )
     before = dict(vars(sdk))
 
     GatewaySDKPersistentApplicationClient(

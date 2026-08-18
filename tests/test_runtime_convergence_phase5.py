@@ -154,8 +154,15 @@ def test_livepeer_catalog_metadata_is_explicit_and_stock_is_not_marked_livepeer(
         "executable": True,
         "reason": "provider_binding_available",
     }
-    assert text["livepeer"]["executability"]["gateway_sdk"]["executable"] is False
-    assert text["livepeer"]["executability"]["gateway_sdk"]["reason"]
+    gateway_status = text["livepeer"]["executability"]["gateway_sdk"]
+    if gateway_status["executable"]:
+        assert gateway_status == {
+            "executable": True,
+            "reason": "provider_binding_available",
+        }
+    else:
+        assert gateway_status["reason"] == "sdk_spend_controls_unavailable"
+        assert "max_price/payment_authorizer" in gateway_status["message"]
 
     stock = describe_installed_block("roboflow_core/expression@v1")
     assert stock["origin"] == "workflows_core"

@@ -319,7 +319,7 @@ def test_gateway_text_runtime_reaches_fake_sdk_config_then_fails_closed_before_e
     with pytest.raises(FiniteWorkflowError) as exc_info:
         asyncio.run(client.complete_chat({"messages": []}, timeout_seconds=30))
 
-    assert exc_info.value.code == "sdk_spend_ceiling_unavailable"
+    assert exc_info.value.code == "sdk_spend_controls_unavailable"
     assert fake_gateway.selector_calls == 0
     assert fake_gateway.runner_calls == []
 
@@ -574,8 +574,7 @@ def test_phase4_route_and_gateway_fail_closed_debt_is_recorded() -> None:
     for token in (
         "runtime provider clients still contain temporary application/route bindings",
         "recorded Phase 5/6 debt, not a structural tracker",
-        "sdk_spend_ceiling_unavailable",
-        "sdk_persistent_spend_ceiling_unavailable",
+        "sdk_spend_controls_unavailable",
         "endpoint transports now pass the runtime deadline as bounded request",
     ):
         assert token in backlog

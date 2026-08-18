@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import hashlib
 import inspect
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -96,6 +97,7 @@ def run_workflow(
 ) -> WorkflowRunResult:
     """Execute an authored workflow through stock Roboflow and return its outputs."""
 
+    livepeer_environ = dict(os.environ)
     inputs = parse_workflow_inputs(workflow, input_entries)
     uses_livepeer = workflow_contains_livepeer_block(workflow)
     init_parameters: dict[str, Any] = {}
@@ -116,6 +118,7 @@ def run_workflow(
                 provider=provider,
                 max_price_wei=max_price_wei,
                 timeout_seconds=timeout_seconds,
+                environ=livepeer_environ,
             )
             runtime_ref.bind(runtime)  # type: ignore[union-attr]
         raw_outputs = engine.run(runtime_parameters=dict(inputs))
