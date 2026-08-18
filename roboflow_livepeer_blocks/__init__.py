@@ -45,13 +45,6 @@ from .config import (
 REGISTERED_INITIALIZERS = {
     "api_key": init_open_clearinghouse_api_key,
     "base_url": init_open_clearinghouse_url,
-    "runner_url": init_nemo_diarized_runner_url,
-    "local_audio_ingest_url": init_local_audio_ingest_url,
-    "vdo_signaling_server_url": init_vdo_signaling_server_url,
-    "roboflow_api_key": init_roboflow_api_key,
-    "roboflow_inference_url": init_roboflow_inference_url,
-    "vision_backend": init_vision_backend,
-    "florence2_runner_url": init_florence2_runner_url,
     "livepeer_api_key": init_open_clearinghouse_api_key,
     "livepeer_base_url": init_open_clearinghouse_url,
     "vision_capability": init_vision_capability,
@@ -73,58 +66,19 @@ def _default_text_completion_adapter():
 
 
 def load_blocks():
-    """Entry point used by Roboflow Inference WORKFLOWS_PLUGINS."""
-    from .block import (
-        LivepeerAudioDiarizedTranscribeLocalV1,
-        LivepeerAudioTranscribeV1,
-        LivepeerFlorence2ScreenSlideAnalysisV1,
-        LivepeerLocalAudioIngressLiveAudioSourceV1,
-        LivepeerLocalAudioIngressTrueStreamingTranscriptionSessionV1,
-        LivepeerPCM16AudioTransformV1,
-        LivepeerRTMPMediaSourceV1,
-        LivepeerScreenSlideCaptureV1,
-        LivepeerTranscriptOutputV1,
-        LivepeerTrueStreamingTranscriptionSessionV1,
-        LivepeerVDONinjaDirectTrueStreamingSessionV1,
-        LivepeerVDONinjaLiveDiarizedSessionV1,
-        LivepeerVDONinjaLiveAudioSourceV1,
-        LivepeerVDONinjaMediaSourceV1,
-        LivepeerVDONinjaRollingAudioCaptureV1,
-        LivepeerVDONinjaTrueStreamingSessionV1,
-    )
-    from .task_blocks import (
-        LivepeerMeetingSummaryV1,
-        LivepeerScreenUnderstandingV1,
-        LivepeerStreamTranscriptionV1,
-        LivepeerTranscriptEventsV1,
-        LivepeerVisualEventsV1,
-    )
+    """Entry point used by Roboflow Inference WORKFLOWS_PLUGINS.
+
+    The default plugin registers only runtime-backed task/capability blocks.
+    Historical source/capture/session blocks remain importable from their
+    modules, but they are not part of the default authoring surface.
+    """
+    from .block import LivepeerAudioTranscribeV1
     from .image_blocks import LivepeerImageScreenUnderstandingV1
     from .storyboard import LivepeerStoryboardContentGenerationV1
     from .text_completion import LivepeerTextCompletionV1
 
     return [
         LivepeerAudioTranscribeV1,
-        LivepeerVDONinjaRollingAudioCaptureV1,
-        LivepeerAudioDiarizedTranscribeLocalV1,
-        LivepeerVDONinjaLiveDiarizedSessionV1,
-        LivepeerVDONinjaTrueStreamingSessionV1,
-        LivepeerVDONinjaMediaSourceV1,
-        LivepeerRTMPMediaSourceV1,
-        LivepeerVDONinjaLiveAudioSourceV1,
-        LivepeerLocalAudioIngressLiveAudioSourceV1,
-        LivepeerPCM16AudioTransformV1,
-        LivepeerTrueStreamingTranscriptionSessionV1,
-        LivepeerLocalAudioIngressTrueStreamingTranscriptionSessionV1,
-        LivepeerTranscriptOutputV1,
-        LivepeerScreenSlideCaptureV1,
-        LivepeerFlorence2ScreenSlideAnalysisV1,
-        LivepeerVDONinjaDirectTrueStreamingSessionV1,
-        LivepeerStreamTranscriptionV1,
-        LivepeerTranscriptEventsV1,
-        LivepeerScreenUnderstandingV1,
-        LivepeerVisualEventsV1,
-        LivepeerMeetingSummaryV1,
         LivepeerImageScreenUnderstandingV1,
         LivepeerStoryboardContentGenerationV1,
         LivepeerTextCompletionV1,

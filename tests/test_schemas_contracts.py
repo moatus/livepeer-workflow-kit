@@ -256,17 +256,20 @@ def test_pack_manifest_round_trips_from_spec_example():
         "version": "0.1.0",
         "workflow": "workflow.json",
         "inputs": {
-            "source": {"schema": "livepeer.input.media_source.v1", "required": True},
-            "duration_seconds": {"type": "integer", "default": 60},
+            "image": {"schema": "roboflow.workflow_image.v1", "required": True},
+            "video_metadata": {
+                "schema": "roboflow.workflow_video_metadata.v1",
+                "required": True,
+            },
+            "output_dir": {"type": "string", "default": ""},
         },
         "outputs": {
-            "events": {"schema": "livepeer.event.v1"},
-            "artifacts": {"schema": "livepeer.artifact_manifest.v1"},
-            "search": {"schema": "livepeer.search_index.v1"},
+            "visual_result": {"schema": "livepeer.visual_result.v1"},
+            "visual_events": {"schema": "livepeer.event.v1"},
+            "visual_artifacts": {"schema": "livepeer.artifact_manifest.v1"},
         },
         "capabilities": {
             "required": [
-                {"task": "audio.transcribe.stream", "version": "^1.0", "transport": "websocket"},
                 {"task": "vision.screen_understanding", "version": "^1.0", "transport": "http"},
             ],
             "optional": [
@@ -276,76 +279,32 @@ def test_pack_manifest_round_trips_from_spec_example():
         },
         "runtime": {
             "bounded": True,
-            "default_duration_seconds": 60,
-            "max_duration_seconds": 3600,
-            "timebase": "media",
-            "heartbeat_seconds": 5,
-            "retry_policy": "standard-streaming",
-            "budget": {"max_cost_usd": 2.00, "max_gpu_seconds": 600},
+            "budget": {"max_cost_usd": 2.00, "max_total_units": 1},
         },
-        "artifacts": {"retention_days": 30, "default_sink": "local", "signed_urls": False},
-        "search": {
-            "enabled": True,
-            "index_events": True,
-            "index_transcript": True,
-            "index_visual_context": True,
-        },
-        "compatibility": {"roboflow_blocks": "^0.1", "livepeer_session_runtime": "^0.1"},
+        "compatibility": {"roboflow_blocks": "^0.1"},
         "tests": {
-            "golden_fixtures": ["fixtures/meeting-60s"],
-            "acceptance": [
-                "events-jsonl-valid",
-                "artifact-manifest-valid",
-                "search-index-valid",
-            ],
+            "acceptance": ["portable-stock-roboflow-workflow"],
         },
     }
     manifest = PackManifest.model_validate(spec_pack)
     assert manifest.pack_id == "meeting-memory"
-    assert manifest.inputs["source"].schema_ == "livepeer.input.media_source.v1"
-    assert manifest.inputs["source"].required is True
-    assert manifest.outputs["events"].schema_ == "livepeer.event.v1"
+    assert manifest.inputs["image"].schema_ == "roboflow.workflow_image.v1"
+    assert manifest.inputs["image"].required is True
+    assert manifest.outputs["visual_events"].schema_ == "livepeer.event.v1"
     assert manifest.runtime.budget.max_cost_usd == 2.0
-    assert manifest.runtime.budget.max_gpu_seconds == 600
+    assert manifest.runtime.budget.model_extra["max_total_units"] == 1
     assert [c.task for c in manifest.capabilities.required] == [
-        "audio.transcribe.stream",
         "vision.screen_understanding",
     ]
     assert [c.task for c in manifest.capabilities.optional] == [
         "text.summarize",
         "text.embed",
     ]
-    assert manifest.search.enabled is True
     # Round-trips with aliases preserved (``schema`` not ``schema_``).
     reloaded = PackManifest.model_validate(manifest.model_dump(by_alias=True))
     assert reloaded == manifest
     dumped = manifest.model_dump(by_alias=True)
-    assert dumped["inputs"]["source"]["schema"] == "livepeer.input.media_source.v1"
-
-
-def test_pack_manifest_validates_registered_runtime_recipe_shape():
-    manifest = PackManifest.model_validate(
-        {
-            "pack_id": "auto-clipper",
-            "runtime": {
-                "recipe": {
-                    "name": "auto-clipper",
-                    "version": "v1",
-                    "settings": {
-                        "max_clips": 3,
-                        "min_clip_seconds": 15,
-                        "max_clip_seconds": 60,
-                        "aspect_ratio": "9:16",
-                        "ranking_max_total_units": 1,
-                    },
-                }
-            },
-        }
-    )
-
-    assert manifest.runtime.recipe is not None
-    assert manifest.runtime.recipe.name == "auto-clipper"
-    assert manifest.runtime.recipe.settings["max_clips"] == 3
+    assert dumped["inputs"]["image"]["schema"] == "roboflow.workflow_image.v1"
 
 
 # ---------------------------------------------------------------------------
@@ -471,6 +430,18 @@ def test_write_all_is_deterministic(tmp_path):
         assert a_text == b_text
 
 
+def test_checked_in_jsonschemas_match_deterministic_export(tmp_path):
+    """Checked-in schemas must match the Python models used by the exporter."""
+
+    generated_root = tmp_path / "schemas"
+    export_jsonschema.write_all(generated_root)
+    for subdir, name in export_jsonschema._MODELS:
+        relative = Path(subdir) / f"{name}.json"
+        assert (REPO_ROOT / "schemas" / relative).read_text(encoding="utf-8") == (
+            generated_root / relative
+        ).read_text(encoding="utf-8")
+
+
 def test_shipped_pack_manifest_validates():
     """The real meeting-memory pack.yaml round-trips through PackManifest."""
 
@@ -483,4 +454,4 @@ def test_shipped_pack_manifest_validates():
     assert manifest.pack_id == "meeting-memory"
     assert manifest.workflow == "workflow.json"
     required = {c.task for c in manifest.capabilities.required}
-    assert {"audio.transcribe.stream", "vision.screen_understanding"} == required
+    assert {"vision.screen_understanding"} == required

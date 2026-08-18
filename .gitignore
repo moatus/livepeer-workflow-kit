@@ -6,7 +6,7 @@ references/*
 !references/roboflow-inference/inference/**
 !references/roboflow-inference/inference_sdk/
 !references/roboflow-inference/inference_sdk/**
-artifacts/
+/artifacts/
 
 .pytest_cache/
 __pycache__/

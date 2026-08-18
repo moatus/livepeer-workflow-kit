@@ -8,11 +8,6 @@
     {
       "type": "WorkflowVideoMetadata",
       "name": "video_metadata"
-    },
-    {
-      "type": "WorkflowParameter",
-      "name": "provider",
-      "default_value": "endpoint"
     }
   ],
   "steps": [
@@ -21,8 +16,7 @@
       "name": "screen_understanding",
       "image": "$inputs.image",
       "analysis_mode": "image_understanding",
-      "max_total_units": 1,
-      "provider": "$inputs.provider"
+      "max_total_units": 1
     }
   ],
   "outputs": [

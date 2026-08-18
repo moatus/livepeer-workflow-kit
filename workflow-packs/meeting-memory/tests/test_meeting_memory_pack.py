@@ -72,11 +72,11 @@ def test_pack_yaml_validates_as_pack_manifest(pack: Any) -> None:
     assert manifest.pack_id == "meeting-memory"
     assert manifest.workflow == "workflow.json"
 
-    # Required capabilities = audio.transcribe.stream (websocket) + vision.screen_understanding (http)
+    # Required capabilities are limited to the Livepeer image task used by the
+    # portable workflow. Audio/session behavior is no longer pack runtime state.
     required_tasks = {ref.task for ref in manifest.capabilities.required}
-    assert required_tasks == {"audio.transcribe.stream", "vision.screen_understanding"}
+    assert required_tasks == {"vision.screen_understanding"}
     by_task = {ref.task: ref for ref in manifest.capabilities.required}
-    assert by_task["audio.transcribe.stream"].transport == "websocket"
     assert by_task["vision.screen_understanding"].transport == "http"
 
     # Optional capabilities = text.summarize + text.embed
@@ -87,22 +87,12 @@ def test_pack_yaml_validates_as_pack_manifest(pack: Any) -> None:
     assert manifest.runtime.bounded is True
     assert manifest.runtime.default_duration_seconds == 60
     assert manifest.runtime.budget.max_cost_usd is not None
-    assert manifest.runtime.budget.max_gpu_seconds is not None
 
     required_artifacts = {
         requirement.result_field: requirement
         for requirement in manifest.artifacts.required
     }
-    assert set(required_artifacts) == {
-        "transcript_events_jsonl_path",
-        "transcript_text_path",
-        "slides_manifest_path",
-        "visual_events_jsonl_path",
-    }
-    assert required_artifacts["transcript_events_jsonl_path"].on_missing == "fail"
-    assert required_artifacts["transcript_text_path"].on_missing == "fail"
-    assert required_artifacts["slides_manifest_path"].on_missing == "degrade"
-    assert required_artifacts["visual_events_jsonl_path"].on_missing == "degrade"
+    assert required_artifacts == {}
 
     # Search is enabled and indexes transcript + visual context + events.
     assert manifest.search.enabled is True
@@ -163,10 +153,11 @@ def test_workflow_json_is_valid_with_expected_steps_and_outputs(pack: Any) -> No
     }
 
 
-def test_workflow_consumes_runtime_owned_session_and_output_dir(pack: Any) -> None:
+def test_workflow_consumes_declared_output_dir_without_session_state(pack: Any) -> None:
     workflow = pack.workflow
     input_names = {inp.get("name") for inp in workflow.get("inputs", [])}
-    assert {"session_id", "output_dir"} <= input_names
+    assert "output_dir" in input_names
+    assert "session_id" not in input_names
     assert "source" not in input_names
     assert "artifacts/meeting-memory/audio-transcription" not in json.dumps(workflow)
 

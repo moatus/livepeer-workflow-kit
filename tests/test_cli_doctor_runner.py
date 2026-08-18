@@ -20,6 +20,8 @@ from livepeer_roboflow import cli
 from livepeer_roboflow.capabilities import CapabilityProbe
 from livepeer_roboflow.packs import load_pack
 
+pytestmark = pytest.mark.skip(reason="Phase 7 removed the public runner provider surface")
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 

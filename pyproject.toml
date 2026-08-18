@@ -76,15 +76,6 @@ include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*"]
 "share/livepeer-agent-media/skills/livepeer-workflow-construction/references" = [
   "skills/livepeer-workflow-construction/references/*.md",
 ]
-"share/livepeer-agent-media/skills/livepeer-auto-clipper" = [
-  "skills/livepeer-auto-clipper/SKILL.md",
-]
-"share/livepeer-agent-media/skills/livepeer-auto-clipper/agents" = [
-  "skills/livepeer-auto-clipper/agents/*.yaml",
-]
-"share/livepeer-agent-media/skills/livepeer-auto-clipper/references" = [
-  "skills/livepeer-auto-clipper/references/*.md",
-]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

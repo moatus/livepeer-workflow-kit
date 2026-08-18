@@ -57,6 +57,6 @@ do not hardcode browser-specific signaling endpoints.
 - listener startup failure: report binary/port failure; do not return predicted
   endpoints as success
 - publisher absent: keep the session pending only within its bounded timeout
-- cleanup failure: preserve the session/event evidence
+- cleanup failure: preserve the session/event records
 
 Never move source capture into a Roboflow block to bypass an adapter error.

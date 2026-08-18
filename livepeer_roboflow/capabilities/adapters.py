@@ -52,7 +52,6 @@ _TEXT_TASK = TEXT_COMPLETION_TASK
 
 ENDPOINT_PROVIDER = "endpoint"
 GATEWAY_SDK_PROVIDER = "gateway_sdk"
-RUNNER_PROVIDER = "runner"
 
 _SENSITIVE_FIELD_NAMES = {
     "api_key",
@@ -332,47 +331,6 @@ class EndpointProvider:
         entry: CapabilityManifestEntry,
     ) -> Dict[str, Any]:
         return _run_sync(self.aexecute(invocation, entry))
-
-
-class RunnerProvider(EndpointProvider):
-    """Development-only adapter for an explicitly configured direct runner."""
-
-    name = RUNNER_PROVIDER
-
-    async def aexecute(
-        self,
-        invocation: CapabilityInvocation,
-        entry: CapabilityManifestEntry,
-    ) -> Dict[str, Any]:
-        try:
-            raw = self.transport.call(invocation, entry)
-            raw = await _maybe_await(raw)
-        except Exception as exc:
-            return _failed_result(
-                invocation=invocation,
-                provider=self.name,
-                entry=entry,
-                error=exc,
-                secret_values=self.secret_values,
-                provider_metadata={
-                    "execution_mode": "self_hosted",
-                    "payment_handling": "none",
-                    "testing_tier": "T1",
-                },
-            )
-        return normalize_capability_result(
-            raw,
-            invocation=invocation,
-            provider=self.name,
-            entry=entry,
-            secret_values=self.secret_values,
-            provider_metadata={
-                "execution_mode": "self_hosted",
-                "payment_handling": "none",
-                "testing_tier": "T1",
-                "t2_eligible": False,
-            },
-        )
 
 
 @dataclass(frozen=True, repr=False)
@@ -2194,7 +2152,6 @@ def _run_sync(awaitable: Awaitable[Dict[str, Any]]) -> Dict[str, Any]:
 __all__ = [
     "ENDPOINT_PROVIDER",
     "GATEWAY_SDK_PROVIDER",
-    "RUNNER_PROVIDER",
     "GATEWAY_SIGNER_URL_ENV",
     "GATEWAY_SIGNER_URL_COMPAT_ENV",
     "GATEWAY_SIGNER_HEADERS_ENV",
@@ -2207,7 +2164,6 @@ __all__ = [
     "HandlerEndpointTransport",
     "ExistingClientEndpointTransport",
     "EndpointProvider",
-    "RunnerProvider",
     "GatewaySDKConfig",
     "GatewaySDKExecution",
     "GatewaySDKExecutionError",

@@ -88,19 +88,11 @@ unknown unless an authenticated PymtHouse usage result supplies it.
   agent API, and MCP stays deferred.
 - Gateway SDK Primary M5 exposes exactly one provider-neutral
   `roboflow_livepeer_blocks/livepeer_text_completion@v1` block and the
-  `text-completion-single-block` golden. `run --workflow` accepts only declared
-  typed JSON inputs and an explicit provider; it
-  validates against installed stock Roboflow before provider construction and
-  persists secret-free finite-run hashes/events/artifacts/search. Static SDK
-  compatibility is catalog metadata, not an execution prerequisite. The explicit public `--recorded-local --provider runner
-  --max-cost-usd 0` path executes the shipped deterministic fixture and is
-  recorded/non-paid/T2-ineligible. General arbitrary Roboflow composition is a
-  later roadmap decision.
-- Auto-Clipper's first live T2 attempt timed out after 900 seconds in the
-  canonical paid vision data plane after one source materialization and one
-  sampled frame. It produced no artifacts, charge/settlement remain unknown,
-  and the separate historical failed record does not satisfy the gate. The
-  inherited `gateway_sdk` signer-credential blocker is also still open.
+  `text-completion-single-block` golden. `run --workflow` accepts declared
+  JSON inputs, validates against installed stock Roboflow before provider
+  construction, and runs native-only graphs without Livepeer runtime options.
+  Mixed graphs select one public provider: `endpoint` or `gateway_sdk`.
+  Static SDK compatibility is catalog metadata, not an execution prerequisite.
 
 ## Give This To Your Agent
 
@@ -284,9 +276,8 @@ livepeer-roboflow run meeting-memory \
   --duration 60
 ```
 
-`resolve_source` preflights the source, the stock installed
-`InferencePipeline` consumes the normalized video branch, and the runtime owns
-the PCM16 audio branch. Transport settings never enter the portable graph.
+`resolve_source` preflights the source and the stock installed workflow engine
+consumes normalized inputs. Transport settings never enter the portable graph.
 
 ## Docker Path
 
@@ -297,10 +288,8 @@ docker compose run --rm \
   -v /absolute/host/run-dir:/workspace/authoring-test \
   -e LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY \
   -e LIVEPEER_OPEN_CLEARINGHOUSE_URL \
-  livepeer-poc run-session /workspace/authoring-test/workflow.json \
-  --run-id run-001 \
-  --source-preflight wss://livepeer-ingest:9443 \
-  --runtime-param source=auto
+  livepeer-poc run --workflow /workspace/authoring-test/workflow.json \
+  --provider endpoint --json
 ```
 
 ## Native Path
@@ -325,13 +314,10 @@ Run the bridge natively:
 python3 scripts/run_vdo_signaling_bridge.py --host 0.0.0.0 --port 9443
 ```
 
-Run a workflow session natively:
+Run a workflow natively:
 
 ```bash
-python3 scripts/run_workflow_session.py workflow.json \
-  --run-id run-001 \
-  --source-preflight wss://localhost:9443 \
-  --runtime-param source=auto
+livepeer-roboflow run --workflow workflow.json --provider endpoint --json
 ```
 
 Use `wss://localhost:9443` in workflow source settings for native execution.
@@ -345,7 +331,8 @@ LIVEPEER_OPEN_CLEARINGHOUSE_URL=https://loc.cloudspe.com
 LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY=...
 ```
 
-Self-hosted audio or vision runners are an explicit alternative mode, not the default.
+Self-hosted audio or vision services can be used only through endpoint-compatible
+configuration. They are not a public provider.
 
 For a directly deployed Florence-compatible vision container, set:
 
@@ -354,32 +341,14 @@ FLORENCE2_RUNNER_URL=http://127.0.0.1:8081
 LIVEPEER_VISION_BACKEND=remote
 ```
 
-Then select the development provider explicitly:
+Then run through the endpoint provider:
 
 ```bash
 livepeer-roboflow analyze ./frame.png \
-  --provider runner --max-total-units 1 --offline --json
+  --provider endpoint --max-total-units 1 --json
 ```
 
-The command resolves the already-running service through `runners.toml`; it
-does not start Docker or contact provider discovery. Containers on the kit
-Compose network use `http://florence2-runner:8080`. Results are labeled
-self-hosted, non-paid, T1-only, and T2-ineligible. They do not satisfy gates
-requiring paid vision selection and settlement through the Livepeer data plane.
-
-For finite-source meeting-memory only, Decision 012 also uses an
-already-running audio binding in `bounded_http_at_eof` mode: consume the
-existing PCM tap once, then make one genuine non-recorded bounded CPU
-transcription call. It never accepts the fake streaming sentinel, never falls
-back, and never earns T2 credit. It also requires a successful response,
-genuine ASR identity, and explicit finite segment/word timing; durable events
-retain that identity and canonical shared-timebase timing without duplicated
-normalization. Its bounded HTTP child is reaped on cancellation even when
-client close cannot interrupt the synchronous call. Live sources still require
-real streaming, and production `endpoint` audio never falls back to a runner
-when its API key is absent.
-The truthful zero-payment invocation may use `--max-cost-usd 0` only with
-`provider=runner`. Production providers reject zero as a usage error.
+The command does not start Docker or contact provider discovery.
 
 ## Validation
 

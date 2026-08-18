@@ -86,18 +86,7 @@ def test_meeting_memory_golden_links_exact_canonical_and_production_graphs() -> 
 
 def test_meeting_audio_is_runtime_recipe_and_never_a_workflow_step() -> None:
     build = build_golden_workflow("meeting-memory-av")
-    audio = build.spec.runtime_recipe["audio"]
-    cookbook = build.spec.runtime_recipe["transcription_cookbook"]
-
-    assert audio == {
-        "owner": "session_runtime",
-        "capability_task": "audio.transcribe.stream",
-        "workflow_graph": False,
-        "shared_timebase": True,
-    }
-    assert cookbook["surface"] == "cli"
-    assert cookbook["verb"] == "transcribe"
-    assert cookbook["workflow_graph"] is False
+    assert build.spec.runtime_recipe == {}
     assert [step["type"] for step in build.workflow["steps"]] == [
         "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
     ]

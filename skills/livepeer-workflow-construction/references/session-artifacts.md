@@ -1,10 +1,11 @@
 # Sessions, Events, Artifacts, and Search
 
-Use a supervised session whenever outputs must be durable or auditable.
+Use these readers only when a command returns a session identifier or when
+inspecting previously created artifacts.
 
 ## Lifecycle
 
-Capture the session ID from `run-session`, then inspect:
+Capture the returned session ID, then inspect:
 
 ```bash
 livepeer-roboflow status SESSION --json
@@ -61,4 +62,4 @@ duration.
 
 Search documents derive from durable session outputs and events. Report result
 count, relevant document IDs/types, and the session scope. Do not substitute a
-human summary for persisted search evidence when search was requested.
+human summary for persisted search records when search was requested.

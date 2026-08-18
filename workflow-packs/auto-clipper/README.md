@@ -1,25 +1,23 @@
 # Auto-Clipper
 
-Auto-Clipper is the Phase 4 flagship workflow pack. It turns a finite recording
-into ranked, captioned vertical clips and a publish-ready artifact handoff.
-Meeting Memory remains the live-session technical demo.
+Auto-Clipper is a portable workflow pack that analyzes one image input for
+clip-context signals through the shared Livepeer vision capability.
 
-The portable workflow is an ordinary stock-Roboflow image-input graph. The
-supervised session runtime owns the recording URL, audio transcription,
-word timestamps, moment ranking, cutting, portrait reframing, caption
-rendering, budgets, events, artifacts, search, and cleanup.
+The portable workflow is an ordinary stock-Roboflow image-input graph. Source
+capture, recording URLs, audio transcription, rendering, publishing, budgets,
+and credentials stay outside the workflow JSON.
 
 Run it through the installed product surface:
 
 ```bash
-livepeer-roboflow resolve-source RECORDING_URL --json
-livepeer-roboflow doctor auto-clipper \
-  --source RECORDING_URL --provider endpoint --json
-livepeer-roboflow run-session auto-clipper \
-  --source RECORDING_URL --provider endpoint --json
+livepeer-roboflow build auto-clipper --output workflow.json --json
+livepeer-roboflow validate workflow.json --json
+livepeer-roboflow run auto-clipper \
+  --provider endpoint \
+  --input image='"/absolute/path/to/frame.png"' \
+  --input video_metadata='{"source":"sample"}' \
+  --json
 ```
 
-A successful session must produce verified transcript-word, ranked-moment,
-clip-manifest, and publish-manifest artifacts plus at least one captioned
-portrait clip. External publishing is never automatic; it requires explicit
-human approval after the artifacts are reviewed.
+External publishing is never automatic; it requires explicit human approval
+outside the workflow.

@@ -13,11 +13,6 @@
       "type": "WorkflowParameter",
       "name": "output_dir",
       "default_value": ""
-    },
-    {
-      "type": "WorkflowParameter",
-      "name": "provider",
-      "default_value": "endpoint"
     }
   ],
   "steps": [
@@ -27,8 +22,7 @@
       "image": "$inputs.image",
       "output_dir": "$inputs.output_dir",
       "analysis_mode": "image_understanding",
-      "max_total_units": 1,
-      "provider": "$inputs.provider"
+      "max_total_units": 1
     }
   ],
   "outputs": [

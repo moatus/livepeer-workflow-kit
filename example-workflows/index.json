@@ -87,7 +87,7 @@
       "title": "Auto-Clipper Visual Context",
       "description": "Analyze recording frames through stock Roboflow while the session runtime owns transcription, moment ranking, cutting, portrait reframing, captions, and durable clip artifacts.",
       "workflow_path": "example-workflows/auto-clipper-context.json",
-      "sha256": "8042cb46681731d017207b32aeb9e74fb0400c571b8e24d17fcced0bdac3f704",
+      "sha256": "b985697c67e66fa1d48ac7a64dd81844a0b08828ebb64f4e264c81d44ecb71fb",
       "canonical_source": "workflow-packs/auto-clipper/workflow.json",
       "audiences": [
         "example",
@@ -101,25 +101,7 @@
         "vertical-video",
         "portable"
       ],
-      "runtime_recipe": {
-        "source_boundary": "resolve_source",
-        "video": {
-          "owner": "roboflow_inference_pipeline",
-          "input": "image",
-          "metadata_input": "video_metadata"
-        },
-        "audio": {
-          "owner": "session_runtime",
-          "capability_task": "audio.transcribe.stream",
-          "workflow_graph": false,
-          "shared_timebase": true
-        },
-        "postprocess": {
-          "owner": "session_runtime",
-          "recipe": "auto-clipper",
-          "version": "v1"
-        }
-      },
+      "runtime_recipe": {},
       "source_map": {
         "steps": {
           "clip_context": {
@@ -133,9 +115,9 @@
       "id": "meeting-memory-av",
       "version": "1.0.0",
       "title": "Meeting Memory A/V",
-      "description": "A source-agnostic frame workflow paired with runtime-owned audio transcription on the session timebase.",
+      "description": "A source-agnostic frame workflow with Livepeer visual understanding.",
       "workflow_path": "example-workflows/meeting-memory-av.json",
-      "sha256": "94ab2663a84ff9979d56367dc76090baa6dc9b599a0223a0e8ff84529e6600de",
+      "sha256": "e9685cc0471fbf0954bc32648111ee2f4ebc63af253da75ec881cd4a83a62c07",
       "canonical_source": "workflow-packs/meeting-memory/workflow.json",
       "production_path": "production-workflows/meeting-copilot-visual-audio-e2e-window.json",
       "audiences": [
@@ -150,25 +132,7 @@
         "artifacts",
         "search"
       ],
-      "runtime_recipe": {
-        "source_boundary": "resolve_source",
-        "video": {
-          "owner": "roboflow_inference_pipeline",
-          "input": "image",
-          "metadata_input": "video_metadata"
-        },
-        "audio": {
-          "owner": "session_runtime",
-          "capability_task": "audio.transcribe.stream",
-          "workflow_graph": false,
-          "shared_timebase": true
-        },
-        "transcription_cookbook": {
-          "surface": "cli",
-          "verb": "transcribe",
-          "workflow_graph": false
-        }
-      },
+      "runtime_recipe": {},
       "source_map": {
         "steps": {
           "screen_understanding": {
@@ -184,7 +148,7 @@
       "title": "Portable Screen Understanding",
       "description": "Analyze frames supplied by stock Roboflow InferencePipeline without embedding source capture in the graph.",
       "workflow_path": "example-workflows/screen-understanding.json",
-      "sha256": "65070ed435e1abd432f3a7765a07464b93ff4e2a6d787f81edb88271af272650",
+      "sha256": "56ef154878e7d71fbdde066519f93009858caae2586765fb4886499ee9cc207c",
       "audiences": [
         "example",
         "community"
@@ -195,15 +159,7 @@
         "image-understanding",
         "portable"
       ],
-      "runtime_recipe": {
-        "source_boundary": "resolve_source",
-        "video": {
-          "owner": "roboflow_inference_pipeline",
-          "input": "image",
-          "metadata_input": "video_metadata"
-        },
-        "audio": null
-      },
+      "runtime_recipe": {},
       "source_map": {
         "steps": {
           "screen_understanding": {

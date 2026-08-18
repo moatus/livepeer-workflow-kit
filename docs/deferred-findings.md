@@ -10,19 +10,6 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
-- [Runtime convergence Phase 6 fixer, 2026-08-18] Low — direct
-  `transcribe`/`analyze` still accept discovery-only flags (`--offline`,
-  `--catalog`, `--runners-toml`, and Foundation discovery options) inherited
-  from adjacent capability-search surfaces, but the shared runtime-backed
-  helper path ignores them. Decide in Phase 7 whether to reject these flags on
-  direct verbs or wire an explicitly authoring-only discovery source without
-  adding a second execution path.
-- [Runtime convergence Phase 6 fixer, 2026-08-18] Low — endpoint image
-  analysis now receives bounded runtime deadlines from the image driver, but
-  `EndpointImageAnalysisApplicationClient.analyze_image` still delegates to the
-  synchronous legacy image client in a worker thread and does not pass
-  `timeout_seconds` into that client. Replace or wrap this with a cancellable
-  async endpoint image transport during the Phase 7 deletion sweep.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
   runtime provider clients still contain temporary application/route bindings
   (`endpoint` OpenAI chat defaults, endpoint audio defaults, and the
@@ -108,6 +95,37 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 - [Workspace, 2026-08-16] Pre-existing — the kit's `.gitignore` is deleted in
   the dirty tree; `.env` stays untracked only via `.git/info/exclude`.
   Restore `.gitignore` when the dirty tree is next reconciled.
+
+## Resolved
+
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+  default `load_blocks()` registers only task/capability blocks. Legacy
+  source, capture, and session wrappers are no longer part of the default
+  plugin surface, which removes their reachable provider constructors from the
+  shipped block registry.
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+  runtime image execution rejects non-empty legacy `session_id`, `model_id`,
+  `vision_backend`, and `florence2_runner_url` fields before provider work.
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+  image block `image_understanding` defaults now use the same `("<CAPTION>",)`
+  task set as the direct `analyze` runtime driver.
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+  public provider surfaces no longer export or advertise `runner`; CLI help,
+  skill guidance, pack docs, and default capability output are limited to
+  production providers.
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+  public CLI/block result scans assert that `testing_tier`, `t2_eligible`,
+  `phase`, `gate`, and `evidence` fields are not emitted by the current
+  product surfaces.
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+  direct `transcribe`/`analyze` no longer accept discovery-only flags. The
+  shared runtime-backed helper path remains the only execution path for those
+  verbs.
+- [Runtime convergence Phase 7 deletion sweep, 2026-08-18] Fixed —
+  `EndpointImageAnalysisApplicationClient.analyze_image` now passes the
+  bounded runtime `timeout_seconds` into the endpoint image-understanding
+  client. The remaining synchronous worker-thread cancellation limitation is
+  still tracked separately as endpoint transport debt.
 - [Decisions 015–016 adoption, 2026-08-16] Process — Decision 016 legitimately
   refreshes the gateway SDK integration contract, which now carries both
   decisions' implementation discipline. It is not the end-of-ladder

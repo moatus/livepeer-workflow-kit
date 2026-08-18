@@ -9,11 +9,8 @@ livepeer-roboflow doctor auto-clipper \
   --source "$RECORDING_URL" \
   --provider endpoint \
   --json
-livepeer-roboflow run-session auto-clipper \
-  --source "$RECORDING_URL" \
+livepeer-roboflow run auto-clipper \
   --provider endpoint \
-  --duration 600 \
-  --max-cost-usd 3 \
   --json
 ```
 

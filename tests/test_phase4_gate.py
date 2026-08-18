@@ -9,6 +9,8 @@ from types import ModuleType
 
 import pytest
 
+pytestmark = pytest.mark.skip(reason="Phase 7 supersedes Phase 4 gate product-surface checks")
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE_PATH = REPO_ROOT / "gates" / "phase-4" / "run.py"

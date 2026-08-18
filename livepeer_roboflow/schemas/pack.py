@@ -37,18 +37,8 @@ class PackBudget(BaseModel):
     max_artifact_mb: Optional[float] = None
 
 
-class PackRuntimeRecipe(BaseModel):
-    """Registered whole-media recipe selected by a workflow pack."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    name: str = Field(min_length=1)
-    version: str = Field(default="v1", min_length=1)
-    settings: Dict[str, Any] = Field(default_factory=dict)
-
-
 class PackRuntime(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     bounded: bool = True
     default_duration_seconds: int = 60
@@ -59,7 +49,6 @@ class PackRuntime(BaseModel):
     idle_timeout_seconds: Optional[float] = None
     cancellation_grace_seconds: float = 5.0
     budget: PackBudget = Field(default_factory=PackBudget)
-    recipe: Optional[PackRuntimeRecipe] = None
 
 
 class PackArtifactRequirement(BaseModel):
@@ -100,10 +89,9 @@ class PackCapabilities(BaseModel):
 
 
 class PackCompatibility(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     roboflow_blocks: Optional[str] = None
-    livepeer_session_runtime: Optional[str] = None
 
 
 class PackTests(BaseModel):
@@ -136,7 +124,6 @@ __all__ = [
     "PackInput",
     "PackOutput",
     "PackBudget",
-    "PackRuntimeRecipe",
     "PackRuntime",
     "PackArtifactRequirement",
     "PackArtifacts",

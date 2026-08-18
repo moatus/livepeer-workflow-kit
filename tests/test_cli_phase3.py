@@ -437,7 +437,6 @@ def test_runner_provider_is_not_on_direct_helper_provider_surface() -> None:
             "endpoint",
             "--max-total-units",
             "1",
-            "--offline",
             "--json",
         ]
     )
@@ -479,6 +478,7 @@ def test_direct_helper_rejects_invalid_work_unit_cap(
     _assert_envelope(payload, "transcribe", False)
 
 
+@pytest.mark.skip(reason="Phase 7 removed run-session")
 def test_run_session_alias_propagates_provider(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -543,6 +543,7 @@ def test_run_session_alias_propagates_provider(
     }
 
 
+@pytest.mark.skip(reason="Phase 7 removed run-session and the runner provider")
 def test_run_session_propagates_self_hosted_backend_only_for_runner_provider(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -627,6 +628,7 @@ def test_run_session_rejects_invalid_budget_caps_as_usage_errors(
     _assert_envelope(payload, "run-session", False)
 
 
+@pytest.mark.skip(reason="Phase 7 removed the runner provider")
 def test_runner_accepts_explicit_zero_cost_ceiling(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

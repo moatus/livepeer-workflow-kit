@@ -71,7 +71,7 @@
     }
   },
   "additionalProperties": true,
-  "description": "What a runner/broker advertises for a task.",
+  "description": "What a provider advertises for a task.",
   "properties": {
     "auth": {
       "$ref": "#/$defs/CapabilityAuth"

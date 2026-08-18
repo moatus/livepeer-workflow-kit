@@ -56,18 +56,15 @@ branching, aggregation, or reusable portable JSON matter.
 ### Bounded text completion
 
 Use the `text-completion-single-block` golden or
-`WorkflowBuilder.text_completion`. The graph declares `prompt` and `provider`
-as ordinary `WorkflowParameter` inputs and exposes `text`, `result`, `usage`,
-and `events`. Keep `max_tokens` within 1..16 and use one non-streaming
-operation. Execute with `run --workflow`; do not add provider implementation or
-session-lifecycle nodes.
-For an offline public T0/T1 check, select `provider=runner`, set
-`--max-cost-usd 0`, and pass `--recorded-local`. That shipped fixture is
-recorded and T2-ineligible; it is not a fallback or production provider.
+`WorkflowBuilder.text_completion`. The graph declares `prompt` as an ordinary
+`WorkflowParameter` input and exposes `text`, `result`, `usage`, and `events`.
+Keep `max_tokens` within 1..16 and use one non-streaming operation. Execute
+with `run --workflow`; pass `--provider` to the command rather than adding
+provider implementation or lifecycle nodes to the graph.
 
 ## Parameters and Outputs
 
-- Keep `provider`, task inputs, and output/session values parameterized.
+- Keep task inputs and output values parameterized.
 - Select capability/offering from `search`, not a remembered catalog.
 - Give every task-named wrapper block a unique `type` discriminator.
 - Declare required artifacts and whether absence fails or degrades the pack.
@@ -78,6 +75,6 @@ recorded and T2-ineligible; it is not a fallback or production provider.
 ## Shareability Test
 
 A portable visual workflow must run unmodified through a stock installed
-Roboflow `InferencePipeline` and through the supervised session runtime. If it
-requires a checkout import, custom source block, or audio kind, it is not a
-valid product workflow.
+Roboflow `InferencePipeline` and the kit's workflow executor. If it requires a
+checkout import, custom source block, or audio kind, it is not a valid product
+workflow.

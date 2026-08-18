@@ -48,6 +48,21 @@ class FakeClient:
         }
 
 
+class FakeCapabilityAdapter:
+    def call(self, _payload, **_kwargs):
+        return {
+            "status": "completed",
+            "data": {
+                "text": "hello world",
+                "chunks": [{"index": 0}],
+                "actual_units": 12,
+                "job_ids": ["job-1"],
+                "work_ids": ["work-1"],
+                "raw_responses": [{"ok": True}],
+            },
+        }
+
+
 class FakeDiarizedClient:
     def __init__(self, base_url):
         self.base_url = base_url
@@ -252,7 +267,7 @@ def test_block_returns_named_aggregate_fields():
     block = LivepeerAudioTranscribeV1(
         api_key="key",
         base_url="https://loc.cloudspe.com",
-        client_cls=FakeClient,
+        capability_adapter=FakeCapabilityAdapter(),
     )
 
     result = block.run(audio_path="/tmp/audio.mp3")
@@ -1264,8 +1279,9 @@ def test_livepeer_plugin_loader_registers_visual_blocks():
 
     block_names = {block.__name__ for block in load_blocks()}
 
-    assert "LivepeerScreenSlideCaptureV1" in block_names
-    assert "LivepeerFlorence2ScreenSlideAnalysisV1" in block_names
+    assert "LivepeerImageScreenUnderstandingV1" in block_names
+    assert "LivepeerScreenSlideCaptureV1" not in block_names
+    assert "LivepeerFlorence2ScreenSlideAnalysisV1" not in block_names
 
 
 def test_florence2_screen_slide_analysis_can_route_to_remote_runner(

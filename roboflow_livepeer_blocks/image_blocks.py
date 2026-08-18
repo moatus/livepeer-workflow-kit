@@ -68,7 +68,6 @@ except ModuleNotFoundError:
 from livepeer_roboflow.capabilities import (
     ENDPOINT_PROVIDER,
     GATEWAY_SDK_PROVIDER,
-    RUNNER_PROVIDER,
     CapabilityProviderError,
     VisionCapabilityAdapter,
 )
@@ -89,7 +88,6 @@ from .config import (
 from .vision import Florence2InferenceAnalyzer
 from .florence_client import (
     DEFAULT_FLORENCE2_TASKS,
-    DEFAULT_IMAGE_UNDERSTANDING_TASKS,
     MAX_PAID_IMAGE_BYTES,
     MAX_PAID_IMAGE_SIDE_PIXELS,
 )
@@ -97,14 +95,16 @@ from .providers import LivepeerModulesProvider, ProviderConfigurationError
 
 
 DETAILED_CAPTION_TASKS = ("<DETAILED_CAPTION>",)
+RUNTIME_IMAGE_ANALYSIS_TASKS = ("<CAPTION>",)
 ANALYSIS_MODES = {
-    "image_understanding": DEFAULT_IMAGE_UNDERSTANDING_TASKS,
+    "image_understanding": RUNTIME_IMAGE_ANALYSIS_TASKS,
     "screen": DEFAULT_FLORENCE2_TASKS,
     "detailed_caption": DETAILED_CAPTION_TASKS,
 }
 
 
 _SUCCESS_STATUSES = {"completed", "ok", "success", "succeeded", "complete"}
+_LEGACY_RUNNER_PROVIDER = "runner"
 
 
 def _require_successful_capability_result(result: Any, *, provider: str) -> None:
@@ -237,7 +237,7 @@ def _enrich_bounded_usage(
     usage.setdefault("capability", capability)
     usage.setdefault("offering", offering)
 
-    if provider == RUNNER_PROVIDER:
+    if provider == _LEGACY_RUNNER_PROVIDER:
         # Non-paid self-hosted single frame: normalize the bounded proof.
         usage["actual_units"] = 1
         usage["max_total_units"] = 1
@@ -294,7 +294,8 @@ class LivepeerImageScreenUnderstandingManifest(WorkflowBlockManifest):
         description="Optional user-directed model/offering id; empty selects from the live catalog.",
     )
     vision_backend: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        default=DEFAULT_VISION_BACKEND
+        default="",
+        description="Legacy compatibility field; runtime execution rejects non-empty values.",
     )
     florence2_runner_url: Union[Selector(kind=[STRING_KIND]), str] = Field(default="")
     livepeer_capability: Union[Selector(kind=[STRING_KIND]), str] = Field(
@@ -306,10 +307,9 @@ class LivepeerImageScreenUnderstandingManifest(WorkflowBlockManifest):
     provider: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default=ENDPOINT_PROVIDER,
         description=(
-            "Capability provider path: endpoint or gateway_sdk for production, "
-            "or runner for explicit T1 self-hosted development."
-        ),
-        examples=[ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER, RUNNER_PROVIDER],
+                "Capability provider path: endpoint or gateway_sdk."
+            ),
+        examples=[ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER],
     )
     analysis_mode: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default="image_understanding",
@@ -381,10 +381,6 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
     @classmethod
     def get_init_parameters(cls) -> List[str]:
         return [
-            "roboflow_api_key",
-            "roboflow_inference_url",
-            "vision_backend",
-            "florence2_runner_url",
             "livepeer_api_key",
             "livepeer_base_url",
             "vision_capability",
@@ -498,6 +494,12 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
                 "Livepeer image analysis requires an injected LivepeerRuntime",
             )
         if self._runtime is not None and hasattr(self._runtime, "execute"):
+            self._reject_runtime_legacy_fields(
+                session_id=session_id,
+                model_id=model_id,
+                vision_backend=vision_backend,
+                florence2_runner_url=florence2_runner_url,
+            )
             return self._run_with_runtime(
                 image=image,
                 output_dir=output_dir,
@@ -536,14 +538,14 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
                 f"operation count ({len(analysis_tasks)})"
             )
         normalized_backend = backend.strip().lower().replace("-", "_")
-        if provider == RUNNER_PROVIDER and normalized_backend == "livepeer_remote":
+        if provider == _LEGACY_RUNNER_PROVIDER and normalized_backend == "livepeer_remote":
             backend = "remote"
             normalized_backend = "remote"
         paid_execution = (
             normalized_backend == "livepeer_remote"
             or provider == GATEWAY_SDK_PROVIDER
         )
-        bounded_image_execution = paid_execution or provider == RUNNER_PROVIDER
+        bounded_image_execution = paid_execution or provider == _LEGACY_RUNNER_PROVIDER
         selected_catalog_offering: Any = None
         if bounded_image_execution:
             if bounded_units != 1:
@@ -652,6 +654,33 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
                 }
             )
         return results
+
+    @staticmethod
+    def _reject_runtime_legacy_fields(
+        *,
+        session_id: str,
+        model_id: str,
+        vision_backend: str,
+        florence2_runner_url: str,
+    ) -> None:
+        stale = [
+            name
+            for name, value in {
+                "session_id": session_id,
+                "model_id": model_id,
+                "vision_backend": vision_backend,
+                "florence2_runner_url": florence2_runner_url,
+            }.items()
+            if str(value or "").strip()
+        ]
+        if stale:
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "workflow_legacy_image_field_forbidden",
+                "Livepeer image runtime rejects legacy source/session fields: "
+                + ", ".join(stale),
+            )
 
     def _run_with_runtime(
         self,

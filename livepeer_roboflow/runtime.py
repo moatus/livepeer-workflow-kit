@@ -559,7 +559,6 @@ class EndpointImageAnalysisApplicationClient:
         offering: str = "",
         max_total_units: int | None = None,
     ) -> Mapping[str, Any]:
-        del timeout_seconds
         client = self._client
         if client is None:
             try:
@@ -589,6 +588,7 @@ class EndpointImageAnalysisApplicationClient:
                 offering=selected.offering,
                 use_livepeer_gateway=True,
                 max_total_units=max_total_units or 1,
+                timeout_seconds=timeout_seconds,
                 modules_provider=modules_provider,
             )
             self._client = client

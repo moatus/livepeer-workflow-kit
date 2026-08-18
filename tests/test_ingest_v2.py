@@ -845,9 +845,7 @@ def test_inference_pipeline_runner_uses_stock_constructor_contract() -> None:
     assert calls["kwargs"]["video_reference"] == "/tmp/synthetic.mp4"
     assert calls["kwargs"]["workflow_specification"] == workflow
     assert calls["kwargs"]["image_input_name"] == "image"
-    assert calls["kwargs"]["workflows_parameters"] == {
-        "provider": "endpoint",
-    }
+    assert calls["kwargs"]["workflows_parameters"] == {}
     expected_init_parameters = {
         "vision_backend": "remote",
         "florence2_runner_url": "http://vision.local:18081",

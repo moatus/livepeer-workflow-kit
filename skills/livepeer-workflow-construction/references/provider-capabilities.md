@@ -43,8 +43,8 @@ and observation time.
 
 When the Foundation URL is absent or temporarily unavailable, discovery
 records that fallback in the JSON result and uses the legacy endpoint catalog
-when configured, then local `runners.toml`. This is only catalog fallback:
-execution never switches between `endpoint` and `gateway_sdk`.
+when configured. This is only catalog fallback: execution never switches
+between `endpoint` and `gateway_sdk`.
 
 ## Provider Boundary
 
@@ -61,38 +61,9 @@ execution never switches between `endpoint` and `gateway_sdk`.
   token and decomposed origins. An official parsed token may return
   `signer_headers=None`; the product safely represents that as an empty header
   mapping. This provider requires Python 3.12+.
-- `runner`: explicit T0/T1 development access to an already-running
-  self-hosted service bound in `runners.toml`. It performs no Livepeer
-  discovery, reservation, payment, or settlement and is T2-ineligible.
-
 Always pass `--provider`. Never retry through another provider implicitly.
 Provider selection affects authorization, reservation/payment lifecycle, and
 transport, but normalized task results keep the same product envelope.
-
-For a bounded local image check:
-
-```bash
-livepeer-roboflow analyze ./frame.png \
-  --provider runner --max-total-units 1 --offline --json
-```
-
-The image must be at most 512 pixels per side and 1 MiB. The command does not
-start the runner. Its result must report `payment_handling=none`,
-`testing_tier=T1`, and `t2_eligible=false`.
-
-For `meeting-memory` sessions on `runner`, the CLI enforces a single-frame
-vision sampling ceiling for the requested session duration. The JSON budget
-reports both requested and effective `max_fps` when this cap applies. Do not
-raise the effective rate or retry additional image operations within that
-block lifecycle. Pass `--max-cost-usd 0` to state the runner's hard non-paid
-boundary explicitly; zero is rejected for production providers.
-
-Decision 012 also selects `bounded_http_at_eof` audio for finite
-meeting-memory sources under explicit `runner`. The runtime consumes the one
-existing PCM tap through EOF and calls the canonical bounded audio endpoint
-once. The result is genuine (`recorded=false`) but self-hosted, non-paid,
-zero-cost, T1, and T2-ineligible. It rejects placeholder/fake identity and
-never falls back. Live sources still require real streaming.
 
 ## Credentials
 
@@ -129,4 +100,4 @@ human touchpoints.
 Set finite duration/work-unit limits for sessions. Check usage, payment, and
 budget events after the run. If observed use exceeds the requested cap or
 balance behavior is surprising, stop further paid calls and escalate with
-redacted evidence.
+redacted diagnostics.

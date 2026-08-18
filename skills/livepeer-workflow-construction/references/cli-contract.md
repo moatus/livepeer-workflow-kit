@@ -62,12 +62,12 @@ appropriate.
 
 ```bash
 livepeer-roboflow capabilities \
-  [--catalog FILE] [--runners-toml FILE] [--configured-only] [--offline] --json
+  [--catalog FILE] [--configured-only] [--offline] --json
 
 livepeer-roboflow search \
   [--task TASK] [--feature FEATURE] [--transport TRANSPORT] \
   [--provider PROVIDER] [--capability CAPABILITY] [--offering OFFERING] \
-  [--configured-only] [--catalog FILE] [--runners-toml FILE] [--offline] --json
+  [--configured-only] [--catalog FILE] [--offline] --json
 ```
 
 Prefer `--configured-only` before execution. Search by task/feature first,
@@ -86,13 +86,13 @@ livepeer-roboflow doctor [PACK] --source SOURCE --provider PROVIDER --json
 requirements, templates, and provider authentication. With
 `--provider gateway_sdk`, it validates Python/SDK availability and parses one
 credential origin locally. Add `--network-discovery` only to authorize a
-read-only SDK discovery request. It never selects a runner, performs an
-application request, reserves work, or starts payment. Its stable states are
+read-only SDK discovery request. It never performs an application request,
+reserves work, or starts payment. Its stable states are
 `not_configured`, `configured_unverified`, `discovery_ready`,
 `execution_ready`, and `externally_blocked`. Unsupported Python or a missing or
 incompatible SDK is `externally_blocked` even when gateway configuration is
 absent; `not_configured` is reserved for an available SDK with no credential.
-Historical route-observation output remains a diagnostic/evidence surface only;
+Historical route-observation output remains a diagnostic surface only;
 it is not part of current execution onboarding and is never a `run` input.
 
 ## Authoring
@@ -115,10 +115,7 @@ livepeer-roboflow eject PACK --output workflow.json --json
 ## Execution and Observation
 
 ```bash
-livepeer-roboflow run PACK --source SOURCE --duration SECONDS \
-  --provider endpoint --json
-
-livepeer-roboflow run-session PACK --source SOURCE --duration SECONDS \
+livepeer-roboflow run PACK \
   --provider endpoint --json
 
 livepeer-roboflow run --workflow workflow.json \
@@ -131,32 +128,16 @@ livepeer-roboflow events SESSION --follow --timeout SECONDS \
   [--poll-interval SECONDS] --json
 ```
 
-The production provider is `endpoint` or `gateway_sdk`. `run` retains an
-`endpoint` default for compatibility, but agents must pass the selected
-provider explicitly. The `runner` provider is an explicit T0/T1 development
-path for supported packs/capabilities against an already-running service.
-No command cross-falls back. For `meeting-memory` on `runner`, the CLI caps
-effective `max_fps` to one vision frame per requested session window and
-reports the requested and effective values in `budgets`. The runner path
-accepts `--max-cost-usd 0` as an explicit non-paid ceiling; `endpoint` and
-`gateway_sdk` reject zero because they are production payment paths.
-For finite meeting-memory sources, Decision 012 also selects the one-call
-`bounded_http_at_eof` audio mode, labeled
-non-recorded/self-hosted/T1/T2-ineligible. Live sources remain streaming-only
-through a production provider.
+The production provider is `endpoint` or `gateway_sdk`; agents must pass the
+selected provider explicitly when a workflow contains Livepeer blocks. No
+command cross-falls back.
 
-`run --workflow` is mutually exclusive with `PACK`. It accepts only declared
-workflow inputs as repeatable `KEY=JSON_VALUE`, requires an explicit provider
-and its appropriate cost field, and rejects fixed/linked provider mismatches. Validation uses
-the installed stock Roboflow parser before provider construction. The finite
-run persists workflow/result hashes, input hashes, bounded usage, provider
-metadata, events, artifacts, status, and search without persisting input values
-or provider secrets. Static catalog compatibility is authoring metadata;
-production gateway execution performs live discovery inside the command.
-The shown command is the public, clean-installed M4 T0/T1 harness: it uses the
-shipped deterministic fixture and is always recorded, non-paid, and
-T2-ineligible. It is not a production fallback. The CLI does not accept
-credentials, signer data, or observations in workflow JSON.
+`run --workflow` is mutually exclusive with `PACK`. It accepts declared
+workflow inputs as repeatable `KEY=JSON_VALUE`, requires the selected provider
+when Livepeer blocks are present, and validates with the installed stock
+Roboflow parser before provider construction. Pack execution resolves the pack
+to its shipped workflow JSON plus pack default inputs, then uses the same
+executor.
 
 The production finite `gateway_sdk` syntax uses `--provider gateway_sdk
 --max-price-wei INTEGER --timeout-seconds DECIMAL`. The native integer is the
@@ -167,9 +148,9 @@ candidates, and the next over-budget tick is rejected before signer I/O. SDK
 challenge and refresh behavior is unchanged. Every run outcome includes a cost
 object with cumulative native authorization, unknown payment when the SDK
 cannot determine settlement, and no invented USD actual. Decision 020 governs.
-Gateway failures retain the sanitized failure stage/code, public SDK class and
-status, observed candidate and signer-ledger evidence, and explicit unknown
-states for counts or cost values the SDK boundary did not expose.
+Gateway failures retain sanitized failure stage/code, public SDK class/status,
+and explicit unknown states for counts or cost values the SDK boundary did not
+expose.
 
 ## Artifacts
 
@@ -185,19 +166,11 @@ have a manifest checksum and the command must verify it.
 
 ```bash
 livepeer-roboflow transcribe AUDIO --provider endpoint \
-  [--capability ID] [--offering ID] [--catalog FILE] [--offline] --json
+  [--capability ID] [--offering ID] --json
 
 livepeer-roboflow analyze IMAGE --provider endpoint \
-  [--capability ID] [--offering ID] [--catalog FILE] [--offline] --json
-
-livepeer-roboflow analyze IMAGE --provider runner \
-  --max-total-units 1 [--runners-toml FILE] --offline --json
+  [--capability ID] [--offering ID] --json
 ```
 
-Use direct helpers for one input and one capability result. Use a workflow
-session when timing, multiple capabilities, durable artifacts, or search
-matter.
-
-`analyze --provider runner` accepts exactly one raster image, at most 512
-pixels per side and 1 MiB. It does not invoke discovery or start a container.
-The result is non-paid and T2-ineligible.
+Use direct helpers for one input and one capability result. Use a workflow when
+multiple capabilities or reusable portable JSON matter.

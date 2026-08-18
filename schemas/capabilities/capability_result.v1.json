@@ -34,8 +34,7 @@
     "provider": {
       "enum": [
         "endpoint",
-        "gateway_sdk",
-        "runner"
+        "gateway_sdk"
       ],
       "title": "Provider",
       "type": "string"

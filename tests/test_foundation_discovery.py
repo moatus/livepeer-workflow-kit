@@ -610,7 +610,7 @@ def test_cli_search_falls_back_safely_when_foundation_is_unavailable(
     assert rc == 0
     assert output["schema_version"] == "livepeer.cli.v1"
     assert output["discovery"] == {
-        "source": "runners.toml",
+        "source": "local",
         "requested_source": "foundation",
         "fallback_used": True,
         "fallback_reason": "foundation_unavailable",

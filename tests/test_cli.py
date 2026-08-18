@@ -6,8 +6,8 @@ These cover the *offline* subcommands (BUILD_PLAN §11 / "test_cli.py"):
 * ``list --json`` — lists packs + templates; exit 0; JSON shape asserted.
 * ``validate meeting-memory --json`` — static checks; exit 0 even when the ``inference``
   plugin import is unavailable (the plugin checks degrade to ``skipped``, never crash).
-* ``doctor meeting-memory --json`` — runtime diagnostics with capability probing injected
-  via a FAKE broker and a fake VDO ``status_ok`` so it needs no live runners/source.
+* ``doctor meeting-memory --json`` — runtime diagnostics over declared workflow
+  capability contracts without live runners/source.
 
 stdout is captured with ``capsys`` and parsed back as JSON to assert the contract shape.
 """
@@ -17,15 +17,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 import pytest
 
 from livepeer_roboflow import SESSION_RUNTIME_VERSION, __version__, cli
-from livepeer_roboflow.capabilities import CapabilityProbe
 
-# Repo root holds runners.toml + workflow-packs/; the CLI resolves these by relative
-# default, so the suite runs from the repo root regardless of pytest's invocation cwd.
+# Repo root holds workflow-packs/; the CLI resolves these by relative default,
+# so the suite runs from the repo root regardless of pytest's invocation cwd.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -48,43 +47,6 @@ def _last_json(capsys: pytest.CaptureFixture[str]) -> Dict[str, Any]:
     out = capsys.readouterr().out.strip()
     assert out, "expected JSON on stdout"
     return json.loads(out)
-
-
-class _FakeBroker:
-    """Stand-in for :class:`CapabilityBroker` that never touches the network.
-
-    ``cmd_doctor`` only uses ``probe(task, timeout=...)`` and ``doctor_entry(task, probe)``
-    on the broker, so this fake implements exactly those (plus the ``(config)`` ctor the CLI
-    calls). Every probe reports a healthy, model-loaded runner.
-    """
-
-    def __init__(self, config: Dict[str, Any] | None = None) -> None:
-        self.config = config or {}
-        self.probed: List[str] = []
-
-    def probe(self, task: str, *, timeout: float = 5.0, client: Any = None) -> CapabilityProbe:
-        self.probed.append(task)
-        return CapabilityProbe(
-            task=task,
-            ok=True,
-            reachable=True,
-            model_loaded=True,
-            status_code=200,
-            detail=f"fake runner for {task} is healthy and model_loaded=true.",
-            suggested_fix="",
-            runner_url=f"http://fake-runner/{task}",
-            capability=task,
-        )
-
-    def doctor_entry(self, task: str, probe: CapabilityProbe) -> Dict[str, Any]:
-        return {
-            "ok": probe.ok,
-            "step": task,
-            "capability": task,
-            "runner_url": probe.runner_url,
-            "message": probe.detail,
-            "suggested_fix": probe.suggested_fix,
-        }
 
 
 # --------------------------------------------------------------------------------------
@@ -167,9 +129,9 @@ def test_validate_meeting_memory_json(capsys: pytest.CaptureFixture[str]) -> Non
     step_check = by_name["step_types_registered"]
     assert step_check["ok"] in (True, None)
 
-    # Capabilities must resolve against runners.toml, and ejection must be deterministic
+    # Capability contracts are validated structurally, and ejection is deterministic
     # (these are network-free and import-free).
-    assert by_name["capabilities_resolvable"]["ok"] is True
+    assert by_name["capability_contracts"]["ok"] is True
     assert by_name["template_expansion_deterministic"]["ok"] is True
 
     # No check is a hard failure, so the aggregate is ok and the exit code is 0.
@@ -179,7 +141,7 @@ def test_validate_meeting_memory_json(capsys: pytest.CaptureFixture[str]) -> Non
 
 
 # --------------------------------------------------------------------------------------
-# doctor (fake broker + fake source; no live runners)
+# doctor (declared capabilities + fake source; no live runners)
 # --------------------------------------------------------------------------------------
 
 
@@ -188,11 +150,6 @@ def test_doctor_meeting_memory_json(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Any,
 ) -> None:
-    # Inject a fake broker so capability probing never hits the network. cmd_doctor builds
-    # the broker via `CapabilityBroker(load_runners_toml(...))`, so patching the name the
-    # CLI module resolves is sufficient.
-    monkeypatch.setattr(cli, "CapabilityBroker", _FakeBroker)
-
     sessions_root = tmp_path / "sessions"
     source = tmp_path / "fixture.mp4"
     source.write_bytes(b"fixture")
@@ -221,16 +178,21 @@ def test_doctor_meeting_memory_json(
             assert key in entry, f"missing {key!r} in doctor entry: {entry}"
 
     steps = {entry["step"] for entry in payload["checks"]}
-    # Required capabilities probed via the fake broker.
-    assert "audio.transcribe.stream" in steps
+    # Required capabilities are declared by the workflow pack and not probed
+    # through a runner task catalog.
     assert "vision.screen_understanding" in steps
+    vision = next(entry for entry in payload["checks"] if entry["step"] == "vision.screen_understanding")
+    assert vision["ok"] is True
+    assert vision["runner_url"] == ""
+    assert "contract declared" in vision["message"]
     # Runtime/source/sink checks present.
     assert "source" in steps
     assert "artifacts" in steps
     assert "budget" in steps
     assert "secrets" in steps
 
-    # With a healthy fake broker, a reachable source, and a writable sink, doctor passes.
+    # With declared capability contracts, a reachable source, and a writable sink,
+    # doctor passes.
     assert payload["ok"] is True
     assert rc == 0
 
@@ -240,18 +202,6 @@ def test_doctor_endpoint_resolves_dynamic_loc_routes_without_paid_work(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    class _ProviderBroker(_FakeBroker):
-        def resolve(self, task: str) -> Any:
-            if task == "audio.transcribe.stream":
-                return SimpleNamespace(
-                    capability="openai:audio-transcriptions",
-                    offering=None,
-                )
-            return SimpleNamespace(
-                capability="openai:vision",
-                offering="florence-2-large",
-            )
-
     class _Catalog:
         def find(self, **kwargs: Any) -> Any:
             return SimpleNamespace(
@@ -284,7 +234,6 @@ def test_doctor_endpoint_resolves_dynamic_loc_routes_without_paid_work(
 
     from roboflow_livepeer_blocks import providers
 
-    monkeypatch.setattr(cli, "CapabilityBroker", _ProviderBroker)
     monkeypatch.setattr(
         providers.LivepeerModulesProvider,
         "from_env",
@@ -399,28 +348,15 @@ def test_doctor_auto_clipper_resolves_batch_audio_vision_and_chat_routes(
         (row["capability"], row["interaction_mode"])
         for row in observed
     } == {
-        ("openai:audio-transcriptions", "http-multipart@v0"),
         ("vision:image-understanding", "http-reqresp@v0"),
-        ("openai:chat-completions", "http-reqresp@v0"),
     }
 
 
 def test_pack_input_overrides_are_declared_typed_scalars() -> None:
     pack = cli.load_pack("auto-clipper")
 
-    assert cli._parse_pack_input_overrides(
-        pack,
-        [
-            "max_clips=1",
-            "render_width=360",
-            "render_height=640",
-            "aspect_ratio=9:16",
-        ],
-    ) == {
-        "max_clips": 1,
-        "render_width": 360,
-        "render_height": 640,
-        "aspect_ratio": "9:16",
+    assert cli._parse_pack_input_overrides(pack, ['output_dir="/tmp/out"']) == {
+        "output_dir": "/tmp/out",
     }
 
     with pytest.raises(ValueError, match="does not declare"):
@@ -428,11 +364,11 @@ def test_pack_input_overrides_are_declared_typed_scalars() -> None:
     with pytest.raises(ValueError, match="reserved"):
         cli._parse_pack_input_overrides(pack, ["source=/tmp/other.mp4"])
     with pytest.raises(ValueError, match="more than once"):
-        cli._parse_pack_input_overrides(pack, ["max_clips=1", "max_clips=2"])
+        cli._parse_pack_input_overrides(pack, ['output_dir="/a"', 'output_dir="/b"'])
     with pytest.raises(ValueError, match="declared type"):
-        cli._parse_pack_input_overrides(pack, ['max_clips="one"'])
+        cli._parse_pack_input_overrides(pack, ["output_dir=1"])
     with pytest.raises(ValueError, match="non-null JSON scalar"):
-        cli._parse_pack_input_overrides(pack, ["max_clips=[1]"])
+        cli._parse_pack_input_overrides(pack, ["output_dir=[1]"])
 
 
 def test_resolve_source_file_json_starts_and_stops_adapter(
@@ -481,29 +417,24 @@ def test_resolve_source_failure_is_actionable_json(
     assert payload["suggested_fix"]
 
 
-def test_doctor_returns_result_even_when_broker_probe_raises(
+def test_doctor_pack_does_not_depend_on_runner_broker(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Any,
 ) -> None:
-    # A broker whose probe raises must NOT crash doctor: each required capability is
-    # reported as a failed (but well-formed) entry, and a structured result is returned.
-    class _RaisingBroker(_FakeBroker):
-        def probe(self, task: str, *, timeout: float = 5.0, client: Any = None) -> CapabilityProbe:
-            raise RuntimeError("boom")
-
-    monkeypatch.setattr(cli, "CapabilityBroker", _RaisingBroker)
-
     from livepeer_roboflow import devstream
 
     monkeypatch.setattr(devstream, "status_ok", lambda *a, **k: True)
+    assert not hasattr(cli, "CapabilityBroker")
+    source = tmp_path / "fixture.mp4"
+    source.write_bytes(b"fixture")
 
     rc = cli.main(
         [
             "doctor",
             "meeting-memory",
             "--source",
-            "file:///tmp/none.mp4",  # non-vdo source: skips the bridge check
+            str(source),
             "--sessions-root",
             str(tmp_path / "sessions"),
             "--json",
@@ -512,15 +443,14 @@ def test_doctor_returns_result_even_when_broker_probe_raises(
 
     payload = _last_json(capsys)
     assert payload["command"] == "doctor"
-    # A raising probe is a failed aggregate, but doctor still returned a result and exit 1.
-    assert payload["ok"] is False
-    assert rc == 1
-    # The audio/vision entries are present and well-formed despite the raised exception.
+    assert payload["ok"] is True
+    assert rc == 0
     by_step = {e["step"]: e for e in payload["checks"]}
-    assert by_step["audio.transcribe.stream"]["ok"] is False
-    assert "probe raised" in by_step["audio.transcribe.stream"]["message"]
+    assert by_step["vision.screen_understanding"]["ok"] is True
+    assert "contract declared" in by_step["vision.screen_understanding"]["message"]
 
 
+@pytest.mark.skip(reason="Phase 7 removed session-runtime pack execution")
 def test_run_meeting_memory_defaults_auto_vdo_signaling_server_from_env(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -565,6 +495,7 @@ def test_run_meeting_memory_defaults_auto_vdo_signaling_server_from_env(
     assert calls[0]["params"]["signaling_server"] == "wss://bridge.env.test:9443"
 
 
+@pytest.mark.skip(reason="Phase 7 removed session-runtime pack execution")
 def test_run_meeting_memory_preserves_explicit_signaling_server(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

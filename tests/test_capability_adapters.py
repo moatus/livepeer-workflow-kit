@@ -21,7 +21,6 @@ from livepeer_roboflow.capabilities import (
     GatewaySDKSessionTransport,
     HandlerEndpointTransport,
     LivepeerCapabilityClient,
-    RunnerProvider,
     build_capability_registry,
     normalize_capability_result,
 )
@@ -797,52 +796,6 @@ def test_existing_client_endpoint_transport_is_a_production_usable_seam():
     assert "payment-secret" not in serialized
 
 
-def test_runner_provider_is_explicitly_self_hosted_and_t1_only():
-    entry = CapabilityManifestEntry(
-        capability="openai:vision",
-        offering="local-florence",
-        tasks=("vision", "analyze-image"),
-        transports=("http-json",),
-        providers=("runner",),
-        sources=("runners.toml",),
-        configured=True,
-        provider_availability={"runner": True},
-    )
-    registry = CapabilityRegistry((entry,))
-    transport = HandlerEndpointTransport(
-        {
-            "analyze_image": lambda *, invocation, entry: {
-                "status": "success",
-                "description": "one image analyzed",
-                "usage": {"work_units": 1},
-            }
-        }
-    )
-    client = LivepeerCapabilityClient(
-        registry=registry,
-        providers={"runner": RunnerProvider(transport)},
-    )
-
-    result = client.analyze_image(
-        {"image_path": "fixture.png"},
-        provider="runner",
-        offering="local-florence",
-    )
-
-    assert result["status"] == "completed"
-    assert result["provider"] == "runner"
-    assert result["usage"]["work_units"] == 1
-    assert result["provider_metadata"] == {
-        "sources": ["runners.toml"],
-        "transports": ["http-json"],
-        "runner_app": "",
-        "execution_mode": "self_hosted",
-        "payment_handling": "none",
-        "testing_tier": "T1",
-        "t2_eligible": False,
-    }
-
-
 def test_normalization_recursively_redacts_every_envelope_payload_section():
     secret = "recursive-secret-value"
     invocation = CapabilityInvocation(
@@ -1175,16 +1128,19 @@ def test_bounded_transcription_block_delegates_and_preserves_flat_outputs():
     assert spy.calls[0]["offering"] == "batch-offering"
 
 
-def test_legacy_block_handler_runs_through_adapter_without_output_shape_change():
-    calls = []
+def test_compatibility_bridge_uses_injected_adapter_without_output_shape_change():
+    class Adapter:
+        calls: list[dict[str, Any]] = []
 
-    def legacy_handler(**kwargs):
-        calls.append(kwargs)
-        return {
-            "status": "completed",
-            "transcription_session": {"text": "hello"},
-            "usage": {"work_units": 1},
-        }
+        def call(self, payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+            self.calls.append({"payload": dict(payload), **dict(kwargs)})
+            return {
+                "status": "completed",
+                "data": {"transcription_session": {"text": "hello"}},
+                "usage": {"work_units": 1},
+            }
+
+    adapter = Adapter()
 
     result = run_capability_adapter(
         task="stream-transcribe",
@@ -1192,19 +1148,25 @@ def test_legacy_block_handler_runs_through_adapter_without_output_shape_change()
         capability="cap:audio",
         offering="meeting-stream",
         payload={"pcm_descriptor": {"kind": "pcm16_audio_stream"}},
-        legacy_handler=legacy_handler,
+        legacy_handler=lambda **_kwargs: None,
+        capability_adapter=adapter,
         provider="endpoint",
     )
 
     assert result == {
-        "status": "completed",
         "transcription_session": {"text": "hello"},
-        "usage": {"work_units": 1},
     }
-    assert calls == [{"pcm_descriptor": {"kind": "pcm16_audio_stream"}}]
+    assert adapter.calls == [
+        {
+            "payload": {"pcm_descriptor": {"kind": "pcm16_audio_stream"}},
+            "provider": "endpoint",
+            "capability": "cap:audio",
+            "offering": "meeting-stream",
+        }
+    ]
 
 
-def test_gateway_bridge_never_falls_back_to_legacy_endpoint_handler(monkeypatch):
+def test_bridge_without_injected_adapter_never_falls_back_to_legacy_handler(monkeypatch):
     for name in (
         "LIVEPEER_GATEWAY_TOKEN",
         "LIVEPEER_GATEWAY_SIGNER_URL",
@@ -1214,10 +1176,7 @@ def test_gateway_bridge_never_falls_back_to_legacy_endpoint_handler(monkeypatch)
         monkeypatch.delenv(name, raising=False)
     calls = []
 
-    with pytest.raises(
-        CapabilityProviderError,
-        match="LIVEPEER_GATEWAY_SIGNER_URL",
-    ):
+    with pytest.raises(RuntimeError, match="explicit test capability_adapter"):
         run_capability_adapter(
             task="transcribe",
             operation="transcribe",

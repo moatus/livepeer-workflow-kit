@@ -1,42 +1,21 @@
 """The ``livepeer-roboflow`` agent API and operator CLI.
 
-This is the operator/agent surface for the Livepeer + Roboflow platform (BUILD_PLAN §9 and
-the spec "Validate, Doctor, Run" / "Agent Authoring Model"). It deliberately splits *static*
-validation (``validate``) from *runtime* diagnostics (``doctor``):
-
-* ``validate <pack>``   — static checks; no network. Manifest validates, workflow parses,
-  plugin blocks import (best-effort — degrades to ``skipped`` when ``inference`` is
-  unavailable), every step ``type`` is a registered block, every required capability task is
-  present in ``runners.toml``, and template expansion is deterministic.
-* ``doctor <pack>``     — runtime diagnostics against live runners/sources via the
-  :class:`~livepeer_roboflow.capabilities.CapabilityBroker`. Emits agent-actionable entries
-  ``{ok, step, capability, runner_url, message, suggested_fix}``.
-* ``resolve-source``    — resolve and lifecycle-check any registered ingest URI, returning
-  the normalized ``{video_uri, audio_tap, timebase}`` plan.
-* ``run <pack>``        — create a session and execute it under the
-  :class:`~livepeer_roboflow.session_runtime.SessionRuntime`, printing the product contract
-  ``{session_id, state, events, artifacts, search, status}``.
-* ``eject <pack>``      — write the fully-expanded editable ``workflow.json`` + source map.
-* ``list``              — list available packs and graph templates.
-* ``version``           — print the platform + session-runtime versions.
-
-Finite subcommands accept ``--json`` and emit the versioned ``livepeer.cli.v1``
-envelope.  ``events --follow --json`` emits versioned NDJSON records.  Exit
-codes are stable: ``0`` success, ``1`` operational failure, ``2`` usage error.
-``main(argv=None) -> int`` is the single entry point used by both
-``python -m livepeer_roboflow`` and the ``livepeer-roboflow`` console script.
+The public execution surface is stock Roboflow workflow execution plus
+Livepeer capability bindings.  Static commands validate and inspect packs,
+``run`` resolves a pack to workflow JSON/default inputs and delegates to the
+Phase 1 workflow executor, and direct helpers perform one bounded capability
+call.  JSON commands emit the stable ``livepeer.cli.v1`` envelope; exit codes
+are ``0`` success, ``1`` operational failure, and ``2`` usage error.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
-from dataclasses import replace
 import hashlib
 import io
 import json
 import logging
-import math
 import os
 import shutil
 import sys
@@ -50,9 +29,7 @@ from .capabilities import (
     ENDPOINT_PROVIDER,
     FOUNDATION_DISCOVERY_URL_ENV,
     GATEWAY_SDK_PROVIDER,
-    RUNNER_PROVIDER,
     VISION_SCREEN_TASK,
-    CapabilityBroker,
     CapabilityManifestEntry,
     CapabilityRegistry,
     FoundationDiscoveryClient,
@@ -60,13 +37,10 @@ from .capabilities import (
     gateway_configuration_fields_present,
     gateway_sdk_doctor,
     build_capability_registry,
-    load_runners_toml,
     registry_from_foundation,
 )
 from .capabilities.audio_transcription import AudioTranscriptionDriver
 from .capabilities.image_analysis import ImageAnalysisDriver
-from .capabilities.discovery import DEFAULT_RUNNERS_TOML
-from .capabilities.discovery import AUDIO_STREAM_TASK
 from .cli_contract import CLI_EVENT_SCHEMA_VERSION, CLI_SCHEMA_VERSION, envelope, event_record
 from .cli_sessions import (
     SessionAccessError,
@@ -87,26 +61,19 @@ from .finite_workflow import (
     GATEWAY_ROUTE_DISCOVERY_FAILURE_SCHEMA_VERSION,
     GATEWAY_ROUTE_DISCOVERY_PRODUCER,
     GATEWAY_ROUTE_OBSERVATION_SCHEMA_VERSION,
-    create_gateway_text_completion_adapter,
-    create_recorded_local_text_completion_adapter,
     cost_from_capability_result,
     load_gateway_route_observation,
     load_finite_workflow,
     parse_gateway_timeout_seconds,
     parse_max_price_wei,
-    parse_typed_workflow_inputs,
     prepayment_run_cost,
-    run_finite_workflow,
     unknown_run_cost,
     validate_installed_stock_graph,
     validate_gateway_route_discovery_failure,
-    validate_finite_workflow,
     validate_public_workflow,
 )
 from .packs import DEFAULT_PACKS_ROOT, PackError, list_packs, load_pack
 from .resources import asset_path
-from .session_runtime import SessionRuntime
-from .session_runtime.timebase import MediaTimebase
 from .templates import TEMPLATES, eject_workflow
 from .workflow_executor import (
     load_workflow_json,
@@ -331,6 +298,43 @@ def _optional_capability_tasks(pack: Any) -> List[str]:
     return tasks
 
 
+def _doctor_declared_capability_entries(
+    pack: Any,
+    *,
+    optional: bool = False,
+) -> List[Dict[str, Any]]:
+    manifest = getattr(pack, "manifest", None)
+    capabilities = getattr(manifest, "capabilities", None)
+    refs = (
+        getattr(capabilities, "optional", None) or []
+        if optional
+        else getattr(capabilities, "required", None) or []
+    )
+    entries: List[Dict[str, Any]] = []
+    for ref in refs:
+        task = getattr(ref, "task", None)
+        if task is None and isinstance(ref, dict):
+            task = ref.get("task")
+        if not task:
+            continue
+        task_text = str(task)
+        entries.append(
+            {
+                "ok": True,
+                "step": task_text,
+                "capability": task_text,
+                "runner_url": "",
+                "optional": optional,
+                "message": (
+                    "capability contract declared; execution resolves through "
+                    "the selected workflow provider."
+                ),
+                "suggested_fix": "",
+            }
+        )
+    return entries
+
+
 # ======================================================================================
 # validate
 # ======================================================================================
@@ -412,80 +416,36 @@ def cmd_validate(args: argparse.Namespace) -> int:
                 f"all {len(step_types)} workflow step types are registered blocks.",
             )
 
-    # 4) Broker-bound tasks must exist in runners.toml. Provider-bound tasks
-    # are validated structurally here and resolved live by ``doctor``.
-    try:
-        config = load_runners_toml(args.runners_toml)
-        broker = CapabilityBroker(config)
-        known_tasks = set(broker.tasks())
-        refs = _required_capability_refs(pack)
-        broker_required = [
-            str(getattr(ref, "task"))
-            for ref in refs
-            if getattr(ref, "binding", "broker") == "broker"
-        ]
-        provider_required = [
-            ref for ref in refs if getattr(ref, "binding", "broker") == "provider"
-        ]
-        missing = [task for task in broker_required if task not in known_tasks]
-        invalid_provider = [
-            str(getattr(ref, "task", ""))
-            for ref in provider_required
-            if (
-                (
-                    not str(getattr(ref, "provider_capability", "") or "").strip()
-                    and str(getattr(ref, "task", ""))
-                    != "vision.screen_understanding"
-                )
-                or not str(getattr(ref, "interaction_mode", "") or "").strip()
+    # 4) Capability declarations are structural. Runtime provider resolution is
+    # handled by the Phase 1 executor, not a static runner task catalog.
+    refs = _required_capability_refs(pack)
+    invalid_provider = [
+        str(getattr(ref, "task", ""))
+        for ref in refs
+        if getattr(ref, "binding", "broker") == "provider"
+        and (
+            (
+                not str(getattr(ref, "provider_capability", "") or "").strip()
+                and str(getattr(ref, "task", "")) != "vision.screen_understanding"
             )
-        ]
-        if missing or invalid_provider:
-            add(
-                "capabilities_resolvable",
-                False,
-                (
-                    (
-                        f"required broker task(s) absent from {args.runners_toml}: "
-                        f"{', '.join(missing)}. "
-                    )
-                    if missing
-                    else ""
-                )
-                + (
-                    "provider-bound task(s) lack provider_capability/interaction_mode: "
-                    f"{', '.join(invalid_provider)}."
-                    if invalid_provider
-                    else ""
-                ),
-                detail={
-                    "broker_required": broker_required,
-                    "provider_required": [
-                        str(getattr(ref, "task")) for ref in provider_required
-                    ],
-                    "known": sorted(known_tasks),
-                },
-            )
-        else:
-            add(
-                "capabilities_resolvable",
-                True,
-                (
-                    f"{len(broker_required)} broker task(s) are present in "
-                    f"{args.runners_toml}; {len(provider_required)} provider task(s) "
-                    "have explicit discovery contracts."
-                ),
-                detail={
-                    "broker_required": broker_required,
-                    "provider_required": [
-                        str(getattr(ref, "task")) for ref in provider_required
-                    ],
-                },
-            )
-    except FileNotFoundError:
-        add("capabilities_resolvable", False, f"runners config '{args.runners_toml}' not found.")
-    except Exception as exc:  # noqa: BLE001 - bad toml shouldn't crash validate
-        add("capabilities_resolvable", False, f"could not load '{args.runners_toml}': {exc}")
+            or not str(getattr(ref, "interaction_mode", "") or "").strip()
+        )
+    ]
+    if invalid_provider:
+        add(
+            "capability_contracts",
+            False,
+            "provider-bound task(s) lack provider_capability/interaction_mode: "
+            f"{', '.join(invalid_provider)}.",
+            detail={"required": [str(getattr(ref, "task")) for ref in refs]},
+        )
+    else:
+        add(
+            "capability_contracts",
+            True,
+            f"{len(refs)} required capability declaration(s) are structurally valid.",
+            detail={"required": [str(getattr(ref, "task")) for ref in refs]},
+        )
 
     # 5) Template expansion is deterministic (eject twice, compare).
     try:
@@ -549,73 +509,6 @@ def _validate_standalone_workflow(path: Path, args: argparse.Namespace) -> int:
     return 0
 
 
-def _prepare_public_finite_workflow(
-    path: Path,
-    args: argparse.Namespace,
-    *,
-    infer_configuration: bool,
-) -> tuple[Any, str, float | str]:
-    """Load and validate one finite workflow for both public command verbs."""
-
-    configure_workflow_only_inference(plugin=PLUGIN_NAMESPACE)
-    workflow = load_finite_workflow(path)
-    inputs = parse_typed_workflow_inputs(workflow, getattr(args, "input", []) or [])
-    provider = getattr(args, "provider", None)
-    if provider is None and infer_configuration:
-        candidate = inputs.get("provider")
-        provider = candidate if isinstance(candidate, str) else None
-    if provider is None:
-        raise FiniteWorkflowError(
-            "provider_invalid", "finite workflow validation requires an explicit provider"
-        )
-    max_cost_usd = getattr(args, "max_cost_usd", None)
-    if infer_configuration:
-        if provider != GATEWAY_SDK_PROVIDER and max_cost_usd is None:
-            max_cost_usd = 0.0 if provider == RUNNER_PROVIDER else None
-    max_price_wei = getattr(args, "max_price_wei", None)
-    if provider == GATEWAY_SDK_PROVIDER:
-        if max_cost_usd is not None:
-            raise FiniteWorkflowError(
-                "gateway_usd_ceiling_unsupported",
-                "gateway_sdk requires the enforceable --max-price-wei native budget",
-            )
-        if max_price_wei is None:
-            raise FiniteWorkflowError(
-                "budget_invalid",
-                "gateway_sdk finite execution requires --max-price-wei",
-            )
-        selected_budget: float | str = parse_max_price_wei(max_price_wei)
-    else:
-        if max_cost_usd is None:
-            raise FiniteWorkflowError(
-                "budget_invalid", "finite workflow validation requires --max-cost-usd"
-            )
-        selected_budget = float(max_cost_usd)
-    timeout_seconds = getattr(args, "timeout_seconds", None)
-    if provider != GATEWAY_SDK_PROVIDER and any(
-        value is not None for value in (max_price_wei, timeout_seconds)
-    ):
-        raise FiniteWorkflowError(
-            "provider_incompatible",
-            "--max-price-wei and --timeout-seconds are gateway_sdk-only",
-        )
-    if max_price_wei is not None:
-        parse_max_price_wei(max_price_wei)
-    if provider == GATEWAY_SDK_PROVIDER:
-        parse_gateway_timeout_seconds(
-            timeout_seconds if timeout_seconds is not None else "5"
-        )
-    validated = validate_finite_workflow(
-        workflow,
-        inputs=inputs,
-        provider=provider,
-        max_cost_usd=max_cost_usd,
-        max_price_wei=max_price_wei,
-        require_stock_parser=True,
-    )
-    return validated, provider, selected_budget
-
-
 def _validate_result(pack_name: str, checks: List[Dict[str, Any]]) -> Dict[str, Any]:
     # A check with ok=None is "skipped" and does not fail validation.
     ok = all(c["ok"] is not False for c in checks)
@@ -636,33 +529,6 @@ def _emit_validate(result: Dict[str, Any], *, as_json: bool) -> None:
         return "\n".join(lines)
 
     _emit(result, as_json=as_json, render=render)
-
-
-# ======================================================================================
-# doctor
-# ======================================================================================
-
-
-def _source_involves_vdo(source: str) -> bool:
-    """Return True when a ``--source`` value implies the VDO bridge."""
-
-    s = (source or "").strip().lower()
-    return (
-        s in ("", "auto")
-        or s.startswith("vdo")
-        or s.startswith("stream_")
-        or "vdo" in s
-    )
-
-
-def _resolve_run_signaling_server(source: str, signaling_server: str) -> str:
-    """Preserve the old VDO auto default for the session-runtime run path."""
-
-    if signaling_server:
-        return signaling_server
-    if _source_involves_vdo(source):
-        return os.environ.get("VDO_SIGNALING_SERVER_URL", "") or ""
-    return ""
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -702,47 +568,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         result = {"command": "doctor", "pack": args.pack, "source": args.source, "ok": False, "checks": entries}
         _emit_doctor(result, as_json=args.json)
         return 1
-    # Build the capability broker from runners.toml.
-    broker: Optional[CapabilityBroker] = None
-    try:
-        broker = CapabilityBroker(load_runners_toml(args.runners_toml))
-    except Exception as exc:  # noqa: BLE001
-        entries.append(
-            {
-                "ok": False,
-                "step": "capabilities",
-                "capability": "runners.toml",
-                "runner_url": args.runners_toml,
-                "message": f"could not load capability config '{args.runners_toml}': {exc}",
-                "suggested_fix": "Ensure runners.toml exists at the repo root and is valid TOML.",
-            }
-        )
-
-    # 1) Required capabilities: probe local bindings, or resolve the explicitly
-    # selected provider without initiating paid inference.
-    if broker is not None:
-        if args.provider:
-            entries.extend(_doctor_provider_checks(args, pack, broker))
-        else:
-            for task in _required_capability_tasks(pack):
-                try:
-                    probe = broker.probe(task, timeout=args.timeout)
-                    entries.append(broker.doctor_entry(task, probe))
-                except Exception as exc:  # noqa: BLE001 - probe must never crash doctor
-                    entries.append(
-                        {
-                            "ok": False,
-                            "step": task,
-                            "capability": task,
-                            "runner_url": "",
-                            "message": f"capability probe raised: {exc}",
-                            "suggested_fix": f"Verify '{task}' is bound correctly in runners.toml.",
-                        }
-                    )
-
-        # Optional capabilities: probe but never fail the aggregate on them.
-        for task in _optional_capability_tasks(pack):
-            if args.provider == GATEWAY_SDK_PROVIDER:
+    # 1) Required capabilities: report declared contracts, or resolve the
+    # explicitly selected provider without initiating paid inference.
+    if args.provider:
+        entries.extend(_doctor_provider_checks(args, pack))
+        if args.provider == GATEWAY_SDK_PROVIDER:
+            for task in _optional_capability_tasks(pack):
                 diagnostic = gateway_sdk_doctor(
                     os.environ,
                     network_discovery=bool(args.network_discovery),
@@ -754,23 +585,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 entries.append(
                     _gateway_sdk_doctor_entry(task, diagnostic, optional=True)
                 )
-                continue
-            try:
-                probe = broker.probe(task, timeout=args.timeout)
-                entry = broker.doctor_entry(task, probe)
-            except Exception as exc:  # noqa: BLE001
-                entry = {
-                    "ok": False,
-                    "step": task,
-                    "capability": task,
-                    "runner_url": "",
-                    "message": f"optional capability probe raised: {exc}",
-                    "suggested_fix": "",
-                }
-            entry["optional"] = True
-            entries.append(entry)
+    else:
+        entries.extend(_doctor_declared_capability_entries(pack))
+        entries.extend(_doctor_declared_capability_entries(pack, optional=True))
 
-    # 2) Source preflight through the same adapter registry used by SessionRuntime.
+        # 2) Source preflight through the same adapter registry used by pack diagnostics.
     entries.append(_doctor_source_adapter_check(args))
 
     # 3) Artifact sink writable (can create the sessions dir).
@@ -785,14 +604,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     # 6) Secrets present.
     entries.append(_doctor_secrets_check())
 
-    # Aggregate ok = every non-optional, non-advisory entry ok. Advisory entries
-    # come from the explicit T1 ``runner`` provider, whose capabilities may be
-    # recorded or served by an optional self-hosted binding; they never gate the
-    # guided development flow.
+    # Aggregate ok = every non-optional entry ok.
     aggregate_ok = all(
         e.get("ok", False)
         for e in entries
-        if not e.get("optional") and not e.get("advisory")
+        if not e.get("optional")
     )
     result = {
         "command": "doctor",
@@ -806,118 +622,19 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if aggregate_ok else 1
 
 
-# Under the T1 ``runner`` provider these capabilities are REAL self-hosted calls
-# whose bindings gate the diagnosis. Meeting-memory finite-source audio is also
-# real under Decision 012 and is handled contextually in _doctor_provider_checks.
-# Everything else is served by a deterministic recorded provider on the bounded
-# Auto-Clipper run, so its probe is advisory (Decision 011).
-RUNNER_REAL_TASKS = {"vision.screen_understanding"}
-
-
 def _doctor_provider_checks(
     args: argparse.Namespace,
     pack: Any,
-    broker: CapabilityBroker,
 ) -> List[Dict[str, Any]]:
     """Check an explicit provider without executing a paid capability.
 
-    The endpoint path resolves a real LOC route for every required task.  That
-    is the correct preflight boundary for dynamically routed workers: probing
-    the static Docker service names in ``runners.toml`` would diagnose the
-    wrong execution path.  The signer-backed path validates configuration but
-    deliberately leaves reservation/payment to the bounded run.
+    The endpoint path resolves a real LOC route for every required task.  The
+    signer-backed path validates configuration but deliberately leaves
+    reservation/payment to the bounded run.
     """
 
     refs = _required_capability_refs(pack)
     tasks = _required_capability_tasks(pack)
-    if args.provider == RUNNER_PROVIDER:
-        # ``runner`` is the explicit, non-paid T1 development provider
-        # (Decision 010/011). It never routes through the paid Livepeer data
-        # plane. Vision is a REAL self-hosted call and its binding is required:
-        # its probe gates the diagnosis. Transcription and ranking are served by
-        # deterministic recorded providers, so their probes are advisory and a
-        # missing runner binding for them does not fail the guided flow. The
-        # bounded run remains the real check.
-        entries: List[Dict[str, Any]] = []
-        for task in tasks:
-            finite_meeting_audio = (
-                pack.pack_id == "meeting-memory"
-                and task == AUDIO_STREAM_TASK
-            )
-            required = task in RUNNER_REAL_TASKS or finite_meeting_audio
-            advisory = not required
-            try:
-                if finite_meeting_audio:
-                    probe = broker.probe(
-                        task,
-                        timeout=args.timeout,
-                        execution_mode="bounded_http_at_eof",
-                    )
-                else:
-                    probe = broker.probe(task, timeout=args.timeout)
-                entry = broker.doctor_entry(task, probe)
-                if entry.get("ok"):
-                    entry["message"] = (
-                        f"self-hosted runner ready: {entry['message']}"
-                    )
-                elif advisory:
-                    entry["message"] = (
-                        f"{entry['message']} (advisory: this capability is served by "
-                        "a recorded T1 provider on the bounded run)"
-                    )
-                else:
-                    entry["message"] = (
-                        f"{entry['message']} "
-                        + (
-                            "(required: finite meeting-memory runner mode uses one "
-                            "real bounded EOF transcription call)"
-                            if finite_meeting_audio
-                            else "(required: the T1 runner path runs real self-hosted "
-                            "vision over one extracted frame)"
-                        )
-                    )
-                entry["provider"] = RUNNER_PROVIDER
-                entry["paid"] = False
-                entry["t2_eligible"] = False
-                entry["advisory"] = advisory
-                entries.append(entry)
-            except Exception as exc:  # noqa: BLE001 - diagnostic boundary
-                entries.append(
-                    {
-                        "ok": False,
-                        "step": task,
-                        "capability": task,
-                        "runner_url": "",
-                        "provider": RUNNER_PROVIDER,
-                        "paid": False,
-                        "t2_eligible": False,
-                        "advisory": advisory,
-                        "message": (
-                            f"runner probe unavailable: {exc}"
-                            + (
-                                " (required: the canonical bounded audio endpoint must "
-                                "be reachable for finite meeting-memory T1)"
-                                if finite_meeting_audio
-                                else " (required: real self-hosted vision binding must "
-                                "be reachable for the T1 runner Auto-Clipper path)"
-                                if required
-                                else " (advisory: T1 runner uses a recorded provider "
-                                "for this capability)"
-                            )
-                        ),
-                        "suggested_fix": (
-                            f"Configure the already-running bounded audio runner for "
-                            f"{task!r} via runners.toml or its URL override."
-                            if finite_meeting_audio
-                            else f"Start the self-hosted vision runner for {task!r} via "
-                            "runners.toml or its URL override before the runner run."
-                            if required
-                            else f"Optionally start a self-hosted runner for {task!r}; "
-                            "not required when the recipe records this capability."
-                        ),
-                    }
-                )
-        return entries
     if args.provider == ENDPOINT_PROVIDER:
         try:
             from roboflow_livepeer_blocks.providers import LivepeerModulesProvider
@@ -966,21 +683,13 @@ def _doctor_provider_checks(
                             interaction_mode=interaction_mode,
                         )
                 else:
-                    binding = broker.resolve(task)
-                    interaction_mode = (
-                        "ws-realtime@v0"
-                        if task == "audio.transcribe.stream"
-                        else "http-reqresp@v0"
-                        if task == "vision.screen_understanding"
-                        else None
-                    )
-                    capability = str(binding.capability or "")
+                    capability, interaction_mode = _endpoint_contract_for_task(task)
                     if task == "vision.screen_understanding":
                         offering = provider.choose_image_understanding()
                     else:
                         offering = catalog.find(
                             capability=capability,
-                            offering=binding.offering,
+                            offering=None,
                             interaction_mode=interaction_mode,
                         )
                 route = provider.require_route(offering)
@@ -1064,6 +773,18 @@ def _doctor_provider_checks(
             },
         }
     return [_gateway_sdk_doctor_entry(task, diagnostic) for task in tasks]
+
+
+def _endpoint_contract_for_task(task: str) -> Tuple[str, str]:
+    if task == "vision.screen_understanding":
+        return "vision:image-understanding", "http-reqresp@v0"
+    if task == "audio.transcribe.stream":
+        return "openai:audio-transcriptions", "ws-realtime@v0"
+    if task in {"audio.transcribe.file", "audio.transcribe.batch"}:
+        return "openai:audio-transcriptions", "http-reqresp@v0"
+    if task in {"text.complete", "chat.completions"}:
+        return "openai:chat-completions", "http-reqresp@v0"
+    raise ValueError(f"task {task!r} has no endpoint capability contract")
 
 
 def _gateway_sdk_doctor_entry(
@@ -1261,15 +982,16 @@ def _doctor_global(args: argparse.Namespace) -> int:
         name: {"ok": bool(path := shutil.which(name)), "path": path}
         for name in ("ffmpeg", "ffprobe")
     }
-    try:
-        broker = CapabilityBroker(load_runners_toml(args.runners_toml))
-        capabilities = {"ok": True, "tasks": list(broker.tasks()), "error": None}
-    except Exception as exc:  # noqa: BLE001
-        capabilities = {
-            "ok": False,
-            "tasks": [],
-            "error": f"{type(exc).__name__}: {exc}",
+    registry = build_capability_registry(runners_path=None)
+    capability_tasks = sorted(
+        {
+            task
+            for entry in registry.entries
+            for task in getattr(entry, "tasks", ())
+            if str(task).strip()
         }
+    )
+    capabilities = {"ok": True, "tasks": capability_tasks, "error": None}
     sink = _doctor_artifact_sink_check(args)
     ok = (
         all(item["ok"] for item in binaries.values())
@@ -1293,7 +1015,7 @@ def _doctor_global(args: argparse.Namespace) -> int:
         as_json=args.json,
         render=lambda item: (
             f"doctor global: {'OK' if item['ok'] else 'FAILED'}\n"
-            f"  capabilities: {len(item['capabilities']['tasks'])} configured tasks\n"
+            f"  capabilities: {len(item['capabilities']['tasks'])} declared tasks\n"
             f"  ingest adapters: {len(item['ingest'].get('adapters', []))}\n"
             f"  templates: {len(item['ingest_templates'])}"
         ),
@@ -1579,7 +1301,6 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
             args.source,
             session_id=args.session_id,
             session_dir=session_dir,
-            timebase=MediaTimebase.now(),
         )
         payload["plan"] = resolved.plan.as_dict()
         payload["lifecycle"]["started"] = True
@@ -1805,7 +1526,6 @@ _RESERVED_PACK_INPUTS = {
     "max_cost_usd",
     "audio_max_total_units",
     "session_id",
-    "output_dir",
     "capabilities",
     "capability_bindings",
 }
@@ -1873,19 +1593,43 @@ def _parse_pack_input_overrides(
     return overrides
 
 
+def _pack_workflow_input_entries(pack: Any, entries: Sequence[str]) -> Tuple[str, ...]:
+    """Resolve pack manifest defaults into stock workflow input entries."""
+
+    workflow_inputs = {
+        str(item.get("name")): item
+        for item in (pack.workflow.get("inputs", []) or [])
+        if isinstance(item, Mapping) and item.get("name")
+    }
+    supplied: set[str] = set()
+    explicit: list[str] = []
+    for entry in entries:
+        key, separator, raw = str(entry).partition("=")
+        key = key.strip()
+        if not separator or not key or not raw.strip():
+            raise ValueError("--input must use KEY=JSON_VALUE")
+        if key in supplied:
+            raise ValueError(f"workflow input {key!r} was provided more than once")
+        supplied.add(key)
+        explicit.append(str(entry))
+
+    defaults: list[str] = []
+    for name, declaration in dict(getattr(pack.manifest, "inputs", None) or {}).items():
+        if name in supplied or name not in workflow_inputs:
+            continue
+        default = getattr(declaration, "default", None)
+        if default is not None:
+            defaults.append(f"{name}={json.dumps(default, sort_keys=True)}")
+    return tuple((*defaults, *explicit))
+
+
 def cmd_run(args: argparse.Namespace) -> int:
-    """Run a pack under the session runtime and print the product contract."""
+    """Run a workflow or pack through the generic stock Roboflow executor."""
 
     if getattr(args, "workflow", None):
         return _cmd_run_workflow(args)
-    if getattr(args, "recorded_local", False):
-        raise CLIUsageError("--recorded-local is only valid with run --workflow")
     if not getattr(args, "pack", None):
         raise CLIUsageError("run requires a pack or --workflow PATH")
-    if args.provider is None:
-        # Preserve the established pack-only compatibility default. Arbitrary
-        # workflow execution below requires an explicit provider.
-        args.provider = ENDPOINT_PROVIDER
 
     try:
         pack = load_pack(args.pack, packs_root=args.packs_root)
@@ -1896,158 +1640,33 @@ def cmd_run(args: argparse.Namespace) -> int:
             render=lambda p: f"run {p['pack']}: FAILED to load pack: {p['error']}",
         )
         return 1
-    if args.max_cost_usd == 0 and args.provider != RUNNER_PROVIDER:
-        raise CLIUsageError(
-            "--max-cost-usd 0 is only valid with the non-paid runner provider"
-        )
-    if args.max_cost_usd is not None:
-        pack.manifest.runtime.budget.max_cost_usd = args.max_cost_usd
-    requested_duration = (
-        float(args.duration)
-        if args.duration is not None
-        else float(pack.manifest.runtime.default_duration_seconds)
+    result = run_workflow(
+        pack.workflow,
+        input_entries=_pack_workflow_input_entries(pack, args.input),
+        provider=args.provider,
+        max_price_wei=args.max_price_wei,
+        timeout_seconds=args.timeout_seconds,
     )
-    effective_max_fps = float(args.max_fps)
-    runner_single_frame_cap = (
-        args.provider == RUNNER_PROVIDER and pack.pack_id == "meeting-memory"
-    )
-    if runner_single_frame_cap:
-        # The portable meeting-memory vision block intentionally permits one
-        # bounded image-understanding operation for the direct runner path.
-        # Keep the stock pipeline below one additional sampling interval for
-        # the requested session window so it cannot open a second operation.
-        one_frame_max_fps = math.nextafter(1.0 / requested_duration, 0.0)
-        effective_max_fps = min(effective_max_fps, one_frame_max_fps)
-    input_overrides = _parse_pack_input_overrides(pack, args.input)
-
-    session_dir = Path(args.session_dir) if args.session_dir else _default_session_dir(
-        args.sessions_root, None
-    )
-
-    # Build the capability broker. Required pack capabilities must never silently fall
-    # back to block defaults when discovery configuration is unavailable.
-    try:
-        broker = CapabilityBroker(load_runners_toml(args.runners_toml))
-    except Exception as exc:
-        raise ValueError(
-            f"could not load capability bindings from {args.runners_toml}: {exc}"
-        ) from exc
-
-    params: Dict[str, Any] = {
-        "source": args.source,
-        "provider": args.provider,
-        "duration_seconds": requested_duration,
-        "max_fps": effective_max_fps,
-        "audio_max_total_units": (
-            args.audio_max_total_units
-            if args.audio_max_total_units is not None
-            else max(1, int(math.ceil(requested_duration))) + 4
-        ),
-    }
-    configured_vision_backend = os.environ.get("LIVEPEER_VISION_BACKEND", "").strip()
-    if configured_vision_backend and args.provider == RUNNER_PROVIDER:
-        # Direct runner transport is available only under the explicit
-        # development provider. Production providers never consume this
-        # self-hosted override.
-        params["vision_backend"] = configured_vision_backend
-    params.update(input_overrides)
-    if args.command == "run":
-        # Compatibility for pre-adapter callers. The clean run-session surface
-        # expresses capture only through --source / resolve-source.
-        params["signaling_server"] = _resolve_run_signaling_server(
-            args.source,
-            getattr(args, "signaling_server", "") or "",
-        )
-
-    runtime = SessionRuntime()
-    error: Optional[str] = None
-    try:
-        result = runtime.run(
-            pack,
-            params,
-            session_dir=session_dir,
-            broker=broker,
-            duration_seconds=requested_duration,
-        )
-        state = result.state
-        contract = _run_contract(result)
-    except Exception as exc:  # noqa: BLE001 - runtime re-raises on failure; report it
-        error = f"{type(exc).__name__}: {exc}"
-        state = "failed"
-        # Surface whatever status.json the runtime managed to write.
-        status_path = session_dir / "status.json"
-        contract = {
-            "session_id": _read_session_id(status_path),
-            "state": state,
-            "events": {"path": str(session_dir / "events.jsonl"), "count": 0},
-            "artifacts": {"manifest_path": str(session_dir / "artifact-manifest.json")},
-            "search": {"index_path": None, "doc_count": 0},
-            "status": str(status_path),
-            "error": error,
-        }
-
-    budgets = {
-        "max_fps": effective_max_fps,
-        "audio_max_total_units": params["audio_max_total_units"],
-        "max_cost_usd": pack.manifest.runtime.budget.max_cost_usd,
-    }
-    if effective_max_fps != float(args.max_fps):
-        budgets.update(
-            {
-                "requested_max_fps": float(args.max_fps),
-                "runner_single_frame_cap": True,
-            }
-        )
     payload = {
         "command": args.command,
         "pack": pack.pack_id,
-        "provider": args.provider,
-        "budgets": budgets,
-        "inputs": input_overrides,
-        "ok": state == "completed",
-        **contract,
+        "workflow": str(pack.workflow_path),
+        "provider": args.provider if result.contains_livepeer_blocks else None,
+        "ok": True,
+        "state": "completed",
+        "outputs": list(result.outputs),
+        "contains_livepeer_blocks": result.contains_livepeer_blocks,
+        "workflow_sha256": result.workflow_sha256,
+        "inputs_sha256": result.inputs_sha256,
     }
     _emit(payload, as_json=args.json, render=_render_run)
-    return 0 if state == "completed" else 1
-
-
-def _finite_workflow_adapter(
-    args: argparse.Namespace,
-    validated: Any,
-) -> Any:
-    """Resolve an adapter after all workflow/input/graph checks pass.
-
-    The explicit runner fixture is local, recorded, non-paid, T1-only, and can
-    never satisfy production/T2 evidence. Production gateway execution owns
-    discovery, budget preflight, and bounded candidate iteration inside this
-    one command.
-    """
-
-    if getattr(args, "recorded_local", False):
-        if args.provider != RUNNER_PROVIDER:
-            raise FiniteWorkflowError(
-                "recorded_local_provider_mismatch",
-                "--recorded-local requires --provider runner",
-            )
-        return create_recorded_local_text_completion_adapter()
-    if args.provider == GATEWAY_SDK_PROVIDER:
-        return create_gateway_text_completion_adapter(
-            max_price_wei=parse_max_price_wei(args.max_price_wei),
-            timeout_seconds=parse_gateway_timeout_seconds(
-                args.timeout_seconds if args.timeout_seconds is not None else "5"
-            ),
-            environ=os.environ,
-        )
-    raise FiniteWorkflowError(
-        "provider_incompatible",
-        f"provider {args.provider!r} has no configured text.completion binding",
-    )
+    return 0
 
 
 def _cmd_run_workflow(args: argparse.Namespace) -> int:
     if args.pack:
         raise CLIUsageError("run accepts either PACK or --workflow PATH, not both")
-    if args.source != "auto" or args.duration is not None:
+    if getattr(args, "source", "auto") != "auto" or getattr(args, "duration", None) is not None:
         raise CLIUsageError(
             "workflow execution does not accept --source or --duration"
         )
@@ -2056,15 +1675,11 @@ def _cmd_run_workflow(args: argparse.Namespace) -> int:
         workflow_contains_livepeer_block(workflow)
         and args.provider == GATEWAY_SDK_PROVIDER
     ):
-        if args.max_cost_usd is not None:
+        if getattr(args, "max_cost_usd", None) is not None:
             raise FiniteWorkflowError(
                 "gateway_usd_ceiling_unsupported",
                 "gateway_sdk requires the enforceable --max-price-wei native budget",
             )
-    if getattr(args, "recorded_local", False):
-        raise CLIUsageError(
-            "--recorded-local is not supported by generic workflow execution"
-        )
     result = run_workflow(
         workflow,
         input_entries=getattr(args, "input", []) or [],
@@ -2092,16 +1707,6 @@ def _render_workflow_run(payload: Dict[str, Any]) -> str:
         f"run {payload['workflow']}: {payload['state'].upper()}\n"
         f"  outputs: {len(payload['outputs'])}\n"
         f"  workflow: {payload['workflow_sha256']}"
-    )
-
-
-def _render_finite_run(payload: Dict[str, Any]) -> str:
-    return (
-        f"run {payload['workflow']}: {payload['state'].upper()}\n"
-        f"  session_id: {payload['session_id']}\n"
-        f"  result:     {payload['result_sha256']}\n"
-        f"  artifacts:  {payload['artifacts']['manifest_path']}\n"
-        f"  status:     {payload['status']}"
     )
 
 
@@ -2133,20 +1738,12 @@ def _read_session_id(status_path: Path) -> Optional[str]:
 
 
 def _render_run(payload: Dict[str, Any]) -> str:
-    events = payload.get("events", {})
-    artifacts = payload.get("artifacts", {})
-    search = payload.get("search", {})
-    lines = [
-        f"run {payload['pack']}: {payload.get('state', 'unknown').upper()}",
-        f"  session_id: {payload.get('session_id')}",
-        f"  events:     {events.get('count', 0)} -> {events.get('path')}",
-        f"  artifacts:  {artifacts.get('manifest_path')}",
-        f"  search:     {search.get('doc_count', 0)} docs -> {search.get('index_path')}",
-        f"  status:     {payload.get('status')}",
-    ]
-    if payload.get("error"):
-        lines.append(f"  error:      {payload['error']}")
-    return "\n".join(lines)
+    return (
+        f"run {payload['pack']}: {payload['state'].upper()}\n"
+        f"  workflow: {payload['workflow']}\n"
+        f"  outputs:  {len(payload['outputs'])}\n"
+        f"  sha256:   {payload['workflow_sha256']}"
+    )
 
 
 # ======================================================================================
@@ -2303,7 +1900,7 @@ def _capability_registry(args: argparse.Namespace) -> Any:
     to fall through to ``gateway_sdk`` or vice versa.
     """
 
-    runners_path = args.runners_toml
+    runners_path = None
     offline = bool(getattr(args, "offline", False))
     catalog_path = getattr(args, "catalog", None)
     if catalog_path:
@@ -2325,9 +1922,9 @@ def _capability_registry(args: argparse.Namespace) -> Any:
             runners_path=runners_path,
         )
         return CapabilityRegistry(
-            _with_recorded_local_text_completion(registry.entries),
+            registry.entries,
             discovery={
-                "source": "runners.toml",
+                "source": "local",
                 "fallback_used": False,
                 "network_used": False,
                 "offline": True,
@@ -2380,7 +1977,7 @@ def _capability_registry(args: argparse.Namespace) -> Any:
         loc_catalog=loc_catalog,
         runners_path=runners_path,
     )
-    source = "loc" if loc_catalog is not None else "runners.toml"
+    source = "loc" if loc_catalog is not None else "local"
     requested = "foundation"
     reason = (
         foundation_failure.reason
@@ -2399,48 +1996,12 @@ def _capability_registry(args: argparse.Namespace) -> Any:
     )
 
 
-def _with_recorded_local_text_completion(
-    entries: Sequence[CapabilityManifestEntry],
-) -> Tuple[CapabilityManifestEntry, ...]:
-    """Expose the shipped non-production fixture on offline authoring search."""
-
-    base = next(
-        (
-            entry
-            for entry in entries
-            if "text.completion" in entry.tasks
-            and entry.api_profile_id == "openai.chat-completions@v1"
-        ),
-        None,
-    )
-    if base is None:
-        return tuple(entries)
-    recorded = replace(
-        base,
-        offering=f"{base.offering}-recorded-local",
-        providers=(RUNNER_PROVIDER,),
-        sources=("recorded_local_fixture",),
-        configured=True,
-        provider_availability={RUNNER_PROVIDER: True},
-        access_paths=(),
-        metadata={
-            **dict(base.metadata),
-            "execution_mode": "recorded_local",
-            "recorded": True,
-            "testing_tier": "T1",
-            "t2_eligible": False,
-            "payment_operation_performed": False,
-            "provider_fallback": False,
-        },
-    )
-    return (*entries, recorded)
-
-
 def cmd_capabilities(args: argparse.Namespace) -> int:
     """Return the provider-neutral capability manifest."""
 
     registry = _capability_registry(args)
     manifest = registry.to_manifest()
+    manifest = _public_capability_manifest(manifest)
     manifest = {
         **manifest,
         "items": [_capability_cli_item(entry) for entry in registry.entries],
@@ -2473,6 +2034,20 @@ def cmd_capabilities(args: argparse.Namespace) -> int:
         ),
     )
     return 0
+
+
+def _public_capability_manifest(manifest: Mapping[str, Any]) -> Dict[str, Any]:
+    public = dict(manifest)
+    merge_policy = public.get("merge_policy")
+    if isinstance(merge_policy, Mapping):
+        filtered = dict(merge_policy)
+        filtered["source_order"] = [
+            source
+            for source in filtered.get("source_order", [])
+            if "runner" not in str(source).lower()
+        ]
+        public["merge_policy"] = filtered
+    return public
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -2587,7 +2162,7 @@ def cmd_search(args: argparse.Namespace) -> int:
 def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
     """Add the exact M4 block contract without altering M3 route truthfulness."""
 
-    item = entry.to_dict()
+    item = _public_capability_item(entry.to_dict())
     if item.get("task_identity") != "text.completion":
         return item
     item.update(
@@ -2633,6 +2208,42 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
         }
     )
     return item
+
+
+def _public_capability_item(item: Mapping[str, Any]) -> Dict[str, Any]:
+    """Drop legacy fixture/provenance fields from public capability output."""
+
+    public = dict(item)
+    public.pop("runner_app", None)
+    public.pop("provenance", None)
+    public["sources"] = [
+        source
+        for source in public.get("sources", [])
+        if "runner" not in str(source).lower()
+    ]
+    public["metadata"] = _strip_public_legacy_strings(public.get("metadata", {}))
+    return public
+
+
+def _strip_public_legacy_strings(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        result: Dict[str, Any] = {}
+        for key, nested in value.items():
+            if "runner" in str(key).lower():
+                continue
+            stripped = _strip_public_legacy_strings(nested)
+            if stripped is not None:
+                result[str(key)] = stripped
+        return result
+    if isinstance(value, list):
+        return [
+            stripped
+            for item in value
+            if (stripped := _strip_public_legacy_strings(item)) is not None
+        ]
+    if isinstance(value, str) and "runner" in value.lower():
+        return None
+    return value
 
 
 # ======================================================================================
@@ -2767,7 +2378,6 @@ def cmd_build(args: argparse.Namespace) -> int:
             "sourcemap_path": str(build.source_map_path),
             "sha256": build.sha256,
             "step_count": len(build.workflow.get("steps", []) or []),
-            "runtime_recipe": dict(build.spec.runtime_recipe),
         }
         _emit(
             payload,
@@ -3158,10 +2768,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = AgentArgumentParser(
         prog="livepeer-roboflow",
-        description=(
-            "Livepeer + Roboflow centric block platform CLI. "
-            "input + workflow + session = events + artifacts + search."
-        ),
+        description="Livepeer task blocks for stock Roboflow workflows.",
     )
     sub = parser.add_subparsers(dest="command", metavar="<command>")
 
@@ -3175,11 +2782,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--offline",
         action="store_true",
         help="skip live LOC discovery even when endpoint credentials are configured",
-    )
-    p_capabilities.add_argument(
-        "--runners-toml",
-        default=DEFAULT_RUNNERS_TOML,
-        help=f"capability config path (default: {DEFAULT_RUNNERS_TOML})",
     )
     p_capabilities.add_argument(
         "--configured-only",
@@ -3198,11 +2800,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--offline",
         action="store_true",
         help="skip live LOC discovery even when endpoint credentials are configured",
-    )
-    p_search.add_argument(
-        "--runners-toml",
-        default=DEFAULT_RUNNERS_TOML,
-        help=f"capability config path (default: {DEFAULT_RUNNERS_TOML})",
     )
     p_search.add_argument("--configured-only", action="store_true")
     p_search.add_argument(
@@ -3251,13 +2848,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_validate = sub.add_parser("validate", help="static checks for a pack (no network)")
     p_validate.add_argument("pack", help="workflow JSON, pack id, or pack directory")
     p_validate.add_argument(
-        "--runners-toml",
-        default=DEFAULT_RUNNERS_TOML,
-        help=f"capability config path (default: {DEFAULT_RUNNERS_TOML})",
-    )
-    p_validate.add_argument(
         "--provider",
-        choices=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER, RUNNER_PROVIDER),
+        choices=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
         default=None,
         help="finite-workflow provider configuration (defaults to the authored value)",
     )
@@ -3288,18 +2880,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--source", default="auto", help="media source (default: auto)")
     p_doctor.add_argument(
         "--provider",
-        choices=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER, RUNNER_PROVIDER),
+        choices=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
         default=None,
         help=(
             "explicit execution provider; endpoint resolves live LOC routes, "
-            "gateway_sdk reports SDK availability and configuration state, and runner probes an "
-            "explicit self-hosted T1 binding"
+            "gateway_sdk reports SDK availability and configuration state"
         ),
-    )
-    p_doctor.add_argument(
-        "--runners-toml",
-        default=DEFAULT_RUNNERS_TOML,
-        help=f"capability config path (default: {DEFAULT_RUNNERS_TOML})",
     )
     p_doctor.add_argument(
         "--sessions-root",
@@ -3313,8 +2899,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--network-discovery",
         action="store_true",
         help=(
-            "explicitly allow read-only gateway_sdk discovery; never selects a "
-            "runner and never performs an application or paid operation"
+            "explicitly allow read-only gateway_sdk discovery; never performs "
+            "an application or paid operation"
         ),
     )
     p_doctor.add_argument(
@@ -3375,120 +2961,44 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(p_resolve)
     p_resolve.set_defaults(func=cmd_resolve_source)
 
-    # run / run-session (same runtime operation, two stable verb names)
-    for verb in ("run", "run-session"):
-        p_run = sub.add_parser(verb, help="execute a pack under the session runtime")
-        p_run.add_argument(
-            "pack",
-            nargs="?" if verb == "run" else None,
-            help="pack id or directory path",
-        )
-        if verb == "run":
-            p_run.add_argument(
-                "--workflow",
-                default=None,
-                help="portable Roboflow workflow JSON path (mutually exclusive with PACK)",
-            )
-            p_run.add_argument(
-                "--recorded-local",
-                action="store_true",
-                help=(
-                    "execute the shipped deterministic text fixture with provider=runner; "
-                    "non-paid T0/T1 only and never production/T2 evidence"
-                ),
-            )
-        p_run.add_argument("--source", default="auto", help="media source (default: auto)")
-        p_run.add_argument(
-            "--duration",
-            type=float,
-            default=None,
-            help="session duration seconds (default: pack runtime default)",
-        )
-        p_run.add_argument(
-            "--max-fps",
-            type=_positive_float,
-            default=0.2,
-            help="hard vision sampling ceiling in frames/second (default: 0.2)",
-        )
-        p_run.add_argument(
-            "--audio-max-total-units",
-            type=_positive_int,
-            default=None,
-            help="hard audio work-unit cap (default: ceil(duration)+4)",
-        )
-        p_run.add_argument(
-            "--max-cost-usd",
-            type=_nonnegative_float,
-            default=None,
-            help=(
-                "override an enforced pack/session cost ceiling; rejected for "
-                "gateway_sdk finite execution"
-            ),
-        )
-        p_run.add_argument(
-            "--max-price-wei",
-            default=None,
-            metavar="POSITIVE_INTEGER",
-            help=(
-                "required exact command-wide native authorization budget for "
-                "gateway_sdk; enforced at every SDK signer tick"
-            ),
-        )
-        p_run.add_argument(
-            "--timeout-seconds",
-            default=None,
-            metavar="DECIMAL",
-            help=(
-                "optional Livepeer operation timeout in (0, 3600] "
-                "seconds (default: 5)"
-            ),
-        )
-        p_run.add_argument(
-            "--input",
-            action="append",
-            default=[],
-            metavar="KEY=JSON_VALUE",
-            help=(
-                "override one scalar input declared by the selected pack; "
-                "repeat for multiple inputs"
-            ),
-        )
-        p_run.add_argument(
-            "--provider",
-            choices=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER, RUNNER_PROVIDER),
-            required=verb == "run-session",
-            default=None,
-            help=(
-                "execution provider; required by run-session and never falls "
-                "back to another provider"
-            ),
-        )
-        if verb == "run":
-            p_run.add_argument(
-                "--signaling-server",
-                default="",
-                help=(
-                    "legacy compatibility only; new agents should pass a "
-                    "registry-supported --source or call resolve-source"
-                ),
-            )
-        p_run.add_argument(
-            "--session-dir",
-            default=None,
-            help="explicit session output directory (default: artifacts/sessions/<timestamp>)",
-        )
-        p_run.add_argument(
-            "--sessions-root",
-            default=DEFAULT_SESSIONS_ROOT,
-            help=f"root for default session dirs (default: {DEFAULT_SESSIONS_ROOT})",
-        )
-        p_run.add_argument(
-            "--runners-toml",
-            default=DEFAULT_RUNNERS_TOML,
-            help=f"capability config path (default: {DEFAULT_RUNNERS_TOML})",
-        )
-        _add_common(p_run)
-        p_run.set_defaults(func=cmd_run)
+    # run
+    p_run = sub.add_parser("run", help="execute a workflow or pack")
+    p_run.add_argument("pack", nargs="?", help="pack id or directory path")
+    p_run.add_argument(
+        "--workflow",
+        default=None,
+        help="portable Roboflow workflow JSON path (mutually exclusive with PACK)",
+    )
+    p_run.add_argument(
+        "--max-price-wei",
+        default=None,
+        metavar="POSITIVE_INTEGER",
+        help=(
+            "required exact command-wide native authorization budget for "
+            "gateway_sdk; enforced at every SDK signer tick"
+        ),
+    )
+    p_run.add_argument(
+        "--timeout-seconds",
+        default=None,
+        metavar="DECIMAL",
+        help="optional Livepeer operation timeout in (0, 3600] seconds (default: 5)",
+    )
+    p_run.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="KEY=JSON_VALUE",
+        help="workflow input override; repeat for multiple inputs",
+    )
+    p_run.add_argument(
+        "--provider",
+        choices=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
+        default=None,
+        help="Livepeer provider for workflows that contain Livepeer blocks",
+    )
+    _add_common(p_run)
+    p_run.set_defaults(func=cmd_run)
 
     # durable session reads
     p_status = sub.add_parser("status", help="read a durable session status")
@@ -3573,18 +3083,6 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="DECIMAL",
             help="optional command timeout in seconds (default 5; maximum 3600)",
         )
-        direct.add_argument("--catalog", default=None, help="optional LOC catalog JSON")
-        direct.add_argument(
-            "--offline",
-            action="store_true",
-            help="skip live LOC discovery and use only local capability bindings",
-        )
-        direct.add_argument(
-            "--runners-toml",
-            default=DEFAULT_RUNNERS_TOML,
-            help=f"capability config path (default: {DEFAULT_RUNNERS_TOML})",
-        )
-        _add_foundation_discovery_options(direct)
         if verb == "analyze":
             direct.add_argument("--prompt", default="", help="optional context prompt")
         _add_json(direct)

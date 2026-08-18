@@ -1,16 +1,17 @@
-"""Livepeer + Roboflow centric block architecture — the platform package.
+"""Livepeer + Roboflow workflow capability package.
 
-This package provides the Livepeer "Session Runtime Plane" and "Capability Compute Plane"
-that supervise Roboflow workflow graphs for live media sessions:
+This package provides Livepeer capability bindings for stock Roboflow workflow
+graphs:
 
 - ``livepeer_roboflow.schemas``       typed descriptor/event/artifact/search/pack contracts
-- ``livepeer_roboflow.capabilities``  capability discovery + binding (``runners.toml``)
-- ``livepeer_roboflow.session_runtime`` session lifecycle, timebase, events, artifacts, search, budget
+- ``livepeer_roboflow.capabilities``  capability discovery + provider binding
+- ``livepeer_roboflow.runtime``       shared Livepeer runtime and provider clients
+- ``livepeer_roboflow.workflow_executor`` stock Roboflow execution boundary
 - ``livepeer_roboflow.packs``         workflow-pack loading
-- ``livepeer_roboflow.templates``     graph templates + eject
+- ``livepeer_roboflow.goldens``       portable example workflow catalog
 - ``livepeer_roboflow.cli``           the ``livepeer-roboflow`` CLI (validate/doctor/run/eject/list)
 
-Product contract: ``input + workflow + session = events + artifacts + search``.
+Product contract: ``workflow + inputs [+ Livepeer runtime options] = Roboflow outputs``.
 """
 
 from __future__ import annotations

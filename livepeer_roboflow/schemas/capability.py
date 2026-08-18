@@ -1,7 +1,7 @@
 """Capability discovery/binding contracts.
 
-A ``CapabilityRef`` is what a pack *requires*; ``CapabilityMetadata`` is what a runner/broker
-*advertises*. See the spec "Capability Discovery And Binding".
+A ``CapabilityRef`` is what a pack requires; ``CapabilityMetadata`` is what a
+provider advertises. See the spec "Capability Discovery And Binding".
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class CapabilityFallback(BaseModel):
 
 
 class CapabilityMetadata(BaseModel):
-    """What a runner/broker advertises for a task."""
+    """What a provider advertises for a task."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -71,7 +71,7 @@ class CapabilityResult(BaseModel):
 
     capability: str
     offering: str
-    provider: Literal["endpoint", "gateway_sdk", "runner"]
+    provider: Literal["endpoint", "gateway_sdk"]
     status: str
     data: Dict[str, Any]
     events: List[Dict[str, Any]]

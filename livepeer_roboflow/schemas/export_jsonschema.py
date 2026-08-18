@@ -20,7 +20,6 @@ from .envelope import DescriptorEnvelope
 from .events import Event
 from .pack import PackManifest
 from .search import SearchDocument, SearchIndex
-from ..auto_clipper import ClipManifest, PublishManifest
 
 # (subdir, filename) -> model
 _MODELS: Dict[Tuple[str, str], Type[BaseModel]] = {
@@ -30,8 +29,6 @@ _MODELS: Dict[Tuple[str, str], Type[BaseModel]] = {
     ("descriptors", "frame_batch_descriptor.v1"): FrameBatchDescriptor,
     ("events", "event.v1"): Event,
     ("artifacts", "artifact_manifest.v1"): ArtifactManifest,
-    ("artifacts", "auto_clipper_manifest.v1"): ClipManifest,
-    ("artifacts", "publish_manifest.v1"): PublishManifest,
     ("search", "search_index.v1"): SearchIndex,
     ("search", "search_document.v1"): SearchDocument,
     ("capabilities", "capability_ref.v1"): CapabilityRef,

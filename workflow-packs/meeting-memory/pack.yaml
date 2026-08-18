@@ -1,10 +1,9 @@
 # Workflow pack manifest: meeting-memory
 #
-# The meeting-memory pack turns a live meeting A/V stream into durable events,
-# artifacts, and search over a bounded window. It is the first hardened pack in the
-# Livepeer + Roboflow centric block platform.
+# The meeting-memory pack runs a portable WorkflowImage graph with Livepeer
+# visual understanding.
 #
-# Product contract:  input + workflow + session = events + artifacts + search
+# Product contract:  workflow + inputs [+ Livepeer runtime options] = Roboflow outputs
 #
 # This manifest is the contract agents inspect before running or modifying the pack.
 # It MUST validate against livepeer_roboflow.schemas.PackManifest
@@ -13,36 +12,33 @@ pack_id: meeting-memory
 version: 0.1.0
 workflow: workflow.json
 description: >-
-  Portable meeting memory: resolve a media source through the runtime ingest registry,
-  feed video frames to an ordinary WorkflowImage graph, transcribe the matching PCM
-  branch on the same timebase (streaming in production or bounded EOF for explicit
-  finite-source T1 runner development), and produce durable events, artifacts, and search.
+  Portable meeting memory: feed an ordinary WorkflowImage graph through the
+  shared Livepeer vision capability and return visual context outputs.
 
 inputs:
-  source:
-    schema: livepeer.input.media_source.v1
+  image:
+    schema: roboflow.workflow_image.v1
     required: true
-    description: >-
-      File, device, HTTP/HLS, RTSP/RTMP, sidecar, or listener URI accepted by the
-      runtime source-adapter registry.
-  duration_seconds:
-    type: integer
-    default: 60
-    description: Seconds of the live meeting window to capture and analyze.
+    description: WorkflowImage value supplied to the Roboflow graph.
+  video_metadata:
+    schema: roboflow.workflow_video_metadata.v1
+    required: true
+    description: Source metadata object supplied to the Roboflow graph.
+  output_dir:
+    type: string
+    default: ""
+    description: Optional local output directory for block-produced artifacts.
 
 outputs:
-  events:
+  visual_result:
+    schema: livepeer.visual_result.v1
+  visual_events:
     schema: livepeer.event.v1
-  artifacts:
+  visual_artifacts:
     schema: livepeer.artifact_manifest.v1
-  search:
-    schema: livepeer.search_index.v1
 
 capabilities:
   required:
-    - task: audio.transcribe.stream
-      version: "^1.0"
-      transport: websocket
     - task: vision.screen_understanding
       version: "^1.0"
       transport: http
@@ -54,40 +50,9 @@ capabilities:
 
 runtime:
   bounded: true
-  default_duration_seconds: 60
-  max_duration_seconds: 3600
-  timebase: media
-  heartbeat_seconds: 5
-  retry_policy: standard-streaming
   budget:
     max_cost_usd: 2.00
-    max_gpu_seconds: 600
-
-artifacts:
-  retention_days: 30
-  default_sink: local
-  signed_urls: false
-  required:
-    - kind: transcript
-      result_field: transcript_events_jsonl_path
-      produced_by_step_id: runtime_audio_transcription
-      mime_type: application/x-ndjson
-      on_missing: fail
-    - kind: transcript_text
-      result_field: transcript_text_path
-      produced_by_step_id: runtime_audio_transcription
-      mime_type: text/plain
-      on_missing: fail
-    - kind: slides_manifest
-      result_field: slides_manifest_path
-      produced_by_step_id: screen_understanding
-      mime_type: application/json
-      on_missing: degrade
-    - kind: visual
-      result_field: visual_events_jsonl_path
-      produced_by_step_id: visual_events
-      mime_type: application/x-ndjson
-      on_missing: degrade
+    max_total_units: 1
 
 search:
   enabled: true
@@ -97,7 +62,6 @@ search:
 
 compatibility:
   roboflow_blocks: "^0.1"
-  livepeer_session_runtime: "^0.1"
 
 tests:
   golden_fixtures:

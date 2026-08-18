@@ -1,0 +1,303 @@
+"""Phase 7 deletion-sweep coverage for public runtime convergence."""
+
+from __future__ import annotations
+
+import ast
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Mapping, get_args
+
+import pytest
+
+from livepeer_roboflow import cli
+from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+from livepeer_roboflow.workflow_executor import WorkflowRunResult
+from roboflow_livepeer_blocks import load_blocks
+from roboflow_livepeer_blocks.image_blocks import LivepeerImageScreenUnderstandingV1
+from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
+from roboflow_livepeer_blocks.storyboard import LivepeerStoryboardContentGenerationV1
+from roboflow_livepeer_blocks.text_completion import LivepeerTextCompletionV1
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PUBLIC_FORBIDDEN_KEYS = {"testing_tier", "t2_eligible", "phase", "gate", "evidence"}
+PHASE0_CORE_RUNTIME_PROVIDER_NONBLANK_BASELINE = 18_245
+PHASE0_CORE_RUNTIME_PROVIDER_SURFACES = (
+    "livepeer_roboflow/runtime.py",
+    "livepeer_roboflow/workflow_executor.py",
+    "livepeer_roboflow/finite_workflow.py",
+    "livepeer_roboflow/cli.py",
+    "roboflow_livepeer_blocks/providers.py",
+    "roboflow_livepeer_blocks/client.py",
+    *tuple(
+        str(path.relative_to(ROOT))
+        for path in sorted((ROOT / "livepeer_roboflow" / "capabilities").glob("*.py"))
+    ),
+    *tuple(
+        str(path.relative_to(ROOT))
+        for path in sorted((ROOT / "livepeer_roboflow" / "session_runtime").glob("*.py"))
+    ),
+    *tuple(
+        str(path.relative_to(ROOT))
+        for path in sorted((ROOT / "livepeer_roboflow" / "auto_clipper").glob("*.py"))
+    ),
+)
+
+
+def _json_keys(document: Any) -> set[str]:
+    keys: set[str] = set()
+    if isinstance(document, Mapping):
+        keys.update(str(key) for key in document)
+        for value in document.values():
+            keys.update(_json_keys(value))
+    elif isinstance(document, list):
+        for value in document:
+            keys.update(_json_keys(value))
+    return keys
+
+
+def test_default_load_blocks_registers_only_task_capability_blocks() -> None:
+    assert tuple(load_blocks()) == (
+        LivepeerAudioTranscribeV1,
+        LivepeerImageScreenUnderstandingV1,
+        LivepeerStoryboardContentGenerationV1,
+        LivepeerTextCompletionV1,
+    )
+
+
+def test_runner_absent_from_public_provider_surface_and_help() -> None:
+    from livepeer_roboflow.capabilities import __all__ as capability_exports
+    from livepeer_roboflow.schemas.capability import CapabilityResult
+
+    assert "RUNNER_PROVIDER" not in capability_exports
+    assert "RunnerProvider" not in capability_exports
+    assert "runner" not in get_args(CapabilityResult.model_fields["provider"].annotation)
+    for schema in (ROOT / "schemas" / "capabilities").glob("*.json"):
+        assert '"runner"' not in schema.read_text(encoding="utf-8")
+
+    for args in (
+        (),
+        ("run", "--help"),
+        ("validate", "--help"),
+        ("doctor", "--help"),
+        ("capabilities", "--help"),
+        ("search", "--help"),
+        ("analyze", "--help"),
+        ("transcribe", "--help"),
+    ):
+        completed = subprocess.run(
+            [sys.executable, "-m", "livepeer_roboflow", *args],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        assert "runner" not in completed.stdout.lower()
+        assert "run-session" not in completed.stdout.lower()
+        assert "recorded-local" not in completed.stdout.lower()
+
+
+def test_core_run_modules_have_no_session_runtime_imports_or_pack_branches() -> None:
+    for relative in (
+        "livepeer_roboflow/cli.py",
+        "livepeer_roboflow/finite_workflow.py",
+        "livepeer_roboflow/runtime.py",
+        "livepeer_roboflow/workflow_executor.py",
+        "roboflow_livepeer_blocks/providers.py",
+        "roboflow_livepeer_blocks/client.py",
+        *tuple(
+            str(path.relative_to(ROOT))
+            for path in sorted((ROOT / "livepeer_roboflow" / "capabilities").glob("*.py"))
+        ),
+    ):
+        source = (ROOT / relative).read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=relative)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                assert "session_runtime" not in module
+                assert "auto_clipper" not in module
+                assert not module.endswith(".recipes")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert "session_runtime" not in alias.name
+                    assert "auto_clipper" not in alias.name
+                    assert not alias.name.endswith(".recipes")
+            if isinstance(node, ast.Compare):
+                assert "pack_id" not in ast.unparse(node)
+                assert "recipe" not in ast.unparse(node)
+
+
+def test_core_runtime_provider_loc_is_below_phase0_baseline() -> None:
+    """Criterion 6 uses one consistent nonblank-line counter.
+
+    The baseline is 18,245 nonblank lines measured at commit 0ac9707 for
+    livepeer_roboflow/{runtime,workflow_executor,finite_workflow,cli}.py,
+    livepeer_roboflow/capabilities/*.py,
+    livepeer_roboflow/session_runtime/*.py,
+    livepeer_roboflow/auto_clipper/*.py, and
+    roboflow_livepeer_blocks/{providers,client}.py.
+
+    session_runtime and auto_clipper are included because at Phase 0 they were
+    core runtime/provider surfaces: the pack SessionRuntime path and the
+    application runtime imported by the generic runtime/recipe machinery. Phase
+    7's deletion criterion is measured against those removed core surfaces as
+    well as the surviving runtime/provider modules.
+    """
+
+    total = 0
+    for relative in PHASE0_CORE_RUNTIME_PROVIDER_SURFACES:
+        path = ROOT / relative
+        total += sum(
+            1
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+    assert total < PHASE0_CORE_RUNTIME_PROVIDER_NONBLANK_BASELINE
+
+
+def test_auto_clipper_skill_is_not_shipped() -> None:
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert "skills/livepeer-auto-clipper" not in pyproject
+    assert not (ROOT / "skills" / "livepeer-auto-clipper" / "SKILL.md").exists()
+
+
+def test_pack_run_resolves_pack_to_workflow_executor(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def fake_run_workflow(
+        workflow: Mapping[str, Any],
+        *,
+        input_entries: tuple[str, ...],
+        provider: str | None,
+        max_price_wei: str | int | None,
+        timeout_seconds: str | int | None,
+    ) -> WorkflowRunResult:
+        calls.append(
+            {
+                "workflow": workflow,
+                "input_entries": input_entries,
+                "provider": provider,
+                "max_price_wei": max_price_wei,
+                "timeout_seconds": timeout_seconds,
+            }
+        )
+        return WorkflowRunResult(
+            workflow=workflow,
+            inputs={},
+            outputs=[{"visual_result": {"ok": True}}],
+            workflow_sha256="w" * 64,
+            inputs_sha256="i" * 64,
+            contains_livepeer_blocks=True,
+        )
+
+    monkeypatch.setattr(cli, "run_workflow", fake_run_workflow)
+    exit_code = cli.main(
+        [
+            "run",
+            "meeting-memory",
+            "--provider",
+            "endpoint",
+            "--input",
+            'image="/tmp/frame.png"',
+            "--input",
+            'video_metadata={"source":"fixture"}',
+            "--json",
+        ]
+    )
+
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["result"]["pack"] == "meeting-memory"
+    assert calls[0]["provider"] == "endpoint"
+    assert calls[0]["input_entries"] == (
+        'output_dir=""',
+        'image="/tmp/frame.png"',
+        'video_metadata={"source":"fixture"}',
+    )
+
+
+def test_public_cli_outputs_do_not_expose_retired_test_fields(tmp_path: Path) -> None:
+    native_workflow = tmp_path / "native.json"
+    native_workflow.write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "inputs": [
+                    {
+                        "type": "WorkflowParameter",
+                        "name": "seed",
+                        "default_value": "ok",
+                    }
+                ],
+                "steps": [
+                    {
+                        "type": "roboflow_core/expression@v1",
+                        "name": "native",
+                        "data": {},
+                        "switch": {
+                            "type": "CasesDefinition",
+                            "cases": [],
+                            "default": {
+                                "type": "StaticCaseResult",
+                                "value": "native-ok",
+                            },
+                        },
+                    }
+                ],
+                "outputs": [
+                    {
+                        "type": "JsonField",
+                        "name": "message",
+                        "selector": "$steps.native.output",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    for args in (
+        ("capabilities", "--offline", "--json"),
+        ("blocks", "--json"),
+        ("describe-block", "roboflow_livepeer_blocks/livepeer_text_completion@v1", "--json"),
+        ("list", "--json"),
+        ("version", "--json"),
+        ("validate", str(native_workflow), "--json"),
+        ("run", "--workflow", str(native_workflow), "--json"),
+    ):
+        completed = subprocess.run(
+            [sys.executable, "-m", "livepeer_roboflow", *args],
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+        payload = json.loads(completed.stdout)
+        assert _json_keys(payload).isdisjoint(PUBLIC_FORBIDDEN_KEYS)
+        if args[0] == "capabilities":
+            assert "runner" not in completed.stdout.lower()
+
+
+def test_image_runtime_rejects_legacy_source_session_fields() -> None:
+    class Runtime:
+        async def execute(self, *_args: Any, **_kwargs: Any) -> Mapping[str, Any]:
+            raise AssertionError("runtime provider work attempted")
+
+    block = LivepeerImageScreenUnderstandingV1(livepeer_runtime=Runtime())
+    for field, value in (
+        ("session_id", "sess_legacy"),
+        ("model_id", "legacy-model"),
+        ("vision_backend", "livepeer_remote"),
+        ("florence2_runner_url", "http://example.invalid"),
+    ):
+        with pytest.raises(FiniteWorkflowError) as exc_info:
+            block.run(image=object(), **{field: value})
+        assert exc_info.value.code == "workflow_legacy_image_field_forbidden"

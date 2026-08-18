@@ -82,7 +82,7 @@ def test_entrypoint_never_leaks_loaded_secret_on_local_validation_failure(
         constructions += 1
         raise AssertionError("provider construction must follow local validation")
 
-    monkeypatch.setattr(cli, "create_gateway_text_completion_adapter", forbidden)
+    monkeypatch.setattr(cli, "create_gateway_text_completion_adapter", forbidden, raising=False)
     rc = entrypoint.main(
         [
             "run",

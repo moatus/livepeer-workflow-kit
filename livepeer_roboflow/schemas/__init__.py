@@ -37,7 +37,6 @@ from .pack import (
     PackManifest,
     PackOutput,
     PackRuntime,
-    PackRuntimeRecipe,
     PackSearch,
     PackTests,
 )
@@ -51,8 +50,6 @@ SCHEMA_VERSIONS = {
     "frame_batch_descriptor": "livepeer.frame_batch_descriptor.v1",
     "event": "livepeer.event.v1",
     "artifact_manifest": "livepeer.artifact_manifest.v1",
-    "auto_clipper_manifest": "livepeer.auto_clipper_manifest.v1",
-    "publish_manifest": "livepeer.publish_manifest.v1",
     "search_index": "livepeer.search_index.v1",
     "search_document": "livepeer.search_document.v1",
 }
@@ -92,7 +89,6 @@ __all__ = [
     "PackOutput",
     "PackBudget",
     "PackRuntime",
-    "PackRuntimeRecipe",
     "PackArtifactRequirement",
     "PackArtifacts",
     "PackSearch",

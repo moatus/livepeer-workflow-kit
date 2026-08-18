@@ -563,68 +563,18 @@ def run_capability_adapter(
     capability_adapter: Any = None,
     provider: str = "endpoint",
 ) -> Dict[str, Any]:
-    """Execute a task block through the shared adapter while preserving output.
+    """Execute through an explicitly injected compatibility adapter.
 
-    Existing block implementations remain compatibility endpoint handlers.  The
-    task-named wrappers call this bridge, so their public Roboflow output is
-    unchanged while direct SDK calls and blocks share provider normalization.
-    ``capability_adapter`` is injectable for isolated block delegation tests and
-    custom product embeddings.
+    Phase 6/7 converged normal block execution on the single injected
+    ``LivepeerRuntime``.  This helper remains only for tests or embeddings that
+    intentionally pass a prebuilt adapter; it no longer constructs providers.
     """
 
-    from livepeer_roboflow.capabilities import (
-        CapabilityManifestEntry,
-        CapabilityRegistry,
-        ChatRankingCapabilityAdapter,
-        DetectionCapabilityAdapter,
-        EndpointProvider,
-        GatewaySDKProvider,
-        HandlerEndpointTransport,
-        SessionCapabilityAdapter,
-        StreamTranscriptionCapabilityAdapter,
-        TranscriptionCapabilityAdapter,
-        VisionCapabilityAdapter,
-    )
-
-    entry = CapabilityManifestEntry(
-        capability=capability,
-        offering=offering,
-        tasks=(task,),
-        providers=(provider,),
-        sources=("roboflow-block-compat",),
-        configured=True,
-        provider_availability={provider: True},
-    )
+    del legacy_handler
     if capability_adapter is None:
-        adapter_types = {
-            "transcribe": TranscriptionCapabilityAdapter,
-            "stream-transcribe": StreamTranscriptionCapabilityAdapter,
-            "vision": VisionCapabilityAdapter,
-            "detect": DetectionCapabilityAdapter,
-            "chat": ChatRankingCapabilityAdapter,
-            "session": SessionCapabilityAdapter,
-        }
-        adapter_type = adapter_types.get(task)
-        if adapter_type is None:
-            raise ValueError(f"unsupported shared capability task {task!r}")
-        if provider == "endpoint":
-            transport = HandlerEndpointTransport(
-                {
-                    operation: (
-                        lambda *, invocation, entry: legacy_handler(
-                            **dict(invocation.input)
-                        )
-                    )
-                }
-            )
-            provider_impl = EndpointProvider(transport)
-        elif provider == "gateway_sdk":
-            provider_impl = GatewaySDKProvider.from_env()
-        else:
-            raise ValueError(f"unsupported capability provider {provider!r}")
-        capability_adapter = adapter_type(
-            registry=CapabilityRegistry((entry,)),
-            providers={provider: provider_impl},
+        raise RuntimeError(
+            "direct block execution requires an injected LivepeerRuntime or "
+            "explicit test capability_adapter"
         )
     if hasattr(capability_adapter, "call"):
         result = capability_adapter.call(

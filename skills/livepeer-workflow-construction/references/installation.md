@@ -38,8 +38,7 @@ python3.12 -m livepeer_roboflow validate workflow.json \
 
 Place `LIVEPEER_GATEWAY_TOKEN` in `.env`. Both advertised entrypoints load the
 nearest project `.env` without overriding explicit environment values and
-without printing or persisting credential values. The current production
-canary is:
+without printing or persisting credential values. A production smoke command is:
 
 ```bash
 python3.12 -m livepeer_roboflow run --workflow workflow.json \
@@ -71,8 +70,8 @@ Run:
 ```
 
 The gateway doctor is local-only by default. Add `--network-discovery` only
-when one read-only SDK discovery request is intended. Doctor never selects a
-runner, sends an application request, or starts payment. An unsupported
+when one read-only SDK discovery request is intended. Doctor never sends an
+application request or starts payment. An unsupported
 interpreter or unavailable SDK reports `externally_blocked` prominently even
 when no gateway credential is configured.
 

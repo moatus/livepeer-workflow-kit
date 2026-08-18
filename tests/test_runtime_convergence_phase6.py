@@ -132,17 +132,11 @@ def test_phase6_structural_single_runtime_construction_location() -> None:
         for path in (ROOT / package).rglob("*.py")
         if "__pycache__" not in path.parts
     )
-    phase7_legacy_allowlist = {
-        "livepeer_roboflow/finite_workflow.py",
-        "livepeer_roboflow/capabilities/adapters.py",
-        "roboflow_livepeer_blocks/providers.py",
-    }
     forbidden_constructor_calls = {
         "EndpointProvider",
         "ExistingClientEndpointTransport",
         "GatewaySDKProvider.from_env",
         "HandlerEndpointTransport",
-        "RunnerProvider",
     }
     for path in package_paths:
         relative = str(path.relative_to(ROOT))
@@ -153,10 +147,7 @@ def test_phase6_structural_single_runtime_construction_location() -> None:
                     definitions.append((relative, node.name))
                 if node.name == "_direct_capability_client":
                     forbidden_calls.append((relative, node.lineno, node.name))
-            if (
-                relative not in phase7_legacy_allowlist
-                and isinstance(node, ast.Call)
-            ):
+            if isinstance(node, ast.Call):
                 name = _call_name(node.func)
                 if name in forbidden_constructor_calls:
                     forbidden_calls.append((relative, node.lineno, name))

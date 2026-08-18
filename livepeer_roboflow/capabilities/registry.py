@@ -837,14 +837,14 @@ class CapabilityRegistry:
 def build_capability_registry(
     *,
     loc_catalog: Optional[Mapping[str, Any]] = None,
-    runners_path: Union[str, Path] = DEFAULT_RUNNERS_TOML,
+    runners_path: Union[str, Path, None] = None,
     environ: Optional[Dict[str, str]] = None,
     endpoint_configured: Optional[bool] = None,
     gateway_configured: Optional[bool] = None,
     capability_manifests_path: Optional[Union[str, Path]] = None,
     include_block_metadata: bool = True,
 ) -> CapabilityRegistry:
-    """Merge network discovery, runner bindings, manifests, and block metadata."""
+    """Merge network discovery, optional local bindings, manifests, and block metadata."""
 
     env = dict(os.environ if environ is None else environ)
     if endpoint_configured is None:
@@ -864,8 +864,9 @@ def build_capability_registry(
                 gateway_configured=gateway_configured,
             ).entries
         )
-    broker = CapabilityBroker.from_toml(runners_path, environ=env)
-    entries.extend(CapabilityRegistry.from_broker(broker).entries)
+    if runners_path is not None:
+        broker = CapabilityBroker.from_toml(runners_path, environ=env)
+        entries.extend(CapabilityRegistry.from_broker(broker).entries)
     manifests_root = (
         Path(capability_manifests_path)
         if capability_manifests_path is not None

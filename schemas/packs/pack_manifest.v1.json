@@ -229,20 +229,8 @@
       "type": "object"
     },
     "PackCompatibility": {
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
-        "livepeer_session_runtime": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Livepeer Session Runtime"
-        },
         "roboflow_blocks": {
           "anyOf": [
             {
@@ -331,7 +319,7 @@
       "type": "object"
     },
     "PackRuntime": {
-      "additionalProperties": true,
+      "additionalProperties": false,
       "properties": {
         "bounded": {
           "default": true,
@@ -373,17 +361,6 @@
           "title": "Max Duration Seconds",
           "type": "integer"
         },
-        "recipe": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PackRuntimeRecipe"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "retry_policy": {
           "default": "standard-streaming",
           "title": "Retry Policy",
@@ -396,33 +373,6 @@
         }
       },
       "title": "PackRuntime",
-      "type": "object"
-    },
-    "PackRuntimeRecipe": {
-      "additionalProperties": false,
-      "description": "Registered whole-media recipe selected by a workflow pack.",
-      "properties": {
-        "name": {
-          "minLength": 1,
-          "title": "Name",
-          "type": "string"
-        },
-        "settings": {
-          "additionalProperties": true,
-          "title": "Settings",
-          "type": "object"
-        },
-        "version": {
-          "default": "v1",
-          "minLength": 1,
-          "title": "Version",
-          "type": "string"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "title": "PackRuntimeRecipe",
       "type": "object"
     },
     "PackSearch": {
