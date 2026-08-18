@@ -21,10 +21,17 @@ PLUGIN_SKILL_ROOT = (
     / "skills"
     / "livepeer-workflow-construction"
 )
+PLUGIN_SKILLS_ROOT = ROOT / "plugins" / "livepeer-agent-media" / "skills"
 PLUGIN_MANIFEST = (
     ROOT / "plugins" / "livepeer-agent-media" / ".codex-plugin" / "plugin.json"
 )
 FORBIDDEN_VOCABULARY = ("ledger", "signer", "tier", "gate", "milestone", "decision")
+RETIRED_SKILL_VOCABULARY = (
+    "--provider runner",
+    "run-session",
+    "testing_tier",
+    "t2_eligible",
+)
 PLUGIN_FORBIDDEN_PRODUCT_FRAMING = (
     "verified",
     "captioned",
@@ -88,8 +95,19 @@ def _skill_files() -> list[Path]:
     )
 
 
+def _skill_surface_files() -> list[Path]:
+    return sorted(
+        {
+            path
+            for root in (SKILL_ROOT, PLUGIN_SKILLS_ROOT)
+            for path in root.rglob("*")
+            if path.is_file() and path.suffix in {".md", ".yaml", ".yml"}
+        }
+    )
+
+
 def _text() -> str:
-    return "\n".join(path.read_text(encoding="utf-8") for path in _skill_files())
+    return "\n".join(path.read_text(encoding="utf-8") for path in _skill_surface_files())
 
 
 def _normal_loop(skill: str) -> str:
@@ -100,7 +118,7 @@ def _normal_loop(skill: str) -> str:
 
 def _product_command_names_from_examples() -> set[str]:
     names: set[str] = set()
-    for path in _skill_files():
+    for path in _skill_surface_files():
         text = path.read_text(encoding="utf-8")
         for block in re.findall(r"```bash\n(.*?)\n```", text, flags=re.DOTALL):
             for raw_line in block.splitlines():
@@ -134,6 +152,9 @@ def test_skill_and_references_use_phase8_vocabulary() -> None:
 
     for word in FORBIDDEN_VOCABULARY:
         assert re.search(rf"\b{re.escape(word)}\b", text) is None
+    for phrase in RETIRED_SKILL_VOCABULARY:
+        assert phrase not in text
+    assert re.search(r"\brunner\b", text) is None
 
     assert "hand-maintained block catalog" not in text
     assert "copied block list" in text

@@ -111,6 +111,10 @@ def test_packaged_skills_must_match_canonical_sources(tmp_path: Path) -> None:
         validate_packaged_skill_sources(plugin, canonical)
 
 
+def test_real_plugin_skills_match_canonical_sources() -> None:
+    validate_packaged_skill_sources(DEFAULT_PLUGIN)
+
+
 def _wheel_member(wheel: Path, canonical_relative: str) -> bytes:
     with zipfile.ZipFile(wheel) as archive:
         matches = [

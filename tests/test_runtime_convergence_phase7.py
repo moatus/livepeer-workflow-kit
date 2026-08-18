@@ -163,6 +163,14 @@ def test_auto_clipper_skill_is_not_shipped() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "skills/livepeer-auto-clipper" not in pyproject
     assert not (ROOT / "skills" / "livepeer-auto-clipper" / "SKILL.md").exists()
+    assert not (
+        ROOT
+        / "plugins"
+        / "livepeer-agent-media"
+        / "skills"
+        / "livepeer-auto-clipper"
+        / "SKILL.md"
+    ).exists()
 
 
 def test_pack_run_resolves_pack_to_workflow_executor(
