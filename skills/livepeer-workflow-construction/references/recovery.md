@@ -1,67 +1,57 @@
 # Product-Surface Recovery
 
-Recover through the installed product, not through repository internals.
+Recover through the installed CLI, not repository internals.
 
 ## First Response
 
-1. Capture exit code and the complete redacted JSON envelope.
-2. Confirm `schema_version`, `command`, `ok`, and `error`.
-3. Follow structured `error.actions` in order when safe.
-4. Use `doctor`, `status`, `events`, and `artifacts list` to identify the
-   failing layer.
-5. Retry only when the action changed relevant state and the operation remains
-   within budget.
+1. Capture the exit code and complete redacted JSON envelope.
+2. Confirm `schema_version`, `command`, `ok`, `result`, `error`, and
+   `error_code` when present.
+3. Use the scalar `error`, top-level `error_code`, and any command-specific
+   `result` or `suggested_fix` fields to choose the next step.
+4. Retry only after relevant state changes.
 
 ## By Layer
 
 ### CLI/bootstrap
 
 Use `references/installation.md`. If the plugin lacks both an installed Python
-package and a discoverable packaged wheel, report an incomplete plugin
-artifact.
+package and a discoverable packaged wheel, report an incomplete plugin bundle.
 
-### Source
+### Discovery
 
-Run global doctor and `resolve-source` again. Show installed adapter choices
-when no adapter matches. Follow binary/listener/publisher actions. Do not add a
-source block or construct internal playback URLs.
-
-### Provider
-
-Run configured capability search and doctor. Preserve missing-auth,
-no-offering, no-route, reservation, transport, and cleanup as distinct errors.
-Do not switch from `endpoint` to `gateway_sdk` or vice versa.
+Run `blocks --json` again, then `describe-block BLOCK_TYPE --json` for the
+selected discriminator. If the needed block is absent or non-executable, return
+that catalog fact instead of guessing a replacement.
 
 ### Authoring/validation
 
-Rebuild from a shipped resource, validate the materialized JSON, and report the
-JSON pointer/path supplied by the error. Do not import a builder from a source
-checkout or paste a legacy workflow.
+Rebuild from a shipped resource or validate the edited workflow path. Report
+the JSON pointer/path supplied by the error and keep provider setup out of
+static validation.
 
-### Session
+### Provider
 
-Use the session ID with status and tail events. Respect terminal states and
-budget cancellation. If a process was interrupted, inspect durable state before
-starting a replacement session.
+For endpoint failures, report the missing endpoint access named by the
+envelope or command result. For `gateway_sdk`, confirm configured Gateway SDK
+access and a positive `--max-price-wei` on the run command. Do not switch
+providers without an explicit user choice.
 
-### Artifacts/search
+### Source
 
-Use manifest-only list/get. Missing fail-required artifacts fail the run;
-missing degrade-allowed artifacts must be explicit. Reject checksum mismatch,
-path traversal, and unmanifested retrieval.
+If source normalization fails, run `resolve-source SOURCE --json` and follow
+the returned actions. Do not add source or capture blocks to bypass the error.
 
 ## Product Bug Report
 
-If CLI help, errors, events, and manifests do not expose a safe next action,
-stop. Record:
+If CLI help and structured errors do not expose a safe next action, stop and
+record:
 
 - user task
 - plugin and CLI version
 - exact command with secrets removed
-- exit code and redacted JSON/NDJSON
-- session ID, if any
+- exit code and redacted JSON
 - expected product-surface action
 - ambiguity or missing recovery data
 
-Do not inspect source code to rescue a blind evaluator. An evaluator that
-cannot recover using the packaged plugin has found a product bug.
+Do not inspect source code to rescue an installed-product workflow task.

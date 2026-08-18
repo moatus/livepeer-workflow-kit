@@ -1,62 +1,29 @@
-# Source Adapter Selection
+# Source Input Handling
 
-The runtime adapter registry—not workflow JSON—owns media sources.
+Read this only when a user supplies media whose path or URI must be checked or
+normalized before a workflow input or direct helper call.
 
-## Discover Before Choosing
+## Prefer Simple Sources
 
-Run:
+Use local files, `file://` URIs, HTTP(S), HLS, RTSP, or RTMP pull URLs when
+they are already available to the agent. Pass the resulting path or URI as a
+normal workflow input or direct helper argument.
+
+## Resolve When Needed
+
+When the source syntax needs product-owned normalization, run:
 
 ```bash
-livepeer-roboflow capabilities --json
-livepeer-roboflow doctor --json
 livepeer-roboflow resolve-source SOURCE --json
 ```
 
-Use the returned adapter IDs, tiers, requirements, and actions. Installed YAML
-adapter templates may extend the built-ins, so do not present a hardcoded
-two-choice wizard.
+Use the returned normalized source and structured actions. Do not invent
+internal playback URLs or move capture into a Roboflow block.
 
-## Common Built-ins
+## Live Capture
 
-- Tier 1 direct: readable file, numeric/video device, HTTP(S), HLS, RTSP, and
-  RTMP pull.
-- Tier 2 managed: screen, microphone, restricted command sidecar, and one-input
-  ffmpeg AV fanout.
-- Tier 3 listener: managed MediaMTX-backed `obs:`, `browser:`, or
-  `mediamtx:` source plans.
+Browser, screen, microphone, device, or listener setup may require host
+permissions or an external publisher. Ask for the specific external action
+reported by the command and use a bounded run once the source is ready.
 
-The registry may normalize the user source to a different video URI and may
-create an audio tap. Use the returned plan rather than deriving either value.
-The runtime owns process/listener cleanup.
-
-## Agent-Drivable Paths
-
-Prefer:
-
-1. File paths for recordings and repeatable tests.
-2. HTTP(S)/HLS/RTSP/RTMP pull for reachable network media.
-3. ffmpeg-published RTMP for automated live listener tests.
-4. Screen/microphone/device only when the host exposes the resource and doctor
-   passes.
-
-For an RTMP listener, start/lease it through `resolve-source`; then publish the
-fixture or source to the returned publish URI. Do not run a model container or
-invent a listener URL.
-
-## Browser Is T4
-
-Browser capture requires human browser permissions/UI and viable WebRTC
-networking. Label it T4 and ask for the human action exposed by the adapter's
-structured `actions`. Do not use browser capture in unattended validation and
-do not hardcode browser-specific signaling endpoints.
-
-## Failure Boundaries
-
-- no matching adapter: source syntax unsupported; show registry choices
-- preflight failure: follow the adapter's requirements/actions
-- listener startup failure: report binary/port failure; do not return predicted
-  endpoints as success
-- publisher absent: keep the session pending only within its bounded timeout
-- cleanup failure: preserve the session/event evidence
-
-Never move source capture into a Roboflow block to bypass an adapter error.
+Never start model containers for source handling.

@@ -1,80 +1,69 @@
 # Authoring Cookbook
 
-Build portable, source-agnostic Roboflow workflow JSON through installed
-resources and CLI verbs.
+Build portable Roboflow workflow JSON through installed resources and catalog
+schemas.
 
-## Start From a Product Resource
-
-List available packs/goldens, materialize one, and validate it:
+## Start From an Installed Resource
 
 ```bash
 livepeer-roboflow list --json
-livepeer-roboflow build RESOURCE --output workflow.json --json
+livepeer-roboflow build text-completion-single-block --output workflow.json --json
 livepeer-roboflow validate workflow.json --json
 ```
 
-Use `eject` when the selected pack explicitly supports editable export.
+Use the `workflow_path` returned by `build` when chaining commands in a
+script. Use `eject` when a selected pack explicitly supports editable export.
+
+## Author From Catalog Schemas
+
+1. Run `blocks --json` and choose canonical discriminators.
+2. Run `describe-block BLOCK_TYPE --json` for every block you place or edit.
+3. Declare workflow inputs as standard Roboflow `inputs[]`.
+4. Use selectors that match the selected blocks' declared output names.
+5. Validate the JSON before running it.
+
+Do not copy a block list into prompts or scripts. The installed catalog is the
+source of truth.
 
 ## Graph Boundary
 
-Use a standard workflow image input for video frames. Add only capability and
-post-processing blocks to the graph. Keep these outside the graph:
+Keep these outside workflow JSON:
 
-- file/URL/device/listener acquisition
-- audio capture and PCM consumption
-- source process lifecycle
-- provider reservation/payment lifecycle
-- session budgets, events, artifact manifest, and search index
+- provider choice and credentials
+- Livepeer runtime limits
+- local file acquisition and source process lifecycle
+- output file storage outside declared workflow outputs
 
-The supervised runtime connects those concerns to the portable graph.
+Native-only graphs should contain only stock or third-party Roboflow blocks.
+Mixed graphs may add Livepeer task blocks, but the same JSON should run with a
+different Livepeer provider without editing block inputs.
 
-## Patterns
+## Bounded Text Completion
 
-### Visual analysis
+The `text-completion-single-block` golden declares `prompt` as a
+`WorkflowParameter` and exposes `text`, `result`, `usage`, and `events`.
+Materialize it with `build`, validate the resulting path, then run it with a
+provider option only because the graph contains a Livepeer block.
 
-Use an image input, a task-named image-analysis block, and JSON outputs for
-normalized events/results. Supply provider and capability selection as runtime
-parameters.
+```bash
+livepeer-roboflow build text-completion-single-block --output workflow.json --json
+livepeer-roboflow validate workflow.json --json
+livepeer-roboflow run --workflow workflow.json --input prompt='"Reply with OK."' --provider endpoint --json
+```
 
-### Transcript plus visual events
+Keep `max_tokens` within the schema range returned by `describe-block`.
 
-Keep the same image-only graph for visual work. Request transcription in the
-pack/session contract; the runtime consumes the source's audio tap on the
-shared timebase. Join results through session events/search, not a nonexistent
-Roboflow audio kind.
+## Output Selection
 
-### Transcript only
+Workflow outputs should point to declared block outputs:
 
-For one recording, prefer `transcribe`. Use a workflow session when streaming,
-speaker/timeline events, durable artifacts, or budget supervision are required.
+```json
+{
+  "type": "JsonField",
+  "name": "text",
+  "selector": "$steps.completion.text"
+}
+```
 
-### Image only
-
-Prefer `analyze` for one image. Use a workflow when multiple image steps,
-branching, aggregation, or reusable portable JSON matter.
-
-### Bounded text completion
-
-Use the `text-completion-single-block` golden or
-`WorkflowBuilder.text_completion`. The graph declares `prompt` as an ordinary
-`WorkflowParameter` input and exposes `text`, `result`, `usage`, and `events`.
-Keep `max_tokens` within 1..16 and use one non-streaming operation. Execute
-with `run --workflow`; pass `--provider` to the command rather than adding
-provider implementation or lifecycle nodes to the graph.
-
-## Parameters and Outputs
-
-- Keep task inputs and output values parameterized.
-- Select capability/offering from `search`, not a remembered catalog.
-- Give every task-named wrapper block a unique `type` discriminator.
-- Declare required artifacts and whether absence fails or degrades the pack.
-- Route output directories through runtime inputs; never hardcode a repository
-  path.
-- Validate before every execution after editing JSON.
-
-## Shareability Test
-
-A portable visual workflow must run unmodified through a stock installed
-Roboflow `InferencePipeline` and the kit's workflow executor. If it requires a
-checkout import, custom source block, or audio kind, it is not a valid product
-workflow.
+After `run`, read `result.outputs`; do not infer success from a partial log or
+from a provider-specific nested field alone.

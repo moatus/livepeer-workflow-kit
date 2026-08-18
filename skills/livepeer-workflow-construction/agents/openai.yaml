@@ -1,4 +1,4 @@
 interface:
   display_name: "Livepeer Workflow Construction"
-  short_description: "Build and run auditable media workflows"
-  default_prompt: "Use $livepeer-workflow-construction to process this media through the installed JSON CLI and return verified artifacts."
+  short_description: "Build, validate, and run Roboflow workflows"
+  default_prompt: "Use $livepeer-workflow-construction to discover installed blocks, build or author workflow JSON, validate it, run it through the installed JSON CLI, and return result.outputs."

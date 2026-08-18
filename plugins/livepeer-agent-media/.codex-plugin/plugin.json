@@ -1,7 +1,7 @@
 {
   "name": "livepeer-agent-media",
   "version": "0.3.0",
-  "description": "Construct durable Livepeer media workflows and turn recordings into verified captioned vertical clips through an agent-grade JSON CLI.",
+  "description": "Discover installed Roboflow blocks, build and validate portable workflows, run them through the Livepeer JSON CLI, and read result.outputs.",
   "author": {
     "name": "Livepeer"
   },
@@ -15,19 +15,21 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Livepeer Agent Media",
-    "shortDescription": "Build and run auditable media workflows.",
-    "longDescription": "Discover Livepeer capabilities and source adapters, author portable Roboflow workflows, run supervised media sessions, and retrieve events and verified artifacts.",
+    "shortDescription": "Build, validate, and run Roboflow workflows.",
+    "longDescription": "Discover installed Roboflow and Livepeer blocks, author or build portable workflow JSON, validate it statically, run it through the installed JSON CLI, and read normal workflow outputs.",
     "developerName": "Livepeer",
     "category": "Productivity",
     "capabilities": [
-      "Media workflows",
+      "Roboflow workflows",
+      "Block discovery",
+      "Workflow validation",
       "JSON CLI",
-      "Session artifacts"
+      "Workflow outputs"
     ],
     "defaultPrompt": [
-      "Transcribe this recording and return verified artifacts.",
-      "Build a media workflow for this source.",
-      "Analyze this image with a Livepeer capability."
+      "Discover installed blocks and build a workflow for this task.",
+      "Validate this Roboflow workflow and explain any failure.",
+      "Run this workflow through the JSON CLI and return result.outputs."
     ]
   }
 }
