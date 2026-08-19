@@ -52,7 +52,9 @@ class LivepeerGatewayCallManifest(WorkflowBlockManifest):
             "long_description": (
                 "Calls a caller-selected Gateway app with a JSON object payload through "
                 "the shared LivepeerRuntime. The caller owns payload correctness; "
-                "catalog interface profiles, when present, describe app-specific shapes."
+                "catalog interface profiles, when present, describe app-specific shapes. "
+                "Phase 1 accepts application/json requests only and caps the canonical "
+                "JSON payload at 1 MB."
             ),
             "license": "Apache-2.0",
             "block_type": "model",
@@ -84,11 +86,17 @@ class LivepeerGatewayCallManifest(WorkflowBlockManifest):
         description="Advertised Livepeer Gateway application id to call."
     )
     payload: Union[Selector(kind=[DICTIONARY_KIND]), Dict[str, Any]] = Field(
-        description="JSON object passed through to the Gateway application."
+        description=(
+            "JSON object passed through to the Gateway application; canonical "
+            "encoded payload is capped at 1 MB."
+        )
     )
     content_type: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
-        description="Optional request content type; defaults to application/json.",
+        description=(
+            "Optional request content type; defaults to application/json. "
+            "Phase 1 rejects other request content types."
+        ),
     )
     timeout_seconds: Union[
         Selector(kind=[FLOAT_KIND, INTEGER_KIND]), float, int, None

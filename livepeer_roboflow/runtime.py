@@ -1070,7 +1070,11 @@ class _GatewaySDKGatewayCallClient:
         content_type: str,
         timeout_seconds: float,
     ) -> Mapping[str, Any]:
-        del content_type
+        if str(content_type).lower() != "application/json":
+            raise FiniteWorkflowError(
+                "gateway_content_type_unsupported",
+                "generic gateway call only supports application/json request payloads",
+            )
         if not gateway_configuration_fields_present(self._environ):
             raise FiniteWorkflowError(
                 "provider_credentials_missing",
@@ -1084,7 +1088,7 @@ class _GatewaySDKGatewayCallClient:
                 "gateway_sdk execution requires installed livepeer_gateway",
             )
         try:
-            config = GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
+            config = self._gateway_config()
             return await _gateway_call_runner_response(
                 sdk=self._sdk,
                 config=config,
@@ -1101,6 +1105,16 @@ class _GatewaySDKGatewayCallClient:
                 payment_authorizer=self._payment_authorizer,
             ) from exc
 
+    def _gateway_config(self) -> GatewaySDKConfig:
+        try:
+            return GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            raise FiniteWorkflowError(
+                str(code or "provider_credentials_missing"),
+                "gateway_sdk configuration is invalid or incomplete",
+            ) from exc
+
 
 async def _gateway_call_runner_json(
     *,
@@ -1112,7 +1126,7 @@ async def _gateway_call_runner_json(
     limits: RunLimits,
     payment_authorizer: Callable[[Any], Any],
 ) -> Mapping[str, Any]:
-    response = await _gateway_call_runner_response(
+    return await _gateway_call_runner(
         sdk=sdk,
         config=config,
         application=application,
@@ -1120,13 +1134,7 @@ async def _gateway_call_runner_json(
         timeout_seconds=timeout_seconds,
         limits=limits,
         payment_authorizer=payment_authorizer,
-    )
-    data = response.get("data")
-    if isinstance(data, Mapping):
-        return dict(data)
-    raise FiniteWorkflowError(
-        "provider_malformed_result",
-        "gateway SDK returned a non-object JSON response",
+        decode_result=_gateway_result_body,
     )
 
 
@@ -1139,6 +1147,29 @@ async def _gateway_call_runner_response(
     timeout_seconds: float,
     limits: RunLimits,
     payment_authorizer: Callable[[Any], Any],
+) -> Mapping[str, Any]:
+    return await _gateway_call_runner(
+        sdk=sdk,
+        config=config,
+        application=application,
+        payload=payload,
+        timeout_seconds=timeout_seconds,
+        limits=limits,
+        payment_authorizer=payment_authorizer,
+        decode_result=_gateway_result_payload,
+    )
+
+
+async def _gateway_call_runner(
+    *,
+    sdk: Any,
+    config: GatewaySDKConfig,
+    application: str,
+    payload: Mapping[str, Any],
+    timeout_seconds: float,
+    limits: RunLimits,
+    payment_authorizer: Callable[[Any], Any],
+    decode_result: Callable[[Any], Mapping[str, Any]],
 ) -> Mapping[str, Any]:
     limits.raise_if_inactive()
     selector_kwargs: dict[str, Any] = {
@@ -1191,7 +1222,7 @@ async def _gateway_call_runner_response(
                 sdk.call_runner(**call_kwargs),
                 timeout=remaining,
             )
-            return _gateway_result_payload(result)
+            return decode_result(result)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1218,13 +1249,14 @@ async def _gateway_call_runner_response(
 
 
 def _gateway_result_body(result: Any) -> Mapping[str, Any]:
-    payload = _gateway_result_payload(result)
-    data = payload.get("data")
+    data = getattr(result, "data", None)
     if isinstance(data, Mapping):
         return dict(data)
+    if isinstance(result, Mapping):
+        return dict(result)
     raise FiniteWorkflowError(
         "provider_malformed_result",
-        "gateway SDK returned a non-object JSON response",
+        "gateway SDK returned a non-object response",
     )
 
 
@@ -1903,6 +1935,7 @@ _DRIVER_METADATA_ALLOWLIST = frozenset(
     {
         "application",
         "actual_units",
+        "content_encoding",
         "driver_id",
         "job_ids",
         "operation_count",

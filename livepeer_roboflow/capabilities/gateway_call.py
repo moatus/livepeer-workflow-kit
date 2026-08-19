@@ -67,7 +67,7 @@ class GenericGatewayCallDriver:
                 "gateway_payload_too_large",
                 "generic gateway call payload exceeds the offline safety bound",
             )
-        content_type = _content_type(
+        content_type = _json_request_content_type(
             inputs.get("content_type", GATEWAY_CALL_DEFAULT_CONTENT_TYPE)
         )
         timeout_seconds = _timeout_seconds(inputs.get("timeout_seconds"), deadline)
@@ -109,12 +109,13 @@ class GenericGatewayCallDriver:
         parsed = raw.get("data")
         raw_content = raw.get("content")
         if isinstance(parsed, Mapping):
-            data = _json_object(parsed)
+            data = _json_response_object(parsed)
             content = ""
             response_bytes = _canonical_payload_bytes(data)
+            content_encoding = None
         else:
             data = {}
-            content, response_bytes = _decode_content(raw_content)
+            content, response_bytes, content_encoding = _decode_content(raw_content)
         metadata: dict[str, Any] = {
             "driver_id": self.driver_id,
             "application": prepared.app,
@@ -128,6 +129,8 @@ class GenericGatewayCallDriver:
             "response_sha256": hashlib.sha256(response_bytes).hexdigest(),
             "operation_count": 1,
         }
+        if content_encoding is not None:
+            metadata["content_encoding"] = content_encoding
         return {
             "status": "completed",
             "data": {
@@ -195,15 +198,31 @@ def _non_empty_string(
     return stripped
 
 
-def _content_type(value: Any) -> str:
+def _json_request_content_type(value: Any) -> str:
     if value is None:
         return GATEWAY_CALL_DEFAULT_CONTENT_TYPE
-    return _non_empty_string(
+    content_type = _non_empty_string(
         value,
         field="content_type",
         code="gateway_content_type_invalid",
         max_length=128,
     )
+    if content_type.lower() != GATEWAY_CALL_DEFAULT_CONTENT_TYPE:
+        raise GatewayCallProtocolError(
+            "gateway_content_type_unsupported",
+            "generic gateway call only supports application/json request payloads",
+        )
+    return GATEWAY_CALL_DEFAULT_CONTENT_TYPE
+
+
+def _json_response_object(value: Any) -> dict[str, Any]:
+    try:
+        return _json_object(value)
+    except GatewayCallProtocolError as exc:
+        raise GatewayCallProtocolError(
+            "gateway_response_malformed",
+            "generic gateway call returned a non-JSON-encodable response object",
+        ) from exc
 
 
 def _timeout_seconds(value: Any, deadline: float) -> float:
@@ -236,17 +255,17 @@ def _response_content_type(raw: Mapping[str, Any]) -> str:
     return "application/octet-stream"
 
 
-def _decode_content(value: Any) -> tuple[str, bytes]:
+def _decode_content(value: Any) -> tuple[str, bytes, str | None]:
     if value is None:
-        return "", b""
+        return "", b"", None
     if isinstance(value, str):
         encoded = value.encode("utf-8")
-        return value, encoded
+        return value, encoded, "utf-8"
     if isinstance(value, bytes):
         try:
-            return value.decode("utf-8"), value
+            return value.decode("utf-8"), value, "utf-8"
         except UnicodeDecodeError:
-            return base64.b64encode(value).decode("ascii"), value
+            return base64.b64encode(value).decode("ascii"), value, "base64"
     raise GatewayCallProtocolError(
         "gateway_response_malformed",
         "generic gateway call non-JSON response must be bytes or text",

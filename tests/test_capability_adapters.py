@@ -490,12 +490,12 @@ def test_recorded_real_loc_catalog_merges_with_all_local_bindings_and_provenance
     )
     manifest = registry.to_manifest()
 
-    assert len(registry.entries) == 22
+    assert len(registry.entries) == 23
     assert manifest["source_counts"] == {
         "loc": 16,
         "runners.toml": 4,
         "local_manifest": 2,
-        "roboflow_blocks": 1,
+        "roboflow_blocks": 2,
     }
     assert manifest["merge_policy"]["metadata_conflicts"] == "later_source_wins"
     assert all(entry.sources for entry in registry.entries)

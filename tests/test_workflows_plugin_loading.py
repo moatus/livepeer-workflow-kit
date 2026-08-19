@@ -14,6 +14,7 @@ def test_workflows_plugins_can_load_livepeer_block(monkeypatch):
 
     assert [block.__name__ for block in blocks] == [
         "LivepeerAudioTranscribeV1",
+        "LivepeerGatewayCallV1",
         "LivepeerImageScreenUnderstandingV1",
         "LivepeerLocalMediaTrimV1",
         "LivepeerTextCompletionV1",
@@ -52,11 +53,12 @@ def test_reference_loader_can_discover_plugin(monkeypatch):
         blocks = load_blocks_from_plugin("roboflow_livepeer_blocks")
         initializers = load_initializers_from_plugin("roboflow_livepeer_blocks")
 
-        assert len(blocks) == 4
+        assert len(blocks) == 5
         assert blocks[0].block_class.__name__ == "LivepeerAudioTranscribeV1"
-        assert blocks[1].block_class.__name__ == "LivepeerImageScreenUnderstandingV1"
-        assert blocks[2].block_class.__name__ == "LivepeerLocalMediaTrimV1"
-        assert blocks[3].block_class.__name__ == "LivepeerTextCompletionV1"
+        assert blocks[1].block_class.__name__ == "LivepeerGatewayCallV1"
+        assert blocks[2].block_class.__name__ == "LivepeerImageScreenUnderstandingV1"
+        assert blocks[3].block_class.__name__ == "LivepeerLocalMediaTrimV1"
+        assert blocks[4].block_class.__name__ == "LivepeerTextCompletionV1"
         assert any(key.endswith(".api_key") for key in initializers.keys())
         assert any(key.endswith(".base_url") for key in initializers.keys())
         assert not any(key.endswith(".runner_url") for key in initializers.keys())
