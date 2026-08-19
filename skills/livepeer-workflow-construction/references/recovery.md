@@ -34,8 +34,8 @@ static validation.
 
 For endpoint failures, report the missing endpoint access named by the
 envelope or command result. For `gateway_sdk`, confirm configured Gateway SDK
-access and a positive `--max-price-wei` on the run command. Do not switch
-providers without an explicit user choice.
+access; if the user requested `--max-price-wei`, the installed SDK must support
+spend controls. Do not switch providers without an explicit user choice.
 
 ### Source
 

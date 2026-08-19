@@ -653,7 +653,6 @@ def test_missing_credentials_use_same_safe_code_on_both_providers(
         workflow_executor.run_workflow(
             _audio_workflow(str(audio_file)),
             provider=provider,
-            max_price_wei=10 if provider == "gateway_sdk" else None,
             timeout_seconds=30,
         )
 
@@ -671,7 +670,6 @@ def test_malformed_domain_result_uses_same_safe_code_on_both_providers(
         workflow_executor.run_workflow(
             _text_workflow(),
             provider=provider,
-            max_price_wei=10 if provider == "gateway_sdk" else None,
             timeout_seconds=30,
         )
 

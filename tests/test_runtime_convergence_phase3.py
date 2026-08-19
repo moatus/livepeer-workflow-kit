@@ -154,7 +154,7 @@ def test_transcription_and_text_blocks_share_runtime_and_run_limits(
     text_client = AuthorizingTextClient(limits)
     audio_client = AuthorizingAudioClient(limits)
     runtime = LivepeerRuntime(
-        provider="gateway_sdk",
+        provider="endpoint",
         limits=limits,
         text_client=text_client,
         audio_transcription_client=audio_client,
@@ -171,8 +171,7 @@ def test_transcription_and_text_blocks_share_runtime_and_run_limits(
 
     result = workflow_executor.run_workflow(
         _mixed_audio_text_workflow(str(audio_file)),
-        provider="gateway_sdk",
-        max_price_wei=10,
+        provider="endpoint",
         timeout_seconds=30,
     )
 

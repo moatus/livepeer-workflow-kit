@@ -467,7 +467,7 @@ def test_gateway_sdk_spend_controls_are_feature_detected_by_signature() -> None:
     assert "start_scope(max_price, payment_authorizer)" in stock.missing_capabilities
 
 
-def test_gateway_catalog_executability_tracks_detected_spend_controls(
+def test_gateway_catalog_executability_is_decoupled_from_spend_controls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(runtime_module, "load_gateway_sdk", lambda: BranchSpendSDK())
@@ -488,12 +488,10 @@ def test_gateway_catalog_executability_tracks_detected_spend_controls(
 
     monkeypatch.setattr(runtime_module, "load_gateway_sdk", lambda: StockSDK())
     stock = describe_installed_block(LIVEPEER_TEXT)
-    assert stock["livepeer"]["executability"]["gateway_sdk"]["executable"] is False
-    assert (
-        stock["livepeer"]["executability"]["gateway_sdk"]["reason"]
-        == "sdk_spend_controls_unavailable"
-    )
-    assert "call_runner" in stock["livepeer"]["executability"]["gateway_sdk"]["message"]
+    assert stock["livepeer"]["executability"]["gateway_sdk"] == {
+        "executable": True,
+        "reason": "provider_binding_available",
+    }
 
 
 def test_detection_on_text_workflow_uses_one_authorizer_and_refuses_before_signer(
@@ -715,7 +713,7 @@ def test_detection_on_session_closes_once_after_metered_refusal(
     assert sdk.reserve_session_calls[0]["max_price"] == 10
 
 
-def test_detection_off_keeps_gateway_runtime_fail_closed_without_sdk_calls(
+def test_detection_off_keeps_requested_ceiling_fail_closed_without_sdk_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sdk = StockSDK()

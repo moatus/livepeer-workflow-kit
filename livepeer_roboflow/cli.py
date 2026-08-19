@@ -1663,7 +1663,8 @@ def _cmd_run_workflow(args: argparse.Namespace) -> int:
         if getattr(args, "max_cost_usd", None) is not None:
             raise FiniteWorkflowError(
                 "gateway_usd_ceiling_unsupported",
-                "gateway_sdk requires the enforceable --max-price-wei native budget",
+                "gateway_sdk accepts --max-price-wei for native spend ceilings; "
+                "--max-cost-usd is unsupported",
             )
     result = run_workflow(
         workflow,
@@ -2938,8 +2939,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="POSITIVE_INTEGER",
         help=(
-            "required exact command-wide native authorization budget for "
-            "gateway_sdk; enforced at every SDK signer tick"
+            "optional exact command-wide native spend ceiling for gateway_sdk; "
+            "enforced when SDK spend controls are available"
         ),
     )
     p_run.add_argument(
@@ -3037,8 +3038,7 @@ def build_parser() -> argparse.ArgumentParser:
             default=None,
             metavar="INTEGER",
             help=(
-                "required gateway_sdk command-wide cumulative native "
-                "authorization budget"
+                "optional gateway_sdk command-wide cumulative native spend ceiling"
             ),
         )
         direct.add_argument(

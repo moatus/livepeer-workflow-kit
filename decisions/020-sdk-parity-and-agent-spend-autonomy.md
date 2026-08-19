@@ -1,5 +1,8 @@
 # Decision 020 — SDK Parity And Agent Spend Autonomy
 
+Amended by Decision 023: `--max-price-wei` is an optional Gateway spend
+ceiling, not a prerequisite; absence means unlimited SDK execution.
+
 ## Context
 
 The M5 canary accumulated kit-owned route identities, observations, freshness

@@ -187,7 +187,7 @@ def test_default_timeout_starts_after_stock_engine_initialization(
     ]
 
 
-def test_gateway_sdk_without_max_price_fails_before_graph_execution(
+def test_gateway_sdk_without_max_price_runs_unlimited(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -195,18 +195,15 @@ def test_gateway_sdk_without_max_price_fails_before_graph_execution(
     workflow = tmp_path / "mixed.json"
     workflow.write_text(json.dumps(_mixed_workflow()), encoding="utf-8")
 
-    def forbidden_stock_engine(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("graph execution must not start without max_price_wei")
-
-    monkeypatch.setattr(workflow_executor, "_stock_engine", forbidden_stock_engine)
+    monkeypatch.setattr(runtime_module, "_GatewaySDKTextClient", EchoTextClient)
     rc = cli.main(
         ["run", "--workflow", str(workflow), "--provider", "gateway_sdk", "--json"]
     )
     payload = json.loads(capsys.readouterr().out)
 
-    assert rc == 1
-    assert payload["error_code"] == "gateway_max_price_required"
-    assert payload["ok"] is False
+    assert rc == 0
+    assert payload["ok"] is True
+    assert payload["provider"] == "gateway_sdk"
 
 
 def test_two_blocks_share_one_run_limits_and_reject_second_over_budget() -> None:
@@ -317,7 +314,7 @@ def test_concurrent_runtime_executions_share_one_run_limits() -> None:
         max_price_wei=10,
     )
     runtime = LivepeerRuntime(
-        provider="gateway_sdk",
+        provider="endpoint",
         limits=limits,
         text_client=AuthorizingClient(limits, 7),
     )
@@ -424,10 +421,10 @@ def test_mixed_workflow_json_is_provider_neutral_and_rerunnable(
 
     monkeypatch.setattr(runtime_module, "_GatewaySDKTextClient", client_factory)
     first = workflow_executor.run_workflow(
-        workflow, provider="gateway_sdk", max_price_wei=10, timeout_seconds=60
+        workflow, provider="gateway_sdk", timeout_seconds=60
     )
     second = workflow_executor.run_workflow(
-        workflow, provider="gateway_sdk", max_price_wei=100, timeout_seconds=61
+        workflow, provider="gateway_sdk", timeout_seconds=61
     )
 
     assert list(first.outputs) == list(second.outputs)

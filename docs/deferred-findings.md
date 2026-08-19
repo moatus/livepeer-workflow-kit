@@ -19,13 +19,12 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 - [Runtime convergence Phase 10 fixer, 2026-08-18] Low — Phase 10 review
   cleanup left naming and spend-control vocabulary polish for scheduled work:
   Gateway audio/image class names still include `Unavailable` after text/audio
-  became executable under detected SDK hooks, `exact_spend_ceiling` remains a
+  became executable, `exact_spend_ceiling` remains a
   compatibility argument on the test persistent client, throwaway `RunLimits`
   fallbacks remain in default Gateway clients constructed without run limits,
   fake signer I/O counters model stricter behavior than the real SDK exposes,
-  detection-off wording still describes missing spend controls as SDK
-  unavailability, and legacy native budget/spend-control terminology still
-  coexists across older adapter surfaces.
+  and legacy native budget/spend-control terminology still coexists across
+  older adapter surfaces.
 - [Runtime convergence Phase 8 fixer, 2026-08-18] Informational — non-Phase8
   vocabulary remains in general CLI/help surfaces outside the rewritten skill:
   top-level help still advertises `status`, `events`, and `artifacts`; `run
@@ -42,11 +41,6 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   these defaults centralized in the one runtime factory. Move them into
   installed driver/application binding declarations when that binding surface
   is split from construction.
-- [Runtime convergence Phase 10, 2026-08-18] Compatibility debt — Gateway SDK
-  shared-runtime execution now uses upstream SDK spend controls when detected.
-  Older stock 1.0 SDK installations still fail closed with
-  `sdk_spend_controls_unavailable` until they expose `max_price` and
-  `payment_authorizer` on the required public SDK call surfaces.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
   endpoint transports now pass the runtime deadline as bounded request
   timeouts to open, broker, and settle calls, but the LOC clients are
@@ -107,6 +101,12 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   Restore `.gitignore` when the dirty tree is next reconciled.
 
 ## Resolved
+
+- [Runtime convergence Phase 11, 2026-08-19] Fixed Phase 10 compatibility debt:
+  stock `livepeer-gateway` 1.0 Gateway text/audio execution no longer depends
+  on spend-control hooks when no ceiling is requested; requested ceilings still
+  fail closed with `sdk_spend_controls_unavailable` if the installed SDK cannot
+  enforce them.
 
 - [Runtime convergence Phase 7 deletion sweep, 2026-08-18, commit
   `0d896d8`] Fixed —

@@ -66,10 +66,9 @@ inspect a source checkout to finish a user task.
    present, and any command-specific `result` or `suggested_fix` fields.
 
 For Livepeer blocks, run with `--provider endpoint` when endpoint API access
-is already configured; run with `--provider gateway_sdk` only when Gateway SDK
-access is configured and include `--max-price-wei POSITIVE_INTEGER` as the
-command-wide native authorization maximum. Use `--timeout-seconds DECIMAL` to
-bound Livepeer provider work.
+is configured; run with `--provider gateway_sdk` when Gateway SDK access is
+configured, optionally adding `--max-price-wei POSITIVE_INTEGER` to hard-cap
+spend. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
 
 ## Authoring Notes
 

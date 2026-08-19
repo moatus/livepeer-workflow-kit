@@ -19,15 +19,16 @@ the provider choice.
 
 ## Access
 
-`endpoint` uses configured endpoint API access, for example
+`endpoint` needs configured endpoint API access, for example
 `LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY` and optionally
 `LIVEPEER_OPEN_CLEARINGHOUSE_URL`.
 
 `gateway_sdk` uses configured Gateway SDK access, for example
-`LIVEPEER_GATEWAY_TOKEN`, and every run must include a positive
-`--max-price-wei` command-wide native authorization maximum:
+`LIVEPEER_GATEWAY_TOKEN`, and optionally accepts `--max-price-wei` to hard-cap
+spend:
 
 ```bash
+livepeer-roboflow run --workflow workflow.json --provider gateway_sdk --timeout-seconds 5 --json
 livepeer-roboflow run --workflow workflow.json --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --timeout-seconds 5 --json
 ```
 

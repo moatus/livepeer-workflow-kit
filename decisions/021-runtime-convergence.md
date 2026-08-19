@@ -1,5 +1,8 @@
 # Decision 021 — Runtime Convergence
 
+Amended by Decision 023: `--max-price-wei` is an optional Gateway spend
+ceiling, not a prerequisite; absence means unlimited SDK execution.
+
 ## Context
 
 The kit drifted from "Livepeer capabilities as normal Roboflow blocks" into a

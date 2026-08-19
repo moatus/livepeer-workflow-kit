@@ -282,9 +282,10 @@ Drivers must not:
 
 ### 5.4 `RunLimits`: a wallet and a clock
 
-Gateway execution needs one command-wide payment ceiling. Without shared state,
-N Gateway-backed blocks could each authorize the full caller-declared amount.
-This is the only reason for a cross-block run object.
+Gateway execution may use one command-wide payment ceiling. Without shared
+state, N Gateway-backed blocks with a requested ceiling could each authorize
+the full caller-declared amount. This is the only reason for a cross-block run
+object.
 
 ```python
 @dataclass
@@ -299,7 +300,7 @@ Its inventory is closed. `RunLimits` may contain only:
 
 - one absolute deadline;
 - cancellation state;
-- the optional Gateway-native maximum authorization;
+- the optional Gateway-native maximum authorization; `None` means unlimited;
 - the cumulative authorization counter and synchronization needed to update it.
 
 It must never contain:
@@ -313,8 +314,9 @@ It must never contain:
 
 A change outside the closed inventory requires an explicit amendment to this
 specification. Do not generalize this into a cross-provider cost framework.
-For endpoint execution, `max_price_wei` is absent and only the deadline and
-cancellation behavior apply.
+For endpoint execution, `max_price_wei` is absent. For Gateway execution,
+absence means unlimited SDK execution; account allowance and the run timeout
+are outer backstops.
 
 ### 5.5 `LivepeerRuntime`
 
@@ -353,8 +355,9 @@ The runtime factory enforces provider configuration before Roboflow starts
 provider work:
 
 - `provider` is not required when the graph contains no Livepeer blocks;
-- `provider=gateway_sdk` requires a caller-declared positive integer
-  `max_price_wei`; absence never means unlimited spend;
+- `provider=gateway_sdk` accepts an optional caller-declared positive integer
+  `max_price_wei`; when present it is enforced exactly, and absence means
+  unlimited SDK execution;
 - `provider=endpoint` has no Gateway authorization maximum;
 - provider credentials and runtime options are never workflow inputs.
 
@@ -415,9 +418,10 @@ never imported from network catalog data.
    through stock Roboflow and returns its normal outputs. Steps 4 through 14 do
    not occur.
 4. If the graph contains Livepeer blocks, the caller selects one Livepeer
-   provider and declares timeout/payment options.
+   provider and may declare timeout/payment options.
 5. The runtime factory validates the provider options. Gateway SDK execution
-   fails closed before graph execution when `max_price_wei` is absent.
+   fails closed before provider work only when a requested `max_price_wei`
+   cannot be enforced by the installed SDK.
 6. The factory creates one RunLimits and one LivepeerRuntime.
 7. The host injects that runtime through documented stock Roboflow
    initialization parameters.
@@ -601,8 +605,8 @@ Scope:
 - Inject the runtime through documented stock Roboflow initialization
   parameters only when the graph contains Livepeer blocks; inject once,
   close once.
-- Enforce at the factory boundary that `gateway_sdk` requires a positive
-  caller-declared `max_price_wei`.
+- Enforce at the factory boundary that a supplied `gateway_sdk`
+  `max_price_wei` is positive; absence means unlimited.
 - Move chat payload construction and response normalization into an
   OpenAI-compatible text-completion driver; bind the existing
   text-completion block to it.
@@ -615,9 +619,8 @@ Acceptance criteria:
    text-completion blocks executes through the stock engine; a test asserts
    normal selector propagation between a stock block and a Livepeer block and
    that the graph returns its declared outputs.
-2. `run --workflow --provider gateway_sdk` without `--max-price-wei` fails
-   with a distinct actionable safe code before graph execution and before any
-   signer I/O.
+2. `run --workflow --provider gateway_sdk` without `--max-price-wei` runs
+   unlimited.
 3. Both Livepeer blocks draw on one `RunLimits`: with a declared maximum
    below their combined cost, the first authorization succeeds and the next
    over-budget authorization is rejected before signer I/O; cumulative
@@ -976,15 +979,16 @@ Scope:
   `provider=gateway_sdk`. Absence maps to
   `RunLimits.max_price_wei=None`, meaning unlimited. The authorizer approves
   every tick but still accumulates `authorized_wei` when an attempt exposes
-  it, so results keep honest cost observability. Remove the
-  `gateway_max_price_required` rejection and update M5-era required-budget
-  tests.
+  it, so results keep honest cost observability. Remove the old
+  missing-ceiling rejection and update M5-era required-budget tests.
 - Decouple executability from spend controls: on stock SDK 1.0, Gateway text
   and audio report `executable: true`; image remains
   `gateway_image_payload_unsupported`. Spend-controls detection gates only the
-  ceiling option. Gateway clients call the SDK without `max_price` or
-  `payment_authorizer` when no ceiling is set, and with them when a ceiling is
-  set and the SDK supports them.
+  ceiling option. Stock-shaped Gateway clients call the SDK without
+  `max_price` or `payment_authorizer` when no ceiling is set; SDKs exposing
+  spend hooks may receive `payment_authorizer` without `max_price` in
+  unlimited mode so exposed wei ticks remain observable. A requested ceiling
+  uses both `max_price` and `payment_authorizer` when the SDK supports them.
 - Safety: a requested ceiling that cannot be enforced must never be silently
   dropped. If `--max-price-wei` is set and the installed SDK lacks spend
   controls, fail closed before provider work with
@@ -1008,7 +1012,9 @@ Acceptance criteria:
    unchanged: blocks use the shared ledger and an over-budget tick is refused
    before signer I/O.
 4. With the branch SDK and no `--max-price-wei`, execution proceeds unlimited;
-   `authorized_wei` accumulates and appears in provider metadata.
+   `payment_authorizer` may be passed without `max_price` so exposed wei
+   attempts are observed, zero-wei attempts are approved, and
+   `authorized_wei` appears in provider metadata.
 5. The full suite is green under stock and branch SDK installations; Decision
    023 exists; spec, `AGENTS.md`, and skill wording are updated in the same
    commit.
@@ -1106,12 +1112,12 @@ Acceptance criteria:
 
 ### Spend, timeout, and cleanup
 
-- `provider=gateway_sdk` without a caller-declared positive
-  `max_price_wei` fails before graph or provider execution; absence never means
-  unlimited spend.
-- Two Gateway-backed blocks share one maximum and cannot cumulatively authorize
-  more than the caller declared.
-- The next authorization that would exceed the maximum fails before signer I/O.
+- `provider=gateway_sdk` without a caller-declared `max_price_wei` runs
+  unlimited; account allowance and timeout remain outer backstops.
+- Two Gateway-backed blocks with a requested ceiling share one maximum and
+  cannot cumulatively authorize more than the caller declared.
+- The next authorization that would exceed the requested maximum fails before
+  signer I/O.
 - The one deadline covers preparation, discovery, application work, and cleanup.
 - Cancellation reaches in-flight provider work.
 - Retained resources and `LivepeerRuntime` close exactly once on success,

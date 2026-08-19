@@ -1,5 +1,9 @@
 # Decision 022 — SDK Upstream Spend Ceilings
 
+Amended by Decision 023: SDK spend-control hooks gate requested ceiling
+enforcement only; uncapped Gateway execution remains available on stock SDK
+1.0.
+
 ## Context
 
 Decision 021 requires Gateway SDK execution to fail closed unless the caller

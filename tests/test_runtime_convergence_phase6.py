@@ -373,7 +373,7 @@ def test_transcribe_direct_max_total_units_rejects_provider_overrun(
     assert payload["error_code"] == "audio_max_total_units_exceeded"
 
 
-def test_direct_gateway_helpers_require_max_price_before_client_construction(
+def test_direct_gateway_helpers_no_longer_require_max_price(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -382,20 +382,6 @@ def test_direct_gateway_helpers_require_max_price_before_client_construction(
     audio_path.write_bytes(b"fixture")
     image_path = tmp_path / "image.jpg"
     image_path.write_bytes(b"fixture")
-
-    def forbidden_client(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("gateway client construction attempted without max price")
-
-    monkeypatch.setattr(
-        runtime_module,
-        "_GatewaySDKUnavailableAudioTranscriptionClient",
-        forbidden_client,
-    )
-    monkeypatch.setattr(
-        runtime_module,
-        "_GatewaySDKUnavailableImageAnalysisClient",
-        forbidden_client,
-    )
 
     transcribe_rc = cli.main(
         ["transcribe", str(audio_path), "--provider", "gateway_sdk", "--json"]
@@ -407,8 +393,8 @@ def test_direct_gateway_helpers_require_max_price_before_client_construction(
     analyze = json.loads(capsys.readouterr().out)
 
     assert transcribe_rc == analyze_rc == 1
-    assert transcribe["error_code"] == "gateway_max_price_required"
-    assert analyze["error_code"] == "gateway_max_price_required"
+    assert transcribe["error_code"] == "provider_credentials_missing"
+    assert analyze["error_code"] == "gateway_image_payload_unsupported"
 
 
 def test_transcribe_direct_failure_safe_code_matches_authored_workflow(

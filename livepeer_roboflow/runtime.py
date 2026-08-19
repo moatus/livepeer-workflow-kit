@@ -113,14 +113,9 @@ class RunLimits:
                 "native_authorization_invalid",
                 "gateway authorization amount must be a positive integer",
             )
-        if self.max_price_wei is None:
-            raise FiniteWorkflowError(
-                "native_budget_missing",
-                "gateway authorization requires a caller-declared native budget",
-            )
         with _RUN_LIMIT_LOCKS[self]:
             next_total = self.authorized_wei + amount_wei
-            if next_total > self.max_price_wei:
+            if self.max_price_wei is not None and next_total > self.max_price_wei:
                 raise FiniteWorkflowError(
                     "native_budget_exceeded",
                     "the next gateway authorization exceeds --max-price-wei",
@@ -168,8 +163,8 @@ class GatewaySDKSpendControls:
 _GATEWAY_SPEND_CONTROL_SURFACES = ("call_runner", "reserve_session", "start_scope")
 _GATEWAY_SPEND_CONTROL_PARAMETERS = ("max_price", "payment_authorizer")
 _GATEWAY_SPEND_CONTROLS_MESSAGE = (
-    "gateway_sdk requires installed livepeer_gateway call_runner, reserve_session, "
-    "and start_scope max_price/payment_authorizer spend controls"
+    "requested --max-price-wei requires installed livepeer_gateway call_runner, "
+    "reserve_session, and start_scope max_price/payment_authorizer spend controls"
 )
 _GATEWAY_IMAGE_PAYLOAD_MESSAGE = (
     "gateway_sdk image analysis is not executable until a remote-safe image "
@@ -275,9 +270,8 @@ _BASE_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
                 "reason": "provider_binding_available",
             },
             GATEWAY_SDK_PROVIDER: {
-                "executable": False,
-                "reason": "sdk_spend_controls_unavailable",
-                "message": _GATEWAY_SPEND_CONTROLS_MESSAGE,
+                "executable": True,
+                "reason": "provider_binding_available",
             },
         },
     ),
@@ -291,9 +285,8 @@ _BASE_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
                 "reason": "provider_binding_available",
             },
             GATEWAY_SDK_PROVIDER: {
-                "executable": False,
-                "reason": "sdk_spend_controls_unavailable",
-                "message": _GATEWAY_SPEND_CONTROLS_MESSAGE,
+                "executable": True,
+                "reason": "provider_binding_available",
             },
         },
     ),
@@ -308,8 +301,8 @@ _BASE_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
             },
             GATEWAY_SDK_PROVIDER: {
                 "executable": False,
-                "reason": "sdk_spend_controls_unavailable",
-                "message": _GATEWAY_SPEND_CONTROLS_MESSAGE,
+                "reason": "gateway_image_payload_unsupported",
+                "message": _GATEWAY_IMAGE_PAYLOAD_MESSAGE,
             },
         },
     ),
@@ -392,22 +385,16 @@ def _gateway_sdk_executability(
     binding: RuntimeDriverBinding,
     controls: GatewaySDKSpendControls,
 ) -> Mapping[str, Any]:
+    del controls
     if binding.capability_id == IMAGE_ANALYSIS_TASK:
         return {
             "executable": False,
             "reason": "gateway_image_payload_unsupported",
             "message": _GATEWAY_IMAGE_PAYLOAD_MESSAGE,
         }
-    if controls.available:
-        return {
-            "executable": True,
-            "reason": "provider_binding_available",
-        }
     return {
-        "executable": False,
-        "reason": "sdk_spend_controls_unavailable",
-        "message": _GATEWAY_SPEND_CONTROLS_MESSAGE,
-        "missing_capabilities": list(controls.missing_capabilities),
+        "executable": True,
+        "reason": "provider_binding_available",
     }
 
 
@@ -419,7 +406,11 @@ class _GatewayPaymentAuthorizer:
     async def __call__(self, attempt: Any) -> bool:
         self.refusal_error = None
         amount_wei = getattr(attempt, "max_price_wei", None)
+        if amount_wei == 0 and self._limits.max_price_wei is None:
+            return True
         if type(amount_wei) is not int:
+            if self._limits.max_price_wei is None:
+                return True
             self.refusal_error = FiniteWorkflowError(
                 "native_authorization_invalid",
                 "gateway payment attempt requires a positive integer max_price_wei",
@@ -435,6 +426,17 @@ class _GatewayPaymentAuthorizer:
 
 def _gateway_payment_authorizer(limits: RunLimits) -> Callable[[Any], Any]:
     return _GatewayPaymentAuthorizer(limits)
+
+
+def _require_spend_controls_for_ceiling(
+    limits: RunLimits,
+    controls: GatewaySDKSpendControls,
+) -> None:
+    if limits.max_price_wei is not None and not controls.available:
+        raise FiniteWorkflowError(
+            "sdk_spend_controls_unavailable",
+            _GATEWAY_SPEND_CONTROLS_MESSAGE,
+        )
 
 
 async def _close_retained_gateway_sessions(
@@ -823,19 +825,12 @@ class _GatewaySDKTextClient:
                 f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
             )
         if not self._spend_controls.available:
-            try:
-                GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
-            except Exception as exc:
-                code = getattr(exc, "code", None)
-                raise FiniteWorkflowError(
-                    str(code or "provider_credentials_missing"),
-                    "gateway_sdk configuration is invalid or incomplete",
-                ) from exc
+            _require_spend_controls_for_ceiling(self._limits, self._spend_controls)
+        if self._sdk is None:
             raise FiniteWorkflowError(
-                "sdk_spend_controls_unavailable",
-                _GATEWAY_SPEND_CONTROLS_MESSAGE,
+                "sdk_unavailable",
+                "gateway_sdk execution requires installed livepeer_gateway",
             )
-        self._require_native_ceiling()
         config = self._gateway_config()
         try:
             return await _gateway_call_runner_json(
@@ -863,13 +858,6 @@ class _GatewaySDKTextClient:
                 str(code or "provider_credentials_missing"),
                 "gateway_sdk configuration is invalid or incomplete",
             ) from exc
-
-    def _require_native_ceiling(self) -> None:
-        if self._limits.max_price_wei is None:
-            raise FiniteWorkflowError(
-                "native_budget_missing",
-                "gateway authorization requires a caller-declared native budget",
-            )
 
 
 class _GatewaySDKUnavailableAudioTranscriptionClient:
@@ -918,33 +906,27 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
                 "provider_credentials_missing",
                 f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
             )
-        if not self._spend_controls.available:
-            raise FiniteWorkflowError(
-                "sdk_spend_controls_unavailable",
-                _GATEWAY_SPEND_CONTROLS_MESSAGE,
-            )
         limits = self._require_limits()
-        if limits.max_price_wei is None:
-            raise FiniteWorkflowError(
-                "native_budget_missing",
-                "gateway authorization requires a caller-declared native budget",
-            )
+        _require_spend_controls_for_ceiling(limits, self._spend_controls)
         try:
             config = GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
-            session = await asyncio.wait_for(
-                self._sdk.reserve_session(
-                    signer_url=config.signer_url,
-                    signer_headers=dict(config.signer_headers),
-                    max_price=limits.max_price_wei,
-                    payment_authorizer=self._payment_authorizer,
-                    discovery_url=config.discovery_url or None,
-                    discovery_headers=dict(config.discovery_headers) or None,
-                    orchestrators=(
-                        list(config.orchestrators) if config.orchestrators else None
-                    ),
-                    app=self.application,
-                    timeout=timeout_seconds,
+            reservation_kwargs: dict[str, Any] = {
+                "signer_url": config.signer_url,
+                "signer_headers": dict(config.signer_headers),
+                "discovery_url": config.discovery_url or None,
+                "discovery_headers": dict(config.discovery_headers) or None,
+                "orchestrators": (
+                    list(config.orchestrators) if config.orchestrators else None
                 ),
+                "app": self.application,
+                "timeout": timeout_seconds,
+            }
+            if self._spend_controls.available:
+                reservation_kwargs["payment_authorizer"] = self._payment_authorizer
+                if limits.max_price_wei is not None:
+                    reservation_kwargs["max_price"] = limits.max_price_wei
+            session = await asyncio.wait_for(
+                self._sdk.reserve_session(**reservation_kwargs),
                 timeout=timeout_seconds,
             )
         except Exception as exc:
@@ -1018,22 +1000,6 @@ class _GatewaySDKUnavailableImageAnalysisClient:
         offering: str = "",
         max_total_units: int | None = None,
     ) -> Mapping[str, Any]:
-        if not gateway_configuration_fields_present(self._environ):
-            raise FiniteWorkflowError(
-                "provider_credentials_missing",
-                f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
-            )
-        if not self._spend_controls.available:
-            raise FiniteWorkflowError(
-                "sdk_spend_controls_unavailable",
-                _GATEWAY_SPEND_CONTROLS_MESSAGE,
-            )
-        limits = self._require_limits()
-        if limits.max_price_wei is None:
-            raise FiniteWorkflowError(
-                "native_budget_missing",
-                "gateway authorization requires a caller-declared native budget",
-            )
         del (
             image_path,
             meeting_context_prompt,
@@ -1042,7 +1008,6 @@ class _GatewaySDKUnavailableImageAnalysisClient:
             capability,
             offering,
             max_total_units,
-            limits,
         )
         raise FiniteWorkflowError(
             "gateway_image_payload_unsupported",
@@ -1083,8 +1048,9 @@ async def _gateway_call_runner_json(
         getattr(sdk, "runner_selector", None),
         *_GATEWAY_SPEND_CONTROL_PARAMETERS,
     ):
-        selector_kwargs["max_price"] = limits.max_price_wei
         selector_kwargs["payment_authorizer"] = payment_authorizer
+        if limits.max_price_wei is not None:
+            selector_kwargs["max_price"] = limits.max_price_wei
     cursor = await asyncio.wait_for(
         sdk.runner_selector(**selector_kwargs),
         timeout=timeout_seconds,
@@ -1099,17 +1065,23 @@ async def _gateway_call_runner_json(
     for candidate in candidates:
         remaining = max(0.001, min(timeout_seconds, limits.remaining_seconds()))
         try:
+            call_kwargs: dict[str, Any] = {
+                "runner": candidate,
+                "payload": dict(payload),
+                "method": "POST",
+                "signer_url": config.signer_url,
+                "signer_headers": dict(config.signer_headers),
+                "timeout": remaining,
+            }
+            if _callable_accepts_explicit_parameters(
+                getattr(sdk, "call_runner", None),
+                *_GATEWAY_SPEND_CONTROL_PARAMETERS,
+            ):
+                call_kwargs["payment_authorizer"] = payment_authorizer
+                if limits.max_price_wei is not None:
+                    call_kwargs["max_price"] = limits.max_price_wei
             result = await asyncio.wait_for(
-                sdk.call_runner(
-                    runner=candidate,
-                    payload=dict(payload),
-                    method="POST",
-                    signer_url=config.signer_url,
-                    signer_headers=dict(config.signer_headers),
-                    max_price=limits.max_price_wei,
-                    payment_authorizer=payment_authorizer,
-                    timeout=remaining,
-                ),
+                sdk.call_runner(**call_kwargs),
                 timeout=remaining,
             )
             return _gateway_result_body(result)
@@ -1238,10 +1210,7 @@ class GatewaySDKPersistentApplicationClient:
                 "gateway_sdk transcription requires an SDK reserve_session primitive",
             )
         if not self._spend_controls.available:
-            raise FiniteWorkflowError(
-                "sdk_spend_controls_unavailable",
-                _GATEWAY_SPEND_CONTROLS_MESSAGE,
-            )
+            _require_spend_controls_for_ceiling(self._limits, self._spend_controls)
         self._config = config or GatewaySDKConfig.from_env(
             os.environ if environ is None else environ, sdk=self._sdk
         )
@@ -1259,28 +1228,26 @@ class GatewaySDKPersistentApplicationClient:
                 "gateway_sdk persistent session client is already closed",
             )
         self._limits.raise_if_inactive()
-        if self._limits.max_price_wei is None:
-            raise FiniteWorkflowError(
-                "native_budget_missing",
-                "gateway authorization requires a caller-declared native budget",
-            )
         try:
-            session = await asyncio.wait_for(
-                self._reserve_session(
-                    signer_url=self._config.signer_url,
-                    signer_headers=dict(self._config.signer_headers),
-                    max_price=self._limits.max_price_wei,
-                    payment_authorizer=self._payment_authorizer,
-                    discovery_url=self._config.discovery_url or None,
-                    discovery_headers=dict(self._config.discovery_headers) or None,
-                    app=self.application,
-                    timeout=timeout_seconds,
-                    **(
-                        {"orchestrators": list(self._config.orchestrators)}
-                        if self._config.orchestrators
-                        else {}
-                    ),
+            reservation_kwargs: dict[str, Any] = {
+                "signer_url": self._config.signer_url,
+                "signer_headers": dict(self._config.signer_headers),
+                "discovery_url": self._config.discovery_url or None,
+                "discovery_headers": dict(self._config.discovery_headers) or None,
+                "app": self.application,
+                "timeout": timeout_seconds,
+                **(
+                    {"orchestrators": list(self._config.orchestrators)}
+                    if self._config.orchestrators
+                    else {}
                 ),
+            }
+            if self._spend_controls.available:
+                reservation_kwargs["payment_authorizer"] = self._payment_authorizer
+                if self._limits.max_price_wei is not None:
+                    reservation_kwargs["max_price"] = self._limits.max_price_wei
+            session = await asyncio.wait_for(
+                self._reserve_session(**reservation_kwargs),
                 timeout=timeout_seconds,
             )
         except Exception as exc:
@@ -1325,6 +1292,8 @@ class LivepeerRuntime:
             if provider == GATEWAY_SDK_PROVIDER
             else None
         )
+        if provider == GATEWAY_SDK_PROVIDER and gateway_spend_controls is not None:
+            _require_spend_controls_for_ceiling(limits, gateway_spend_controls)
         gateway_payment_authorizer = (
             _gateway_payment_authorizer(limits)
             if provider == GATEWAY_SDK_PROVIDER
@@ -1626,7 +1595,7 @@ def validate_livepeer_runtime_options(
             "Livepeer workflows require --provider endpoint or --provider gateway_sdk",
         )
     native_budget = None
-    if selected == GATEWAY_SDK_PROVIDER:
+    if selected == GATEWAY_SDK_PROVIDER and max_price_wei is not None:
         native_budget = _parse_positive_wei(max_price_wei)
     return selected, native_budget
 
@@ -1721,8 +1690,8 @@ def _exception_chain_type_names(error: BaseException) -> set[str]:
 def _parse_positive_wei(value: str | int | None) -> int:
     if value is None:
         raise FiniteWorkflowError(
-            "gateway_max_price_required",
-            "gateway_sdk requires positive --max-price-wei before workflow execution",
+            "native_budget_invalid",
+            "--max-price-wei must be a positive integer",
         )
     if isinstance(value, bool):
         raise FiniteWorkflowError(

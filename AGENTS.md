@@ -37,9 +37,11 @@ do not extend them.
 
 ## Safety
 
-- `gateway_sdk` execution requires a positive `--max-price-wei`; absence fails
-  closed before any signer I/O. Never print, echo, commit, or persist
-  credentials; the CLI auto-loads the nearest `.env` (see `.env.example`).
+- `gateway_sdk` execution accepts optional `--max-price-wei`; absence means
+  unlimited SDK execution bounded by account allowance and timeout. A requested
+  ceiling fails closed when SDK spend controls are unavailable. Never print,
+  echo, commit, or persist credentials; the CLI auto-loads the nearest `.env`
+  (see `.env.example`).
 - `validate` is static: no network, no provider construction, no budget.
 - Paid/live provider calls are explicit manual operations, never ordinary
   tests. Model runners are remote already-running services; never launch model

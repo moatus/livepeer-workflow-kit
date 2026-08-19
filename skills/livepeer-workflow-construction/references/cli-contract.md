@@ -68,7 +68,7 @@ Workflow containing Livepeer blocks:
 
 ```bash
 livepeer-roboflow run --workflow workflow.json --input prompt='"Reply with OK."' --provider endpoint --json
-livepeer-roboflow run --workflow workflow.json --input prompt='"Reply with OK."' --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --timeout-seconds 5 --json
+livepeer-roboflow run --workflow workflow.json --input prompt='"Reply with OK."' --provider gateway_sdk --timeout-seconds 5 --json
 ```
 
 Pack execution uses the same workflow executor after resolving the pack:
@@ -78,8 +78,8 @@ livepeer-roboflow run PACK --provider endpoint --json
 ```
 
 `--input` is repeatable and uses `KEY=JSON_VALUE`. When Livepeer blocks are
-present, `--provider` must be `endpoint` or `gateway_sdk`; `gateway_sdk` also
-requires a positive `--max-price-wei`.
+present, `--provider` must be `endpoint` or `gateway_sdk`; `gateway_sdk`
+accepts optional `--max-price-wei` to hard-cap spend.
 
 ## Run Result
 
