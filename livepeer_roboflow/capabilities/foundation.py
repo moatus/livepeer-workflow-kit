@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -56,6 +57,17 @@ _PRICING_STATES = {
     "unknown",
 }
 _ENV_NAME_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
+MAX_ORCHESTRATOR_DISCOVERY_DOCUMENTS = 5
+
+
+@dataclass(frozen=True)
+class FoundationDiscoveryFeeds:
+    """Deployed materialized discovery feeds plus optional orch documents."""
+
+    capabilities: Mapping[str, Any]
+    raw: Tuple[Mapping[str, Any], ...]
+    orchestrator_documents: Tuple[Mapping[str, Any], ...] = ()
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
 class FoundationDiscoveryError(RuntimeError):
@@ -404,6 +416,146 @@ class FoundationDiscoveryClient:
             client=client,
         )
 
+    def discovery_feeds(
+        self,
+        *,
+        capability: Optional[str] = None,
+        offering: Optional[str] = None,
+        service_type: Optional[str] = None,
+    ) -> FoundationDiscoveryFeeds:
+        """Fetch the deployed materialized discovery feed pair.
+
+        This is intentionally separate from the reviewed ``/v1/search`` API:
+        Phase 2 catalog discovery needs the live raw dataset even when no
+        reviewed interface profile has been published for an app.
+        """
+
+        capabilities_payload = self.discovery_capabilities(
+            service_type=service_type
+        )
+        raw_filters = tuple(
+            value
+            for value in (
+                str(capability or "").strip(),
+                str(offering or "").strip(),
+            )
+            if value
+        )
+        raw_payload = self.discovery_raw(
+            capabilities=raw_filters,
+            service_type=service_type,
+        )
+        documents, orch_metadata = self.orchestrator_discovery_documents(
+            raw_payload
+        )
+        return FoundationDiscoveryFeeds(
+            capabilities=capabilities_payload,
+            raw=raw_payload,
+            orchestrator_documents=documents,
+            metadata={
+                "feed_paths": [
+                    "/v1/discovery/capabilities",
+                    "/v1/discovery/raw",
+                ],
+                "orchestrator_discovery": orch_metadata,
+            },
+        )
+
+    def discovery_capabilities(
+        self,
+        *,
+        service_type: Optional[str] = None,
+    ) -> Mapping[str, Any]:
+        params = _service_type_params(service_type)
+        raw = self._get_json(
+            f"{self.base_url}/v1/discovery/capabilities",
+            params=params,
+            failure_subject="Foundation discovery capabilities",
+        )
+        return _validate_discovery_capabilities_payload(raw)
+
+    def discovery_raw(
+        self,
+        *,
+        capabilities: Sequence[str] = (),
+        service_type: Optional[str] = None,
+    ) -> Tuple[Mapping[str, Any], ...]:
+        params = [("caps", str(capability)) for capability in capabilities if str(capability)]
+        params.extend(_service_type_params(service_type))
+        raw = self._get_json(
+            f"{self.base_url}/v1/discovery/raw",
+            params=params,
+            failure_subject="Foundation discovery raw",
+        )
+        return _validate_discovery_raw_payload(raw)
+
+    def orchestrator_discovery_documents(
+        self,
+        raw_payload: Sequence[Mapping[str, Any]],
+    ) -> tuple[Tuple[Mapping[str, Any], ...], Mapping[str, Any]]:
+        addresses = _raw_orchestrator_addresses(raw_payload)
+        documents: list[Mapping[str, Any]] = []
+        errors = 0
+        for address in addresses[:MAX_ORCHESTRATOR_DISCOVERY_DOCUMENTS]:
+            url = _orchestrator_discovery_url(address)
+            if not url:
+                continue
+            try:
+                raw = self._get_json(
+                    url,
+                    params=(),
+                    failure_subject="orchestrator discovery",
+                )
+                documents.extend(_validate_orchestrator_discovery_document(raw))
+            except FoundationDiscoveryError:
+                errors += 1
+        metadata = {
+            "attempted": min(
+                len(addresses),
+                MAX_ORCHESTRATOR_DISCOVERY_DOCUMENTS,
+            ),
+            "documents": len(documents),
+            "errors": errors,
+            "truncated": len(addresses) > MAX_ORCHESTRATOR_DISCOVERY_DOCUMENTS,
+        }
+        return tuple(documents), metadata
+
+    def _get_json(
+        self,
+        url: str,
+        *,
+        params: Sequence[tuple[str, str]],
+        failure_subject: str,
+    ) -> Any:
+        owns_client = self._client is None
+        client = self._client or httpx.Client()
+        try:
+            try:
+                response = client.get(
+                    url,
+                    params=list(params),
+                    headers={"Accept": "application/json"},
+                    timeout=self.timeout_seconds,
+                )
+            except Exception as exc:
+                raise FoundationDiscoveryUnavailable(
+                    f"{failure_subject} request failed ({type(exc).__name__})"
+                ) from exc
+            status_code = int(getattr(response, "status_code", 0))
+            if status_code < 200 or status_code >= 300:
+                raise FoundationDiscoveryUnavailable(
+                    f"{failure_subject} returned HTTP {status_code}"
+                )
+            try:
+                return response.json()
+            except Exception as exc:
+                raise FoundationDiscoveryInvalidResponse(
+                    f"{failure_subject} returned non-JSON data"
+                ) from exc
+        finally:
+            if owns_client:
+                client.close()
+
     def search(
         self,
         *,
@@ -554,6 +706,179 @@ def _unique(values: Iterable[str]) -> Tuple[str, ...]:
             seen.add(value)
             output.append(value)
     return tuple(output)
+
+
+def _service_type_params(service_type: Optional[str]) -> list[tuple[str, str]]:
+    service = str(service_type or "").strip()
+    if not service:
+        return []
+    if service not in {"legacy", "registry"}:
+        raise ValueError("Foundation discovery service_type must be legacy or registry")
+    return [("serviceType", service)]
+
+
+def _validate_discovery_capabilities_payload(raw: Any) -> Mapping[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise FoundationDiscoveryInvalidResponse(
+            "Foundation discovery capabilities response must be an object"
+        )
+    capabilities = raw.get("capabilities")
+    entries = raw.get("entries", [])
+    if not isinstance(capabilities, list) or not all(
+        isinstance(item, str) and item.strip() for item in capabilities
+    ):
+        raise FoundationDiscoveryInvalidResponse(
+            "Foundation discovery capabilities response has invalid capabilities"
+        )
+    if not isinstance(entries, list):
+        raise FoundationDiscoveryInvalidResponse(
+            "Foundation discovery capabilities response has invalid entries"
+        )
+    public_entries: list[Mapping[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise FoundationDiscoveryInvalidResponse(
+                "Foundation discovery capability entry must be an object"
+            )
+        capability = str(entry.get("capability") or "").strip()
+        service_type = str(entry.get("serviceType") or "").strip()
+        offering_ids = entry.get("offeringIds", [])
+        if not capability:
+            raise FoundationDiscoveryInvalidResponse(
+                "Foundation discovery capability entry requires capability"
+            )
+        if service_type and service_type not in {"legacy", "registry"}:
+            raise FoundationDiscoveryInvalidResponse(
+                "Foundation discovery capability entry has invalid serviceType"
+            )
+        if not isinstance(offering_ids, list) or not all(
+            isinstance(item, str) and item.strip() for item in offering_ids
+        ):
+            raise FoundationDiscoveryInvalidResponse(
+                "Foundation discovery capability entry has invalid offeringIds"
+            )
+        public_entries.append(
+            {
+                "serviceType": service_type,
+                "capability": capability,
+                "offeringIds": list(_unique(offering_ids)),
+            }
+        )
+    return {
+        "capabilities": list(_unique(capabilities)),
+        "entries": public_entries,
+    }
+
+
+def _validate_discovery_raw_payload(raw: Any) -> Tuple[Mapping[str, Any], ...]:
+    if not isinstance(raw, list):
+        raise FoundationDiscoveryInvalidResponse(
+            "Foundation discovery raw response must be an array"
+        )
+    rows: list[Mapping[str, Any]] = []
+    for row in raw:
+        if not isinstance(row, Mapping):
+            raise FoundationDiscoveryInvalidResponse(
+                "Foundation discovery raw row must be an object"
+            )
+        address = str(row.get("address") or "").strip()
+        capabilities = row.get("capabilities")
+        if not address or not isinstance(capabilities, list) or not all(
+            isinstance(item, str) and item.strip() for item in capabilities
+        ):
+            raise FoundationDiscoveryInvalidResponse(
+                "Foundation discovery raw row requires address and capabilities"
+            )
+        rows.append(
+            {
+                "address": address,
+                "score": row.get("score"),
+                "capabilities": list(_unique(capabilities)),
+            }
+        )
+    return tuple(rows)
+
+
+def _validate_orchestrator_discovery_document(
+    raw: Any,
+) -> Tuple[Mapping[str, Any], ...]:
+    if isinstance(raw, Mapping):
+        items = raw.get("items") or raw.get("data") or raw.get("entries")
+        if isinstance(raw.get("runners"), list):
+            items = [raw]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise FoundationDiscoveryInvalidResponse(
+            "orchestrator discovery response must be an object or array"
+        )
+    if not isinstance(items, list):
+        raise FoundationDiscoveryInvalidResponse(
+            "orchestrator discovery response has invalid entries"
+        )
+    documents: list[Mapping[str, Any]] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise FoundationDiscoveryInvalidResponse(
+                "orchestrator discovery entry must be an object"
+            )
+        runners = item.get("runners")
+        if not isinstance(runners, list):
+            raise FoundationDiscoveryInvalidResponse(
+                "orchestrator discovery entry requires runners"
+            )
+        public_runners = []
+        for runner in runners:
+            if not isinstance(runner, Mapping):
+                raise FoundationDiscoveryInvalidResponse(
+                    "orchestrator discovery runner must be an object"
+                )
+            app = str(runner.get("app") or "").strip()
+            url = str(runner.get("url") or "").strip()
+            if not app or not url:
+                continue
+            price_info = runner.get("price_info")
+            public_runners.append(
+                {
+                    "url": url,
+                    "app": app,
+                    "runner_id": str(runner.get("runner_id") or "").strip(),
+                    "mode": str(runner.get("mode") or "").strip(),
+                    "capacity": runner.get("capacity"),
+                    "price_info": (
+                        dict(price_info)
+                        if isinstance(price_info, Mapping)
+                        else {}
+                    ),
+                }
+            )
+        if public_runners:
+            documents.append(
+                {
+                    "address": str(item.get("address") or "").strip(),
+                    "runners": public_runners,
+                }
+            )
+    return tuple(documents)
+
+
+def _raw_orchestrator_addresses(
+    raw_payload: Sequence[Mapping[str, Any]],
+) -> Tuple[str, ...]:
+    return _unique(
+        str(row.get("address") or "").strip()
+        for row in raw_payload
+        if isinstance(row, Mapping)
+    )
+
+
+def _orchestrator_discovery_url(address: str) -> str:
+    parsed = urlsplit(str(address).strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return ""
+    path = parsed.path.rstrip("/")
+    path = f"{path}/discovery" if path else "/discovery"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
 def _environment_name(value: Any, *, field_name: str) -> str:
@@ -750,6 +1075,30 @@ def registry_from_foundation(
     )
 
 
+def registry_from_foundation_discovery_feeds(
+    feeds: FoundationDiscoveryFeeds,
+    *,
+    environ: Optional[Mapping[str, str]] = None,
+) -> CapabilityRegistry:
+    """Normalize deployed materialized feeds into the catalog registry."""
+
+    registry = CapabilityRegistry.from_foundation_discovery_feeds(
+        capabilities_payload=feeds.capabilities,
+        raw_payload=feeds.raw,
+        orchestrator_documents=feeds.orchestrator_documents,
+        environ=environ,
+    )
+    return CapabilityRegistry(
+        registry.entries,
+        discovery={
+            "source": "foundation",
+            "fallback_used": False,
+            "network_used": True,
+            "feed": dict(feeds.metadata),
+        },
+    )
+
+
 def _configured_env_name(
     configuration: Mapping[str, str],
     key: str,
@@ -790,9 +1139,11 @@ __all__ = [
     "OPEN_CLEARINGHOUSE_URL_ENV",
     "FoundationDiscoveryClient",
     "FoundationDiscoveryError",
+    "FoundationDiscoveryFeeds",
     "FoundationDiscoveryInvalidResponse",
     "FoundationDiscoveryUnavailable",
     "FoundationResolveResponse",
     "FoundationSearchResponse",
     "registry_from_foundation",
+    "registry_from_foundation_discovery_feeds",
 ]

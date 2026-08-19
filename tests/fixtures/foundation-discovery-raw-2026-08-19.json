@@ -1,0 +1,17 @@
+[
+  {
+    "address": "https://orch-a.example:8935",
+    "score": 0.91,
+    "capabilities": [
+      "rembg-bg-remove",
+      "transcode/ffmpeg"
+    ]
+  },
+  {
+    "address": "https://orch-b.example:8935",
+    "score": 0.77,
+    "capabilities": [
+      "vllm/qwen3-coder-30b"
+    ]
+  }
+]

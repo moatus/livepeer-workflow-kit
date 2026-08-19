@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from functools import lru_cache
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from .capabilities import ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER
 from .finite_workflow import FiniteWorkflowError
@@ -74,12 +74,29 @@ def describe_installed_block(
     )
 
 
-def catalog_document(*, dynamic_blocks: Sequence[Any] = ()) -> dict[str, Any]:
+def catalog_document(
+    *,
+    dynamic_blocks: Sequence[Any] = (),
+    origin: Optional[str] = None,
+    task: Optional[str] = None,
+    search: Optional[str] = None,
+) -> dict[str, Any]:
     blocks = list_installed_blocks(dynamic_blocks=dynamic_blocks)
+    blocks = _filter_blocks(blocks, origin=origin, task=task, search=search)
+    filters = {
+        name: value
+        for name, value in {
+            "origin": origin,
+            "task": task,
+            "search": search,
+        }.items()
+        if value not in (None, "")
+    }
     return {
         "catalog_schema_version": CATALOG_SCHEMA_VERSION,
         "discriminator_convention": DISCRIMINATOR_CONVENTION,
         "count": len(blocks),
+        "filters": filters,
         "blocks": [_block_summary(block) for block in blocks],
     }
 
@@ -204,6 +221,79 @@ def _block_summary(entry: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(entry.get("local_execution"), Mapping):
             summary["local_execution"] = deepcopy(dict(entry.get("local_execution", {})))
     return summary
+
+
+def _filter_blocks(
+    blocks: Sequence[Mapping[str, Any]],
+    *,
+    origin: Optional[str],
+    task: Optional[str],
+    search: Optional[str],
+) -> list[Mapping[str, Any]]:
+    return [
+        block
+        for block in blocks
+        if _matches_origin(block, origin)
+        and _matches_task(block, task)
+        and _matches_search(block, search)
+    ]
+
+
+def _matches_origin(block: Mapping[str, Any], origin: Optional[str]) -> bool:
+    wanted = str(origin or "").strip()
+    if not wanted:
+        return True
+    return _contains(str(block.get("origin") or ""), wanted)
+
+
+def _matches_task(block: Mapping[str, Any], task: Optional[str]) -> bool:
+    wanted = str(task or "").strip()
+    if not wanted:
+        return True
+    candidates = [str(block.get("discriminator") or "")]
+    livepeer = block.get("livepeer")
+    if isinstance(livepeer, Mapping):
+        candidates.extend(
+            str(livepeer.get(key) or "")
+            for key in ("capability_id", "driver_id")
+        )
+    local_execution = block.get("local_execution")
+    if isinstance(local_execution, Mapping):
+        candidates.extend(str(value) for value in local_execution.values())
+    return any(_contains(candidate, wanted) for candidate in candidates)
+
+
+def _matches_search(block: Mapping[str, Any], search: Optional[str]) -> bool:
+    wanted = str(search or "").strip()
+    if not wanted:
+        return True
+    return any(_contains(candidate, wanted) for candidate in _catalog_search_strings(block))
+
+
+def _catalog_search_strings(block: Mapping[str, Any]) -> list[str]:
+    values = [
+        str(block.get("discriminator") or ""),
+        str(block.get("purpose") or ""),
+        str(block.get("source") or ""),
+        str(block.get("origin") or ""),
+        str(block.get("class") or ""),
+    ]
+    livepeer = block.get("livepeer")
+    if isinstance(livepeer, Mapping):
+        values.extend(str(value) for value in livepeer.values())
+    local_execution = block.get("local_execution")
+    if isinstance(local_execution, Mapping):
+        values.extend(str(value) for value in local_execution.values())
+    for alias in block.get("deprecated_aliases", []):
+        if isinstance(alias, Mapping):
+            values.extend(str(value) for value in alias.values())
+    return values
+
+
+def _contains(value: str, wanted: str) -> bool:
+    normalized = value.casefold().replace("_", "-").replace(".", "-")
+    needle = wanted.casefold().replace("_", "-").replace(".", "-")
+    return needle in normalized
 
 
 def _is_livepeer_block(block: Any) -> bool:

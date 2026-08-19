@@ -38,6 +38,7 @@ from .capabilities import (
     gateway_sdk_doctor,
     build_capability_registry,
     registry_from_foundation,
+    registry_from_foundation_discovery_feeds,
 )
 from .capabilities.audio_transcription import AudioTranscriptionDriver
 from .capabilities.image_analysis import ImageAnalysisDriver
@@ -1903,22 +1904,32 @@ def _capability_registry(args: argparse.Namespace) -> Any:
     foundation_failure: Optional[FoundationDiscoveryError] = None
     if client is not None:
         try:
-            response = client.search(
-                task=getattr(args, "task", None),
-                features=(
-                    (getattr(args, "feature"),)
-                    if getattr(args, "feature", None)
-                    else ()
-                ),
-                transport=getattr(args, "transport", None),
-                access_path=getattr(args, "provider", None),
-                capability=getattr(args, "capability", None),
-                offering=getattr(args, "offering", None),
-            )
-            foundation = registry_from_foundation(
-                response,
-                base_url=client.base_url,
-            )
+            if (
+                not getattr(args, "resolve_access", False)
+                and hasattr(client, "discovery_feeds")
+            ):
+                feeds = client.discovery_feeds(
+                    capability=getattr(args, "capability", None),
+                    offering=getattr(args, "offering", None),
+                )
+                foundation = registry_from_foundation_discovery_feeds(feeds)
+            else:
+                response = client.search(
+                    task=getattr(args, "task", None),
+                    features=(
+                        (getattr(args, "feature"),)
+                        if getattr(args, "feature", None)
+                        else ()
+                    ),
+                    transport=getattr(args, "transport", None),
+                    access_path=getattr(args, "provider", None),
+                    capability=getattr(args, "capability", None),
+                    offering=getattr(args, "offering", None),
+                )
+                foundation = registry_from_foundation(
+                    response,
+                    base_url=client.base_url,
+                )
             local = build_capability_registry(
                 loc_catalog=None,
                 runners_path=runners_path,
@@ -2101,6 +2112,11 @@ def cmd_search(args: argparse.Namespace) -> int:
         }.items()
         if value not in (None, False, "")
     }
+    advertised_gaps = [
+        item
+        for item in items
+        if item.get("catalog_access", {}).get("status") == "advertised_gap"
+    ]
     payload = {
         "command": "search",
         "ok": True,
@@ -2108,6 +2124,8 @@ def cmd_search(args: argparse.Namespace) -> int:
         "discovery": dict(registry.discovery),
         "items": items,
         "count": len(items),
+        "advertised_gaps": advertised_gaps,
+        "gap_count": len(advertised_gaps),
         **({"resolution": resolution} if resolution is not None else {}),
     }
     _emit(
@@ -2128,51 +2146,96 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
     """Add the exact M4 block contract without altering M3 route truthfulness."""
 
     item = _public_capability_item(entry.to_dict())
-    if item.get("task_identity") != "text.completion":
-        return item
-    item.update(
-        {
-            "block_type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
-            "bounded_execution_mode": "single_shot",
-            "price_unit": item.get("price_unit") or item.get("expected_price_unit"),
-            "price_unit_status": (
-                "observed" if item.get("executable") is True else "expected_unverified"
-            ),
-            "input_schema": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["prompt"],
-                "properties": {
-                    "prompt": {"type": "string", "maxUtf8Bytes": 256},
-                    "offering": {"type": "string"},
-                    "max_tokens": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 16,
-                        "default": 1,
-                    },
-                    "temperature": {
-                        "type": "number",
-                        "minimum": 0,
-                        "maximum": 2,
-                        "default": 0,
+    if item.get("task_identity") == "text.completion":
+        item.update(
+            {
+                "block_type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
+                "bounded_execution_mode": "single_shot",
+                "price_unit": item.get("price_unit") or item.get("expected_price_unit"),
+                "price_unit_status": (
+                    "observed" if item.get("executable") is True else "expected_unverified"
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["prompt"],
+                    "properties": {
+                        "prompt": {"type": "string", "maxUtf8Bytes": 256},
+                        "offering": {"type": "string"},
+                        "max_tokens": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 16,
+                            "default": 1,
+                        },
+                        "temperature": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 2,
+                            "default": 0,
+                        },
                     },
                 },
-            },
-            "output_schema": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["text", "result", "usage", "events"],
-                "properties": {
-                    "text": {"type": "string"},
-                    "result": {"type": "object"},
-                    "usage": {"type": "object"},
-                    "events": {"type": "array", "items": {"type": "object"}},
+                "output_schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["text", "result", "usage", "events"],
+                    "properties": {
+                        "text": {"type": "string"},
+                        "result": {"type": "object"},
+                        "usage": {"type": "object"},
+                        "events": {"type": "array", "items": {"type": "object"}},
+                    },
                 },
-            },
-        }
-    )
+            }
+        )
+    access = _catalog_access(item)
+    item["catalog_access"] = access
+    item["coverage_status"] = access["status"]
     return item
+
+
+def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    block_type = str(
+        item.get("block_type")
+        or metadata.get("block_type")
+        or ""
+    ).strip()
+    api_profile_id = str(item.get("api_profile_id") or "").strip()
+    sources = {str(source) for source in item.get("sources", [])}
+    if block_type:
+        return {
+            "status": "typed_block",
+            "executable": True,
+            "block_type": block_type,
+            "profile_available": bool(api_profile_id),
+            "reason": "installed_typed_block",
+        }
+    if api_profile_id:
+        return {
+            "status": "interface_profile",
+            "executable": bool(item.get("configured")),
+            "block_type": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+            "profile_available": True,
+            "reason": "interface_profile_available_for_generic_gateway_call",
+        }
+    if sources.intersection({"foundation", "orchestrator_discovery"}):
+        return {
+            "status": "advertised_gap",
+            "executable": False,
+            "block_type": "",
+            "profile_available": False,
+            "reason": "no_installed_typed_block_or_interface_profile",
+        }
+    return {
+        "status": "provider_offering",
+        "executable": bool(item.get("configured")),
+        "block_type": "",
+        "profile_available": False,
+        "reason": "provider_catalog_entry_without_profile",
+    }
 
 
 def _public_capability_item(item: Mapping[str, Any]) -> Dict[str, Any]:
@@ -2219,7 +2282,11 @@ def _strip_public_legacy_strings(value: Any) -> Any:
 def cmd_blocks(args: argparse.Namespace) -> int:
     """Emit the generated installed Roboflow block catalog."""
 
-    document = catalog_document()
+    document = catalog_document(
+        origin=getattr(args, "origin", None),
+        task=getattr(args, "task", None),
+        search=getattr(args, "search", None),
+    )
     payload = {
         "command": "blocks",
         "ok": True,
@@ -2783,6 +2850,9 @@ def build_parser() -> argparse.ArgumentParser:
         "blocks",
         help="emit the generated installed Roboflow block catalog",
     )
+    p_blocks.add_argument("--origin", default=None, help="filter by block origin")
+    p_blocks.add_argument("--task", default=None, help="filter by task/capability")
+    p_blocks.add_argument("--search", default=None, help="filter by free-text term")
     _add_json(p_blocks)
     p_blocks.set_defaults(func=cmd_blocks)
 

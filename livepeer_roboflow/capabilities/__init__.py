@@ -125,11 +125,13 @@ from .foundation import (
     OPEN_CLEARINGHOUSE_URL_ENV,
     FoundationDiscoveryClient,
     FoundationDiscoveryError,
+    FoundationDiscoveryFeeds,
     FoundationDiscoveryInvalidResponse,
     FoundationDiscoveryUnavailable,
     FoundationResolveResponse,
     FoundationSearchResponse,
     registry_from_foundation,
+    registry_from_foundation_discovery_feeds,
 )
 
 __all__ = [
@@ -157,11 +159,13 @@ __all__ = [
     "OPEN_CLEARINGHOUSE_URL_ENV",
     "FoundationDiscoveryClient",
     "FoundationDiscoveryError",
+    "FoundationDiscoveryFeeds",
     "FoundationDiscoveryInvalidResponse",
     "FoundationDiscoveryUnavailable",
     "FoundationResolveResponse",
     "FoundationSearchResponse",
     "registry_from_foundation",
+    "registry_from_foundation_discovery_feeds",
     "ENDPOINT_PROVIDER",
     "GATEWAY_SDK_PROVIDER",
     "GATEWAY_SIGNER_URL_ENV",

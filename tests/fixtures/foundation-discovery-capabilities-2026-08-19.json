@@ -1,0 +1,28 @@
+{
+  "capabilities": [
+    "rembg-bg-remove",
+    "transcode/ffmpeg",
+    "vllm/qwen3-coder-30b"
+  ],
+  "entries": [
+    {
+      "serviceType": "registry",
+      "capability": "rembg-bg-remove",
+      "offeringIds": []
+    },
+    {
+      "serviceType": "registry",
+      "capability": "transcode/ffmpeg",
+      "offeringIds": [
+        "default"
+      ]
+    },
+    {
+      "serviceType": "registry",
+      "capability": "vllm/qwen3-coder-30b",
+      "offeringIds": [
+        "vllm-qwen3-coder-30b-sdk-canary"
+      ]
+    }
+  ]
+}

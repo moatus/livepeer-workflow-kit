@@ -1,0 +1,37 @@
+[
+  {
+    "address": "https://orch-a.example:8935",
+    "runners": [
+      {
+        "url": "https://runner-a.example/rembg",
+        "app": "rembg-bg-remove",
+        "runner_id": "runner-rembg-a",
+        "mode": "single-shot",
+        "capacity": {
+          "available": 2,
+          "total": 4
+        },
+        "price_info": {
+          "price": 123,
+          "currency": "wei",
+          "unit": "seconds"
+        }
+      },
+      {
+        "url": "https://runner-a.example/ffmpeg",
+        "app": "transcode/ffmpeg",
+        "runner_id": "runner-ffmpeg-a",
+        "mode": "single-shot",
+        "capacity": {
+          "available": 1,
+          "total": 1
+        },
+        "price_info": {
+          "price": 456,
+          "currency": "wei",
+          "unit": "seconds"
+        }
+      }
+    ]
+  }
+]

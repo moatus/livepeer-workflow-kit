@@ -349,6 +349,7 @@ def test_loc_registry_preserves_every_offering_and_is_searchable():
     ]
     assert manifest["merge_policy"]["source_order"] == [
         "foundation",
+        "orchestrator_discovery",
         "loc",
         "runners.toml",
         "local_manifest",

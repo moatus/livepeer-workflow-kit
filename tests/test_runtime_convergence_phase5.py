@@ -112,6 +112,34 @@ def test_blocks_json_lists_every_installed_registry_block(
     assert actual_discriminators == expected_discriminators
 
 
+def test_blocks_json_filters_livepeer_blocks_without_full_registry_paging(
+    capsys: Any,
+) -> None:
+    rc = cli.main(
+        [
+            "blocks",
+            "--origin",
+            "livepeer",
+            "--task",
+            "text.completion",
+            "--search",
+            "completion",
+            "--json",
+        ]
+    )
+    payload = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    assert payload["result"]["filters"] == {
+        "origin": "livepeer",
+        "task": "text.completion",
+        "search": "completion",
+    }
+    assert payload["result"]["count"] == 1
+    assert payload["result"]["blocks"][0]["discriminator"] == LIVEPEER_TEXT
+    assert payload["result"]["blocks"][0]["origin"] == "livepeer"
+
+
 def test_describe_block_returns_typed_schema_defaults_and_outputs(
     capsys: Any,
 ) -> None:

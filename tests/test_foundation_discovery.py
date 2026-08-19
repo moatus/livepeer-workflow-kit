@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Dict
 
 import pytest
@@ -14,12 +15,49 @@ from livepeer_roboflow.capabilities import (
     OPEN_CLEARINGHOUSE_API_KEY_ENV,
     OPEN_CLEARINGHOUSE_URL_ENV,
     FoundationDiscoveryClient,
+    FoundationDiscoveryFeeds,
     FoundationDiscoveryInvalidResponse,
     FoundationDiscoveryUnavailable,
     FoundationResolveResponse,
     FoundationSearchResponse,
     registry_from_foundation,
+    registry_from_foundation_discovery_feeds,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
+FOUNDATION_CAPABILITIES_FIXTURE = (
+    ROOT / "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json"
+)
+FOUNDATION_RAW_FIXTURE = (
+    ROOT / "tests/fixtures/foundation-discovery-raw-2026-08-19.json"
+)
+ORCHESTRATOR_DISCOVERY_FIXTURE = (
+    ROOT / "tests/fixtures/orchestrator-discovery-2026-08-19.json"
+)
+
+
+def _fixture(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _foundation_feeds() -> FoundationDiscoveryFeeds:
+    return FoundationDiscoveryFeeds(
+        capabilities=_fixture(FOUNDATION_CAPABILITIES_FIXTURE),
+        raw=tuple(_fixture(FOUNDATION_RAW_FIXTURE)),
+        orchestrator_documents=tuple(_fixture(ORCHESTRATOR_DISCOVERY_FIXTURE)),
+        metadata={
+            "feed_paths": [
+                "/v1/discovery/capabilities",
+                "/v1/discovery/raw",
+            ],
+            "orchestrator_discovery": {
+                "attempted": 1,
+                "documents": 1,
+                "errors": 0,
+                "truncated": False,
+            },
+        },
+    )
 
 
 def _payload() -> Dict[str, Any]:
@@ -214,6 +252,21 @@ class _HTTPClient:
         return self.response
 
 
+class _RoutedHTTPClient:
+    def __init__(self) -> None:
+        self.calls: list[Dict[str, Any]] = []
+
+    def get(self, url: str, **kwargs: Any) -> _Response:
+        self.calls.append({"method": "GET", "url": url, **kwargs})
+        if url.endswith("/v1/discovery/capabilities"):
+            return _Response(_fixture(FOUNDATION_CAPABILITIES_FIXTURE))
+        if url.endswith("/v1/discovery/raw"):
+            return _Response(_fixture(FOUNDATION_RAW_FIXTURE))
+        if url.endswith("/discovery"):
+            return _Response(_fixture(ORCHESTRATOR_DISCOVERY_FIXTURE))
+        raise AssertionError(url)
+
+
 def test_foundation_client_uses_bounded_timeout_and_exact_search_filters() -> None:
     http = _HTTPClient(_Response(_payload()))
     client = FoundationDiscoveryClient(
@@ -249,6 +302,74 @@ def test_foundation_client_uses_bounded_timeout_and_exact_search_filters() -> No
             "timeout": 2.5,
         }
     ]
+
+
+def test_foundation_client_fetches_deployed_discovery_feed_shapes() -> None:
+    http = _RoutedHTTPClient()
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example/",
+        timeout_seconds=2.5,
+        client=http,
+    )
+
+    feeds = client.discovery_feeds(capability="rembg-bg-remove")
+
+    assert feeds.capabilities["capabilities"] == [
+        "rembg-bg-remove",
+        "transcode/ffmpeg",
+        "vllm/qwen3-coder-30b",
+    ]
+    assert feeds.raw[0]["capabilities"] == [
+        "rembg-bg-remove",
+        "transcode/ffmpeg",
+    ]
+    assert feeds.orchestrator_documents[0]["runners"][0]["app"] == "rembg-bg-remove"
+    assert [call["url"] for call in http.calls] == [
+        "https://discover.livepeer.example/v1/discovery/capabilities",
+        "https://discover.livepeer.example/v1/discovery/raw",
+        "https://orch-a.example:8935/discovery",
+        "https://orch-b.example:8935/discovery",
+    ]
+    assert http.calls[1]["params"] == [("caps", "rembg-bg-remove")]
+
+
+def test_registry_merges_foundation_feeds_and_orchestrator_mode_price(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import livepeer_roboflow.capabilities.gateway_sdk as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module,
+        "gateway_sdk_configured",
+        lambda *args, **kwargs: True,
+    )
+
+    registry = registry_from_foundation_discovery_feeds(
+        _foundation_feeds(),
+        environ={
+            "LIVEPEER_GATEWAY_SIGNER_URL": "https://signer.example",
+            "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": "{}",
+        },
+    )
+    rembg = registry.search(capability="rembg-bg-remove")[0]
+    manifest_json = json.dumps(registry.to_manifest())
+
+    assert set(rembg.sources) == {"foundation", "orchestrator_discovery"}
+    assert rembg.providers == ("gateway_sdk",)
+    assert rembg.provider_availability == {"gateway_sdk": True}
+    assert rembg.transports == ("single-shot",)
+    assert rembg.work_unit == "seconds"
+    assert rembg.price_per_work_unit_wei == "123"
+    assert rembg.metadata["interaction_mode"] == "single-shot"
+    assert rembg.metadata["capacity"] == {"available": 2, "total": 4}
+    assert rembg.metadata["price_info"] == {
+        "price": 123,
+        "currency": "wei",
+        "unit": "seconds",
+    }
+    assert registry.discovery["source"] == "foundation"
+    assert registry.discovery["fallback_used"] is False
+    assert "recorded" not in manifest_json.lower()
 
 
 def _resolve_payload(*, access_path: str = "endpoint") -> Dict[str, Any]:
@@ -475,6 +596,11 @@ class _Foundation:
     def __init__(self, *, failure: bool = False) -> None:
         self.failure = failure
 
+    def discovery_feeds(self, **_kwargs: Any) -> FoundationDiscoveryFeeds:
+        if self.failure:
+            raise FoundationDiscoveryUnavailable("test outage")
+        return _foundation_feeds()
+
     def search(self, **kwargs: Any) -> FoundationSearchResponse:
         if self.failure:
             raise FoundationDiscoveryUnavailable("test outage")
@@ -506,9 +632,11 @@ def test_cli_capabilities_prefers_foundation_and_keeps_stable_envelope(
     assert output["schema_version"] == "livepeer.cli.v1"
     assert output["command"] == "capabilities"
     assert output["manifest"]["discovery"]["source"] == "foundation"
-    assert output["manifest"]["source_counts"]["foundation"] == 1
+    assert output["manifest"]["discovery"]["fallback_used"] is False
+    assert output["manifest"]["source_counts"]["foundation"] == 3
+    assert output["manifest"]["source_counts"]["orchestrator_discovery"] == 2
     assert any(
-        item["api_profile_id"] == "openai.audio-transcriptions.multipart@1"
+        item["capability"] == "rembg-bg-remove"
         for item in output["manifest"]["items"]
     )
     assert not any(
@@ -540,6 +668,83 @@ def test_cli_search_does_not_expose_quarantined_storyboard_metadata(
     assert rc == 0
     assert output["count"] == 0
     assert output["items"] == []
+
+
+def test_cli_search_lists_advertised_apps_without_block_or_profile_as_gaps(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: _Foundation(),
+    )
+
+    rc = cli.main(
+        [
+            "search",
+            "--capability",
+            "rembg-bg-remove",
+            "--json",
+        ]
+    )
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["count"] == 1
+    assert output["gap_count"] == 1
+    gap = output["advertised_gaps"][0]
+    assert gap["catalog_access"] == {
+        "status": "advertised_gap",
+        "executable": False,
+        "block_type": "",
+        "profile_available": False,
+        "reason": "no_installed_typed_block_or_interface_profile",
+    }
+    assert gap["coverage_status"] == "advertised_gap"
+    assert gap["capability"] == "rembg-bg-remove"
+    assert set(gap["sources"]) == {"foundation", "orchestrator_discovery"}
+    assert gap["price_per_work_unit_wei"] == "123"
+
+
+def test_validate_remains_static_when_foundation_source_is_configured(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    workflow = tmp_path / "workflow.json"
+    workflow.write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "inputs": [],
+                "steps": [],
+                "outputs": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(
+        "LIVEPEER_FOUNDATION_DISCOVERY_URL",
+        "https://discover.livepeer.example",
+    )
+    monkeypatch.setattr(
+        cli,
+        "validate_public_workflow",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: pytest.fail("validate must not construct discovery"),
+    )
+
+    rc = cli.main(["validate", str(workflow), "--json"])
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["command"] == "validate"
+    assert output["ok"] is True
 
 
 def test_cli_search_can_resolve_exact_foundation_access_without_secrets(

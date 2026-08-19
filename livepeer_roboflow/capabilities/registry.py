@@ -35,6 +35,7 @@ CAPABILITY_MERGE_POLICY = {
     "conflict_audit": "field_path_sources_policy_redacted_values",
     "source_order": [
         "foundation",
+        "orchestrator_discovery",
         "loc",
         "runners.toml",
         "local_manifest",
@@ -73,6 +74,8 @@ _SOURCE_PRIORITY = {
     source: index
     for index, source in enumerate(CAPABILITY_MERGE_POLICY["source_order"])
 }
+FOUNDATION_FEED_SOURCE = "foundation"
+ORCHESTRATOR_DISCOVERY_SOURCE = "orchestrator_discovery"
 
 
 def _unique(values: Iterable[str]) -> Tuple[str, ...]:
@@ -835,6 +838,77 @@ class CapabilityRegistry:
             )
         return cls(entries)
 
+    @classmethod
+    def from_foundation_discovery_feeds(
+        cls,
+        *,
+        capabilities_payload: Mapping[str, Any],
+        raw_payload: Sequence[Mapping[str, Any]] = (),
+        orchestrator_documents: Sequence[Mapping[str, Any]] = (),
+        environ: Optional[Mapping[str, str]] = None,
+    ) -> "CapabilityRegistry":
+        """Normalize deployed ``/v1/discovery/*`` feed shapes.
+
+        The Foundation materialized discovery endpoints advertise availability,
+        not executable kit bindings. They become discoverable catalog entries
+        backed by the caller-selected provider only when the caller has that
+        provider configured.
+        """
+
+        env = os.environ if environ is None else environ
+        gateway_ready = _gateway_ready(env)
+        entries: list[CapabilityManifestEntry] = []
+        raw_index = _foundation_raw_index(raw_payload)
+        feed_entries = capabilities_payload.get("entries")
+        if not isinstance(feed_entries, list):
+            feed_entries = []
+        capabilities = capabilities_payload.get("capabilities")
+        if not isinstance(capabilities, list):
+            capabilities = []
+
+        seen_capabilities: set[str] = set()
+        for raw_entry in feed_entries:
+            if not isinstance(raw_entry, Mapping):
+                continue
+            capability = str(raw_entry.get("capability") or "").strip()
+            if not capability:
+                continue
+            seen_capabilities.add(capability)
+            service_type = str(raw_entry.get("serviceType") or "").strip()
+            offering_ids = _unique(raw_entry.get("offeringIds") or ())
+            offerings = offering_ids or (capability,)
+            for offering in offerings:
+                entries.append(
+                    _foundation_feed_entry(
+                        capability=capability,
+                        offering=offering,
+                        service_type=service_type,
+                        raw_rows=raw_index.get(capability, ()),
+                        gateway_ready=gateway_ready,
+                    )
+                )
+
+        for capability in _unique(capabilities):
+            if capability in seen_capabilities:
+                continue
+            entries.append(
+                _foundation_feed_entry(
+                    capability=capability,
+                    offering=capability,
+                    service_type="",
+                    raw_rows=raw_index.get(capability, ()),
+                    gateway_ready=gateway_ready,
+                )
+            )
+
+        entries.extend(
+            _orchestrator_discovery_entries(
+                orchestrator_documents,
+                gateway_ready=gateway_ready,
+            )
+        )
+        return cls(entries)
+
 
 def build_capability_registry(
     *,
@@ -884,6 +958,201 @@ def build_capability_registry(
     if include_block_metadata:
         entries.extend(CapabilityRegistry.from_registered_blocks().entries)
     return CapabilityRegistry(entries)
+
+
+def _gateway_ready(env: Mapping[str, str]) -> bool:
+    from .gateway_sdk import gateway_sdk_configured
+
+    return gateway_sdk_configured(env)
+
+
+def _foundation_raw_index(
+    raw_payload: Sequence[Mapping[str, Any]],
+) -> dict[str, tuple[Mapping[str, Any], ...]]:
+    index: dict[str, list[Mapping[str, Any]]] = {}
+    for row in raw_payload:
+        if not isinstance(row, Mapping):
+            continue
+        capabilities = row.get("capabilities")
+        if not isinstance(capabilities, list):
+            continue
+        public_row = {
+            "address": str(row.get("address") or "").strip(),
+            "score": row.get("score"),
+        }
+        for capability in _unique(capabilities):
+            index.setdefault(capability, []).append(public_row)
+    return {key: tuple(value) for key, value in index.items()}
+
+
+def _foundation_feed_entry(
+    *,
+    capability: str,
+    offering: str,
+    service_type: str,
+    raw_rows: Sequence[Mapping[str, Any]],
+    gateway_ready: bool,
+) -> CapabilityManifestEntry:
+    raw_addresses = _unique(row.get("address") for row in raw_rows)
+    features = _unique(
+        (
+            capability,
+            offering,
+            service_type,
+            *_collect_strings(raw_rows),
+        )
+    )
+    return CapabilityManifestEntry(
+        capability=capability,
+        offering=offering,
+        tasks=_derive_tasks(
+            capability=capability,
+            offering=offering,
+            interaction_mode="",
+            extra={"service_type": service_type},
+        ),
+        features=features,
+        providers=("gateway_sdk",),
+        sources=(FOUNDATION_FEED_SOURCE,),
+        runner_app=capability,
+        configured=gateway_ready,
+        provider_availability={"gateway_sdk": gateway_ready},
+        availability={
+            "status": "advertised" if raw_rows else "unknown",
+            "source": "foundation_discovery_raw"
+            if raw_rows
+            else "foundation_discovery_capabilities",
+            "route_count": len(raw_addresses),
+        },
+        metadata={
+            "service_type": service_type,
+            "advertised_app": capability,
+            "offering_ids": [offering] if offering != capability else [],
+            "raw_route_count": len(raw_addresses),
+            "raw_addresses": list(raw_addresses),
+            "coverage_hint": "advertised_only",
+        },
+    )
+
+
+def _orchestrator_discovery_entries(
+    documents: Sequence[Mapping[str, Any]],
+    *,
+    gateway_ready: bool,
+) -> list[CapabilityManifestEntry]:
+    entries: list[CapabilityManifestEntry] = []
+    for document in documents:
+        for address, runner in _iter_orchestrator_runners(document):
+            app = str(runner.get("app") or "").strip()
+            url = str(runner.get("url") or "").strip()
+            if not app:
+                continue
+            mode = str(runner.get("mode") or "").strip()
+            capacity = runner.get("capacity")
+            price_info = runner.get("price_info")
+            price = (
+                dict(price_info)
+                if isinstance(price_info, Mapping)
+                else {}
+            )
+            price_value, price_currency, price_unit = _price_parts(price)
+            price_per_work_unit_wei = (
+                price_value if price_currency == "wei" else ""
+            )
+            entries.append(
+                CapabilityManifestEntry(
+                    capability=app,
+                    offering=app,
+                    tasks=_derive_tasks(
+                        capability=app,
+                        offering=app,
+                        interaction_mode=mode,
+                        extra={
+                            "mode": mode,
+                            "capacity": capacity,
+                            "price_info": price,
+                        },
+                    ),
+                    features=_unique(
+                        (
+                            app,
+                            mode,
+                            *_collect_strings(capacity),
+                            *_collect_strings(price),
+                        )
+                    ),
+                    transports=_unique((_transport_for_mode(mode),)),
+                    providers=("gateway_sdk",),
+                    sources=(ORCHESTRATOR_DISCOVERY_SOURCE,),
+                    endpoint=url,
+                    runner_app=app,
+                    work_unit=price_unit,
+                    price_per_work_unit_wei=price_per_work_unit_wei,
+                    configured=gateway_ready,
+                    provider_availability={"gateway_sdk": gateway_ready},
+                    availability={
+                        "status": "observed",
+                        "source": ORCHESTRATOR_DISCOVERY_SOURCE,
+                        "route_count": 1,
+                    },
+                    metadata={
+                        "advertised_app": app,
+                        "interaction_mode": mode,
+                        "capacity": capacity,
+                        "price_info": price,
+                        "price": {
+                            "value": price_value,
+                            "currency": price_currency,
+                            "unit": price_unit,
+                        },
+                        "runner_url": url,
+                        "orchestrator_url": address,
+                    },
+                )
+            )
+    return entries
+
+
+def _iter_orchestrator_runners(
+    document: Mapping[str, Any],
+) -> Iterable[tuple[str, Mapping[str, Any]]]:
+    containers: list[Mapping[str, Any]]
+    if isinstance(document.get("runners"), list):
+        containers = [document]
+    else:
+        raw_items = document.get("items") or document.get("data") or document.get("entries")
+        if isinstance(raw_items, list):
+            containers = [
+                item for item in raw_items if isinstance(item, Mapping)
+            ]
+        else:
+            containers = []
+    for container in containers:
+        address = str(container.get("address") or "").strip()
+        runners = container.get("runners")
+        if not isinstance(runners, list):
+            continue
+        for runner in runners:
+            if isinstance(runner, Mapping):
+                yield address, runner
+
+
+def _price_parts(price_info: Mapping[str, Any]) -> tuple[str, str, str]:
+    value = str(
+        price_info.get("price")
+        or price_info.get("value")
+        or price_info.get("price_per_unit_wei")
+        or price_info.get("pricePerUnitWei")
+        or ""
+    ).strip()
+    currency = str(price_info.get("currency") or "").strip()
+    unit = str(price_info.get("unit") or price_info.get("work_unit") or "").strip()
+    if not currency and (
+        price_info.get("price_per_unit_wei")
+        or price_info.get("pricePerUnitWei")
+    ):
+        currency = "wei"
+    return value, currency, unit
 
 
 def _is_secret_path(path: str) -> bool:
