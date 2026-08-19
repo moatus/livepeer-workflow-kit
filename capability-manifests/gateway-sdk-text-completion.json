@@ -64,6 +64,6 @@
     "backend_model_provenance": "local LOC catalog backend_model and the public Hugging Face model page identify the backend/model family only; they are not the OpenAI request model",
     "model_name_guessing": false,
     "live_refresh_required_before_execution": true,
-    "live_gateway_verification": "unverified; no successful capped Gateway response has been observed for this served-model binding"
+    "live_gateway_verification": "unverified; one capped branch-SDK Gateway response completed with nonzero authorized wei for this served-model binding, but its response model/content/finish_reason did not match the interface profile worked example/schema"
   }
 }

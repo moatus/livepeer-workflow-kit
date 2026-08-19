@@ -46,7 +46,13 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   with `native_budget_exceeded` before a successful response. An installed-SDK
   capped retry with the backend_model string failed before provider work with
   `sdk_spend_controls_unavailable`, authorized_wei=0, paid_wei=0, and
-  usd=unknown. The interface profile remains `unverified`.
+  usd=unknown. After correcting the OpenAI request model to
+  `qwen3-coder-30b`, one capped branch-SDK `run_workflow` probe completed with
+  `authorized_wei=43174981534`, `paid_wei=unknown`, and `usd=unknown`; the
+  response was a chat-completion envelope but returned `model=qwen3.8-27b`,
+  `finish_reason=length`, and `message.content=null`, so it does not verify
+  the profile worked example/schema. The interface profile remains
+  `unverified`.
 - [Runtime convergence Phase 12 conditional review, 2026-08-19] Record —
   Phase 12 acceptance rests on `docs/agent-experience-report-2.md` plus
   `docs/agent-experience-report-corrective.md`; report 1 is retained as the

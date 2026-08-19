@@ -131,10 +131,13 @@ Research failed records:
   a verified generic single-shot profile because persistent generic calls are
   out of scope.
 - Real priced single-shot app: unresolved/deferred. The capped preflight failed
-  closed with `sdk_spend_controls_unavailable`, and subsequent successful
-  probes reported `paid_wei=unknown`. No additional no-ceiling paid app call
-  was run because local metadata could not enforce or directly observe spend
-  within the approved $10 cap.
+  closed with `sdk_spend_controls_unavailable`. A later capped branch-SDK
+  `vllm/qwen3-coder-30b` single-shot `run_workflow` probe completed with
+  nonzero `authorized_wei=43174981534`, but it still reported
+  `paid_wei=unknown` and `usd=unknown` and was not a persisted
+  `run --workflow <file>` CLI artifact. No additional no-ceiling paid app call
+  was run because local metadata could not enforce or directly observe exact
+  spend within the approved $10 cap.
 - Request-path amendment probe: with
   `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src` on branch
   `feat/caller-spend-ceilings`, a capped
@@ -151,11 +154,18 @@ Research failed records:
   backend_model string failed closed with `native_budget_exceeded` before a
   successful response. A separate installed-SDK capped retry failed before
   provider work with `sdk_spend_controls_unavailable`, `authorized_wei=0`,
-  `paid_wei=0`, and `usd=unknown`. The profile remains unverified.
+  `paid_wei=0`, and `usd=unknown`. After correcting the request model to
+  `qwen3-coder-30b`, one capped branch-SDK probe with request path
+  `/v1/chat/completions`, `max_price_wei=100000000000000`, and a tiny
+  `max_tokens=2` payload completed with `authorized_wei=43174981534`,
+  `paid_wei=unknown`, and `usd=unknown`. The response was a chat-completion
+  envelope, but it returned `model=qwen3.8-27b`, `finish_reason=length`, and
+  `message.content=null`; it does not match the profile worked example/schema,
+  so the profile remains unverified.
 
 ## Budget Accounting
 
-Known SDK authorization total from emitted metadata: `0 wei`.
+Known SDK authorization total from emitted metadata: `43174981534 wei`.
 Known paid total from emitted metadata: `0 wei` for failed probes and
 `unknown` for the three successful session-bootstrap probes.
 
