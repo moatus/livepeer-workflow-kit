@@ -961,6 +961,109 @@ Acceptance criteria:
 9. The full suite is green under both the branch SDK installation and stock
    1.0 installation; Phase 10 is landed in one commit.
 
+### Phase 11 — Optional spend ceiling, unlimited default
+
+Context: the product decision will be recorded later by the implementation
+commit as `decisions/023-optional-spend-ceiling.md`: the wei ceiling is a
+caller option, not a prerequisite. Gateway execution without a ceiling is the
+default and must work on stock `livepeer-gateway` 1.0; no spend-control hooks
+are used when nothing is enforced. Account allowance and run timeout remain
+outer backstops.
+
+Scope:
+
+- CLI/factory: make `--max-price-wei` optional for
+  `provider=gateway_sdk`. Absence maps to
+  `RunLimits.max_price_wei=None`, meaning unlimited. The authorizer approves
+  every tick but still accumulates `authorized_wei` when an attempt exposes
+  it, so results keep honest cost observability. Remove the
+  `gateway_max_price_required` rejection and update M5-era required-budget
+  tests.
+- Decouple executability from spend controls: on stock SDK 1.0, Gateway text
+  and audio report `executable: true`; image remains
+  `gateway_image_payload_unsupported`. Spend-controls detection gates only the
+  ceiling option. Gateway clients call the SDK without `max_price` or
+  `payment_authorizer` when no ceiling is set, and with them when a ceiling is
+  set and the SDK supports them.
+- Safety: a requested ceiling that cannot be enforced must never be silently
+  dropped. If `--max-price-wei` is set and the installed SDK lacks spend
+  controls, fail closed before provider work with
+  `sdk_spend_controls_unavailable`.
+- Update normative spec Sections 5.4, 5.5, and 6 and Overall Acceptance
+  Criteria wording from Gateway requiring a positive `max_price_wei` to the
+  requested ceiling being enforced exactly; absence means unlimited. Update
+  the kit `AGENTS.md` Safety section and skill provider guidance, still in no
+  more than two sentences: endpoint needs configured API access; Gateway
+  optionally accepts `--max-price-wei` to hard-cap spend.
+
+Acceptance criteria:
+
+1. With stock SDK 1.0, `blocks --json` reports Gateway
+   `executable: true` for text and audio; a Gateway run without
+   `--max-price-wei` constructs the runtime, reaches the SDK call path against
+   a fake stock-shaped SDK, and passes no spend-control kwargs.
+2. With stock SDK 1.0 and `--max-price-wei`, execution fails closed with
+   `sdk_spend_controls_unavailable` before provider work.
+3. With the branch SDK and `--max-price-wei`, Phase 10 enforcement is
+   unchanged: blocks use the shared ledger and an over-budget tick is refused
+   before signer I/O.
+4. With the branch SDK and no `--max-price-wei`, execution proceeds unlimited;
+   `authorized_wei` accumulates and appears in provider metadata.
+5. The full suite is green under stock and branch SDK installations; Decision
+   023 exists; spec, `AGENTS.md`, and skill wording are updated in the same
+   commit.
+
+### Phase 12 — Live agent-experience validation (REAL SPEND; needs human)
+
+Purpose: prove the actual product loop with a blind fresh agent using only
+the installed skill and CLI to author and run a multi-step Roboflow workflow
+via the Gateway backend, then improve the product from that experience. Hard
+human prerequisites before live work: the user must provision signer
+credentials into the kit `.env` (`LIVEPEER_GATEWAY_TOKEN`, never
+print/echo/commit) and give explicit written approval for real spend with an
+approximate budget. Do not proceed live without both. Use read-only discovery
+first to verify the orchestrator advertises the realtime transcription
+application; if none is advertised, report the blocker instead of faking the
+path.
+
+Scope:
+
+- Workload design offline: define a portable multi-step workflow with Gateway
+  audio transcription of a provided recording, a step that selects an
+  interesting transcript segment (`livepeer_text_completion@v1` ranking is
+  acceptable), a trim of the source media segment, and at least one more
+  meaningful caption or summary output. First investigate installed stock
+  Roboflow blocks for selection and trim; if no media-trim block exists, add a
+  small task-named local trim block to the plugin using the block -> driver
+  pattern, local execution, and no provider, rather than scripts. Report
+  findings.
+- Blind agent run 1 live: launch a fresh agent with only the installed plugin,
+  skill, and task brief. It discovers blocks, authors, validates, and runs
+  with `provider=gateway_sdk`. Per Phase 11, run once without a ceiling and
+  once with generous `--max-price-wei` if the branch SDK is installed; stock
+  SDK runs no-ceiling only. Capture the full experience report in
+  `docs/agent-experience-report-1.md`; use plain Markdown only, with no new
+  evidence schema.
+- Triage/improve: the tech lead triages the report. Implement
+  product-serving improvements; reject scaffolding and record rejected items
+  with one-line rationale in `docs/deferred-findings.md`.
+- Blind agent run 2 live: a second fresh agent repeats the task with no
+  memory of run 1. `docs/agent-experience-report-2.md` plus a short diff
+  summary completes the phase.
+
+Acceptance criteria:
+
+1. Both live runs complete the full authored workflow via
+   `provider=gateway_sdk` with genuine transcription output and a real trimmed
+   media artifact; metadata shows honest cost and authorization information.
+2. Both agents are genuinely blind.
+3. Improvement commit(s) between runs trace to report-1 items; report 2 shows
+   friction addressed or explains why not.
+4. No credentials appear in commits, reports, or logs; spend stays within the
+   user-approved budget; no new gates or evidence schemas are added; only the
+   two reports and deferred-findings updates are added as artifacts.
+5. Phase commits are recorded in the map.
+
 ## 11. Overall Acceptance Criteria
 
 ### Agent usability
