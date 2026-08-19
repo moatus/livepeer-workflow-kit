@@ -36,6 +36,10 @@ from .capabilities.image_analysis import (
     ImageAnalysisApplicationClient,
     ImageAnalysisDriver,
 )
+from .capabilities.gateway_call import (
+    GATEWAY_CALL_CAPABILITY,
+    GenericGatewayCallDriver,
+)
 from .capabilities.text_completion import (
     TEXT_COMPLETION_REQUEST_PROFILE,
     TEXT_COMPLETION_TASK,
@@ -284,6 +288,17 @@ _BASE_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
                 "executable": True,
                 "reason": "provider_binding_available",
             },
+            GATEWAY_SDK_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+        },
+    ),
+    GATEWAY_CALL_CAPABILITY: RuntimeDriverBinding(
+        capability_id=GATEWAY_CALL_CAPABILITY,
+        driver_id=GenericGatewayCallDriver.driver_id,
+        providers=(GATEWAY_SDK_PROVIDER,),
+        executability={
             GATEWAY_SDK_PROVIDER: {
                 "executable": True,
                 "reason": "provider_binding_available",
@@ -1023,7 +1038,99 @@ class _GatewaySDKUnavailableImageAnalysisClient:
         return self._limits
 
 
+class _GatewaySDKGatewayCallClient:
+    """Dynamic single-shot Gateway SDK JSON application client."""
+
+    application = "gateway_sdk/generic-single-shot-json"
+
+    def __init__(
+        self,
+        *,
+        limits: RunLimits,
+        environ: Mapping[str, str] | None = None,
+        sdk: Any | None = None,
+        spend_controls: GatewaySDKSpendControls | None = None,
+        payment_authorizer: Callable[[Any], Any] | None = None,
+    ) -> None:
+        self._limits = limits
+        self._environ = dict(os.environ if environ is None else environ)
+        self._spend_controls = (
+            spend_controls
+            if spend_controls is not None
+            else detect_gateway_sdk_spend_controls(sdk)
+        )
+        self._sdk = self._spend_controls.sdk if sdk is None else sdk
+        self._payment_authorizer = payment_authorizer or _gateway_payment_authorizer(limits)
+
+    async def call_json(
+        self,
+        *,
+        app: str,
+        payload: Mapping[str, Any],
+        content_type: str,
+        timeout_seconds: float,
+    ) -> Mapping[str, Any]:
+        del content_type
+        if not gateway_configuration_fields_present(self._environ):
+            raise FiniteWorkflowError(
+                "provider_credentials_missing",
+                f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
+            )
+        if not self._spend_controls.available:
+            _require_spend_controls_for_ceiling(self._limits, self._spend_controls)
+        if self._sdk is None:
+            raise FiniteWorkflowError(
+                "sdk_unavailable",
+                "gateway_sdk execution requires installed livepeer_gateway",
+            )
+        try:
+            config = GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
+            return await _gateway_call_runner_response(
+                sdk=self._sdk,
+                config=config,
+                application=app,
+                payload=payload,
+                timeout_seconds=timeout_seconds,
+                limits=self._limits,
+                payment_authorizer=self._payment_authorizer,
+            )
+        except Exception as exc:
+            raise _map_gateway_sdk_runtime_error(
+                self._sdk,
+                exc,
+                payment_authorizer=self._payment_authorizer,
+            ) from exc
+
+
 async def _gateway_call_runner_json(
+    *,
+    sdk: Any,
+    config: GatewaySDKConfig,
+    application: str,
+    payload: Mapping[str, Any],
+    timeout_seconds: float,
+    limits: RunLimits,
+    payment_authorizer: Callable[[Any], Any],
+) -> Mapping[str, Any]:
+    response = await _gateway_call_runner_response(
+        sdk=sdk,
+        config=config,
+        application=application,
+        payload=payload,
+        timeout_seconds=timeout_seconds,
+        limits=limits,
+        payment_authorizer=payment_authorizer,
+    )
+    data = response.get("data")
+    if isinstance(data, Mapping):
+        return dict(data)
+    raise FiniteWorkflowError(
+        "provider_malformed_result",
+        "gateway SDK returned a non-object JSON response",
+    )
+
+
+async def _gateway_call_runner_response(
     *,
     sdk: Any,
     config: GatewaySDKConfig,
@@ -1084,7 +1191,7 @@ async def _gateway_call_runner_json(
                 sdk.call_runner(**call_kwargs),
                 timeout=remaining,
             )
-            return _gateway_result_body(result)
+            return _gateway_result_payload(result)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1111,14 +1218,55 @@ async def _gateway_call_runner_json(
 
 
 def _gateway_result_body(result: Any) -> Mapping[str, Any]:
-    data = getattr(result, "data", None)
+    payload = _gateway_result_payload(result)
+    data = payload.get("data")
     if isinstance(data, Mapping):
         return dict(data)
-    if isinstance(result, Mapping):
-        return dict(result)
     raise FiniteWorkflowError(
         "provider_malformed_result",
-        "gateway SDK returned a non-object response",
+        "gateway SDK returned a non-object JSON response",
+    )
+
+
+def _gateway_result_payload(result: Any) -> Mapping[str, Any]:
+    data = getattr(result, "data", None)
+    content = getattr(result, "content", None)
+    content_type = str(getattr(result, "content_type", "") or "")
+    if isinstance(content, (bytes, str)):
+        return {
+            "data": None,
+            "content": content,
+            "content_type": content_type,
+        }
+    if isinstance(data, Mapping):
+        return {
+            "data": dict(data),
+            "content": None,
+            "content_type": content_type or "application/json",
+        }
+    if isinstance(result, Mapping):
+        if "data" in result or "content" in result or "content_type" in result:
+            result_data = result.get("data")
+            result_content = result.get("content")
+            return {
+                "data": (
+                    None
+                    if isinstance(result_content, (bytes, str))
+                    else dict(result_data)
+                    if isinstance(result_data, Mapping)
+                    else None
+                ),
+                "content": result_content,
+                "content_type": str(result.get("content_type") or ""),
+            }
+        return {
+            "data": dict(result),
+            "content": None,
+            "content_type": "application/json",
+        }
+    raise FiniteWorkflowError(
+        "provider_malformed_result",
+        "gateway SDK returned a malformed response",
     )
 
 
@@ -1548,14 +1696,26 @@ def create_livepeer_runtime(
         max_price_wei=max_price_wei,
     )
     deadline = time.monotonic() + _parse_timeout_seconds(timeout_seconds)
+    limits = RunLimits(
+        deadline=deadline,
+        cancellation=CancellationState(),
+        max_price_wei=native_budget,
+    )
+    bound_application_clients = dict(application_clients or {})
+    if (
+        selected == GATEWAY_SDK_PROVIDER
+        and GenericGatewayCallDriver.driver_id not in bound_application_clients
+    ):
+        bound_application_clients[GenericGatewayCallDriver.driver_id] = (
+            _GatewaySDKGatewayCallClient(
+                limits=limits,
+                environ=environ,
+            )
+        )
     return LivepeerRuntime(
         provider=selected,  # type: ignore[arg-type]
-        limits=RunLimits(
-            deadline=deadline,
-            cancellation=CancellationState(),
-            max_price_wei=native_budget,
-        ),
-        application_clients=application_clients,
+        limits=limits,
+        application_clients=bound_application_clients,
         environ=environ,
     )
 
@@ -1860,6 +2020,7 @@ def _metadata_key_has_provider_claim(key: Any) -> bool:
 __all__ = [
     "CancellationState",
     "GatewaySDKSpendControls",
+    "GenericGatewayCallDriver",
     "LivepeerRuntime",
     "GatewaySDKPersistentApplicationClient",
     "ImageAnalysisDriver",

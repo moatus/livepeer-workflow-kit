@@ -1,0 +1,264 @@
+"""Generic single-shot Gateway application call driver."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+import time
+from typing import Any, Mapping, Protocol
+
+
+GATEWAY_CALL_CAPABILITY = "gateway.call"
+GATEWAY_CALL_PROFILE = "livepeer.gateway-call.single-shot-json@v1"
+GATEWAY_CALL_DEFAULT_CONTENT_TYPE = "application/json"
+GATEWAY_CALL_MAX_PAYLOAD_BYTES = 1_000_000
+
+
+class GatewayCallProtocolError(ValueError):
+    """Stable, body-free failure at the generic Gateway call boundary."""
+
+    def __init__(self, code: str, summary: str) -> None:
+        super().__init__(summary)
+        self.code = code
+        self.summary = summary
+
+
+@dataclass(frozen=True)
+class PreparedGatewayCall:
+    app: str
+    payload: dict[str, Any]
+    request_content_type: str
+    payload_bytes: bytes
+    timeout_seconds: float
+
+
+class GatewayCallApplicationClient(Protocol):
+    async def call_json(
+        self,
+        *,
+        app: str,
+        payload: Mapping[str, Any],
+        content_type: str,
+        timeout_seconds: float,
+    ) -> Mapping[str, Any]: ...
+
+
+class GenericGatewayCallDriver:
+    """Passthrough driver for one advertised single-shot Gateway JSON app."""
+
+    driver_id = "gateway.call.single-shot-json@v1"
+
+    async def prepare(
+        self, inputs: Mapping[str, Any], *, deadline: float
+    ) -> PreparedGatewayCall:
+        app = _non_empty_string(
+            inputs.get("app"),
+            field="app",
+            code="gateway_app_invalid",
+            max_length=256,
+        )
+        payload = _json_object(inputs.get("payload"))
+        payload_bytes = _canonical_payload_bytes(payload)
+        if len(payload_bytes) > GATEWAY_CALL_MAX_PAYLOAD_BYTES:
+            raise GatewayCallProtocolError(
+                "gateway_payload_too_large",
+                "generic gateway call payload exceeds the offline safety bound",
+            )
+        content_type = _content_type(
+            inputs.get("content_type", GATEWAY_CALL_DEFAULT_CONTENT_TYPE)
+        )
+        timeout_seconds = _timeout_seconds(inputs.get("timeout_seconds"), deadline)
+        return PreparedGatewayCall(
+            app=app,
+            payload=payload,
+            request_content_type=content_type,
+            payload_bytes=payload_bytes,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def invoke(
+        self,
+        application: GatewayCallApplicationClient,
+        prepared: PreparedGatewayCall,
+    ) -> Mapping[str, Any]:
+        raw = await application.call_json(
+            app=prepared.app,
+            payload=prepared.payload,
+            content_type=prepared.request_content_type,
+            timeout_seconds=prepared.timeout_seconds,
+        )
+        if not isinstance(raw, Mapping):
+            raise GatewayCallProtocolError(
+                "gateway_response_malformed",
+                "generic gateway call application returned a non-object carrier",
+            )
+        return {"raw": dict(raw), "request": prepared}
+
+    def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw = result.get("raw")
+        prepared = result.get("request")
+        if not isinstance(raw, Mapping) or not isinstance(prepared, PreparedGatewayCall):
+            raise GatewayCallProtocolError(
+                "gateway_response_malformed",
+                "generic gateway call returned a malformed response envelope",
+            )
+        response_content_type = _response_content_type(raw)
+        parsed = raw.get("data")
+        raw_content = raw.get("content")
+        if isinstance(parsed, Mapping):
+            data = _json_object(parsed)
+            content = ""
+            response_bytes = _canonical_payload_bytes(data)
+        else:
+            data = {}
+            content, response_bytes = _decode_content(raw_content)
+        metadata: dict[str, Any] = {
+            "driver_id": self.driver_id,
+            "application": prepared.app,
+            "protocol": GATEWAY_CALL_PROFILE,
+            "request_bounds": {
+                "content_type": prepared.request_content_type,
+                "payload_bytes": len(prepared.payload_bytes),
+                "timeout_seconds": prepared.timeout_seconds,
+            },
+            "response_content_type": response_content_type,
+            "response_sha256": hashlib.sha256(response_bytes).hexdigest(),
+            "operation_count": 1,
+        }
+        return {
+            "status": "completed",
+            "data": {
+                "data": data,
+                "content": content,
+                "content_type": response_content_type,
+            },
+            "usage": {},
+            "events": [],
+            "provider_metadata": metadata,
+        }
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise GatewayCallProtocolError(
+            "gateway_payload_invalid",
+            "generic gateway call payload must be a JSON object",
+        )
+    try:
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        decoded = json.loads(encoded.decode("utf-8"))
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise GatewayCallProtocolError(
+            "gateway_payload_invalid",
+            "generic gateway call payload must be JSON encodable",
+        ) from exc
+    if not isinstance(decoded, dict):
+        raise GatewayCallProtocolError(
+            "gateway_payload_invalid",
+            "generic gateway call payload must be a JSON object",
+        )
+    return decoded
+
+
+def _canonical_payload_bytes(value: Mapping[str, Any]) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def _non_empty_string(
+    value: Any,
+    *,
+    field: str,
+    code: str,
+    max_length: int,
+) -> str:
+    if not isinstance(value, str):
+        raise GatewayCallProtocolError(code, f"{field} must be a non-empty string")
+    stripped = value.strip()
+    if not stripped or len(stripped) > max_length:
+        raise GatewayCallProtocolError(code, f"{field} must be a non-empty string")
+    if any(character in stripped for character in "\r\n\t"):
+        raise GatewayCallProtocolError(code, f"{field} contains control characters")
+    return stripped
+
+
+def _content_type(value: Any) -> str:
+    if value is None:
+        return GATEWAY_CALL_DEFAULT_CONTENT_TYPE
+    return _non_empty_string(
+        value,
+        field="content_type",
+        code="gateway_content_type_invalid",
+        max_length=128,
+    )
+
+
+def _timeout_seconds(value: Any, deadline: float) -> float:
+    remaining = max(0.001, deadline - time.monotonic())
+    if value is None:
+        return remaining
+    if isinstance(value, bool):
+        raise GatewayCallProtocolError(
+            "gateway_timeout_invalid", "timeout_seconds must be a positive number"
+        )
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise GatewayCallProtocolError(
+            "gateway_timeout_invalid", "timeout_seconds must be a positive number"
+        ) from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise GatewayCallProtocolError(
+            "gateway_timeout_invalid", "timeout_seconds must be a positive number"
+        )
+    return max(0.001, min(parsed, remaining))
+
+
+def _response_content_type(raw: Mapping[str, Any]) -> str:
+    value = raw.get("content_type")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(raw.get("data"), Mapping):
+        return GATEWAY_CALL_DEFAULT_CONTENT_TYPE
+    return "application/octet-stream"
+
+
+def _decode_content(value: Any) -> tuple[str, bytes]:
+    if value is None:
+        return "", b""
+    if isinstance(value, str):
+        encoded = value.encode("utf-8")
+        return value, encoded
+    if isinstance(value, bytes):
+        try:
+            return value.decode("utf-8"), value
+        except UnicodeDecodeError:
+            return base64.b64encode(value).decode("ascii"), value
+    raise GatewayCallProtocolError(
+        "gateway_response_malformed",
+        "generic gateway call non-JSON response must be bytes or text",
+    )
+
+
+__all__ = [
+    "GATEWAY_CALL_CAPABILITY",
+    "GATEWAY_CALL_DEFAULT_CONTENT_TYPE",
+    "GATEWAY_CALL_PROFILE",
+    "GenericGatewayCallDriver",
+    "GatewayCallApplicationClient",
+    "GatewayCallProtocolError",
+    "PreparedGatewayCall",
+]

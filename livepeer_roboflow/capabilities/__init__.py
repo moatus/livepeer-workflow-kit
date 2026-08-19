@@ -77,6 +77,15 @@ from .image_analysis import (
     ImageAnalysisProtocolError,
     PreparedImageAnalysisCall,
 )
+from .gateway_call import (
+    GATEWAY_CALL_CAPABILITY,
+    GATEWAY_CALL_DEFAULT_CONTENT_TYPE,
+    GATEWAY_CALL_PROFILE,
+    GatewayCallApplicationClient,
+    GatewayCallProtocolError,
+    GenericGatewayCallDriver,
+    PreparedGatewayCall,
+)
 from .gateway_sdk_offline import GatewaySDKSessionTransport
 from .gateway_sdk import (
     DOCTOR_STATES as GATEWAY_SDK_DOCTOR_STATES,
@@ -225,4 +234,11 @@ __all__ = [
     "ImageAnalysisDriver",
     "ImageAnalysisProtocolError",
     "PreparedImageAnalysisCall",
+    "GATEWAY_CALL_CAPABILITY",
+    "GATEWAY_CALL_DEFAULT_CONTENT_TYPE",
+    "GATEWAY_CALL_PROFILE",
+    "GatewayCallApplicationClient",
+    "GatewayCallProtocolError",
+    "GenericGatewayCallDriver",
+    "PreparedGatewayCall",
 ]

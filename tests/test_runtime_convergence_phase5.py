@@ -46,11 +46,13 @@ from inference.core.workflows.prototypes.block import (  # noqa: E402
 
 LIVEPEER_TEXT = "roboflow_livepeer_blocks/livepeer_text_completion@v1"
 LIVEPEER_AUDIO = "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1"
+LIVEPEER_GATEWAY_CALL = "roboflow_livepeer_blocks/livepeer_gateway_call@v1"
 LIVEPEER_IMAGE = "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
 STOCK_CREDENTIAL_INPUT_BLOCK = "roboflow_core/anthropic_claude@v3"
 CONVERGED_LIVEPEER_BLOCKS = {
     LIVEPEER_TEXT: "text.completion",
     LIVEPEER_AUDIO: "audio.transcription",
+    LIVEPEER_GATEWAY_CALL: "gateway.call",
     LIVEPEER_IMAGE: "image.analysis",
 }
 

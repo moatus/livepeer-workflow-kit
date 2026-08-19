@@ -73,12 +73,14 @@ def load_blocks():
     modules, but they are not part of the default authoring surface.
     """
     from .block import LivepeerAudioTranscribeV1
+    from .gateway_call import LivepeerGatewayCallV1
     from .image_blocks import LivepeerImageScreenUnderstandingV1
     from .local_media import LivepeerLocalMediaTrimV1
     from .text_completion import LivepeerTextCompletionV1
 
     return [
         LivepeerAudioTranscribeV1,
+        LivepeerGatewayCallV1,
         LivepeerImageScreenUnderstandingV1,
         LivepeerLocalMediaTrimV1,
         LivepeerTextCompletionV1,
