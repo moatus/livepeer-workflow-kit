@@ -45,19 +45,24 @@
       "response_media_type": "application/json",
       "request_profile": "openai.chat-completions@v1",
       "response_profile": "openai.chat-completion@v1",
-      "model_binding": "application",
+      "model_binding": "served_model",
+      "served_model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
       "streaming": false
     }
   },
   "sources": [
     "gates/gateway-sdk-primary/evidence/m3-reviewed-application-contract.json",
     "gates/gateway-sdk-primary/evidence/m0-sdk-canary.json",
-    "gates/gateway-sdk-primary/evidence/m0-sdk-inspection.json"
+    "gates/gateway-sdk-primary/evidence/m0-sdk-inspection.json",
+    "gates/phase-2/evidence/loc-capability-catalog.json",
+    "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct"
   ],
   "provenance": {
     "application_identity": "M0 historical canary and read-only SDK discovery evidence",
-    "request_contract": "in-kit reviewed request schema bound to the M0 canary producer",
+    "request_contract": "in-kit reviewed request schema bound to the M0 canary producer; request_path remains /v1/chat/completions",
+    "served_model_identity": "local LOC catalog evidence records backend_model Qwen/Qwen3-Coder-30B-A3B-Instruct separately from the Livepeer app id; the public Hugging Face model page confirms the model repository exists",
     "model_name_guessing": false,
-    "live_refresh_required_before_execution": true
+    "live_refresh_required_before_execution": true,
+    "live_gateway_verification": "unverified; no successful capped Gateway response has been observed for this served-model binding"
   }
 }

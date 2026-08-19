@@ -301,6 +301,13 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     assert vllm.metadata["gateway_sdk"]["application_contract"]["request_path"] == (
         "/v1/chat/completions"
     )
+    contract = TextCompletionApplicationContract.from_entry(vllm)
+    assert contract.application == "vllm/qwen3-coder-30b"
+    assert contract.request_model == "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+    assert vllm.runner_app == "vllm/qwen3-coder-30b"
+    assert vllm.metadata["gateway_sdk"]["application_contract"][
+        "model_binding"
+    ] == "served_model"
     assert rembg.metadata["research_failed"]["verification"] == {
         "status": "unverified"
     }

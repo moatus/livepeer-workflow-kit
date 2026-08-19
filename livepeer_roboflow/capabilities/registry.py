@@ -1175,6 +1175,10 @@ def _profile_manifest_entry(
         request_content_type=request_content_type,
         response_content_type=response_content_type,
         request_path=request_path,
+        served_model=_profile_served_model(
+            request=request,
+            network_binding=network_binding,
+        ),
     )
     return CapabilityManifestEntry(
         capability=capability,
@@ -1217,6 +1221,7 @@ def _gateway_application_contract_for_profile(
     request_content_type: str,
     response_content_type: str,
     request_path: str = "",
+    served_model: str = "",
 ) -> Mapping[str, Any]:
     contract: Dict[str, Any] = {
         "request_media_type": request_content_type,
@@ -1238,10 +1243,38 @@ def _gateway_application_contract_for_profile(
                 "method": "POST",
                 "path_binding": "discovery_runner_url",
                 "response_profile": TEXT_COMPLETION_RESPONSE_PROFILE,
-                "model_binding": "application",
+                "model_binding": "served_model" if served_model else "application",
+                **({"served_model": served_model} if served_model else {}),
             }
         )
     return contract
+
+
+def _profile_served_model(
+    *,
+    request: Mapping[str, Any],
+    network_binding: Mapping[str, Any],
+) -> str:
+    constraints = network_binding.get("constraints")
+    constraints = constraints if isinstance(constraints, Mapping) else {}
+    explicit = _first_present_mapping_value(
+        constraints,
+        ("servedModel", "served_model", "openaiModel", "openai_model"),
+    )
+    if explicit:
+        return explicit
+    schema = request.get("schema")
+    if not isinstance(schema, Mapping):
+        return ""
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        return ""
+    model_property = properties.get("model")
+    if not isinstance(model_property, Mapping):
+        return ""
+    default = _present_string(model_property.get("default"))
+    const = _present_string(model_property.get("const"))
+    return default or const
 
 
 def _research_failed_manifest_entry(

@@ -520,6 +520,39 @@ def test_detection_on_text_workflow_uses_one_authorizer_and_refuses_before_signe
     assert len(sdk.call_runner_calls) == 2
 
 
+def test_gateway_text_runtime_routes_by_app_but_sends_served_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=1)
+    _install_gateway_fixture(monkeypatch, sdk)
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="gateway_sdk",
+        max_price_wei=10,
+        timeout_seconds=30,
+    )
+
+    try:
+        result = asyncio.run(
+            runtime.execute(
+                runtime_module.OpenAITextCompletionDriver(),
+                {
+                    "prompt": "hello",
+                    "max_tokens": 1,
+                    "temperature": 0.0,
+                },
+            )
+        )
+    finally:
+        asyncio.run(runtime.aclose())
+
+    assert result["status"] == "completed"
+    assert sdk.selector_calls[0]["app"] == "vllm/qwen3-coder-30b"
+    assert sdk.call_runner_calls[0]["payload"]["model"] == (
+        "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+    )
+    assert result["provider_metadata"]["cost"]["native"]["authorized_wei"] == "1"
+
+
 def test_detection_on_refuses_missing_attempt_price_before_signer_io(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

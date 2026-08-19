@@ -19,7 +19,7 @@
         "model": {
           "type": "string",
           "minLength": 1,
-          "default": "vllm/qwen3-coder-30b"
+          "default": "Qwen/Qwen3-Coder-30B-A3B-Instruct"
         },
         "messages": {
           "type": "array",
@@ -204,7 +204,7 @@
       "contentType": "application/json",
       "path": "/v1/chat/completions",
       "payload": {
-        "model": "vllm/qwen3-coder-30b",
+        "model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
         "messages": [
           {
             "role": "user",
@@ -248,11 +248,12 @@
     "constraints": {
       "mode": "single-shot",
       "requestContentType": "application/json",
-      "requestPath": "/v1/chat/completions"
+      "requestPath": "/v1/chat/completions",
+      "servedModel": "Qwen/Qwen3-Coder-30B-A3B-Instruct"
     },
     "extra": {
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "probeStatus": "failed_provider_transport",
+      "probeStatus": "sdk_spend_controls_unavailable_after_served_model_binding",
       "cost": {
         "authorizedWei": "0",
         "paidWei": "0",
@@ -276,8 +277,18 @@
       "summary": "The app is advertised as an OpenAI-compatible chat completion runner; the restored detailed schema follows that public API family."
     },
     {
+      "method": "source",
+      "sourcePath": "gates/phase-2/evidence/loc-capability-catalog.json",
+      "summary": "The local LOC capability catalog records the Livepeer offering id separately from vLLM metadata: backend_model is Qwen/Qwen3-Coder-30B-A3B-Instruct while served_model_name/openai.model are runner-facing names, so the OpenAI model field is not the Livepeer app id."
+    },
+    {
+      "method": "source",
+      "sourceUrl": "https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct",
+      "summary": "The public Hugging Face model repository exists for Qwen/Qwen3-Coder-30B-A3B-Instruct. This supports the served-model identifier only; it is not live Gateway verification."
+    },
+    {
       "method": "probe",
-      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but failed with provider_transport_failed/LivepeerHTTPError when the OpenAI-compatible JSON payload was posted to the runner root. After request_path support was added, a capped branch-SDK probe to /v1/chat/completions also failed with HTTP 404 because the runner reported that model vllm/qwen3-coder-30b does not exist. No successful response was observed; authorized_wei=0, paid_wei=0, and usd=unknown."
+      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but failed with provider_transport_failed/LivepeerHTTPError when the OpenAI-compatible JSON payload was posted to the runner root. After request_path support was added, a capped branch-SDK probe to /v1/chat/completions also failed with HTTP 404 because the runner reported that model vllm/qwen3-coder-30b does not exist. A later capped attempt using Qwen/Qwen3-Coder-30B-A3B-Instruct failed closed before runner I/O with native_budget_exceeded under the selected ceiling. This amendment also ran one installed-SDK capped probe using Qwen/Qwen3-Coder-30B-A3B-Instruct and /v1/chat/completions; it failed before provider work with sdk_spend_controls_unavailable. No successful response was observed; authorized_wei=0, paid_wei=0, and usd=unknown."
     }
   ],
   "verification": {

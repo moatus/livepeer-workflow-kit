@@ -34,6 +34,16 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   / HTTP 404 because the runner reported the model id unavailable. No profile
   was marked verified; keep the real priced single-shot evidence deferred
   until an advertised app/profile pair returns a successful capped response.
+- [Advertised capability vLLM model-binding amendment, 2026-08-19] Deferred
+  live criterion — local LOC catalog evidence and the public Hugging Face
+  model page now bind the OpenAI request `model` field to
+  `Qwen/Qwen3-Coder-30B-A3B-Instruct` while Gateway routing still uses
+  `vllm/qwen3-coder-30b` / `vllm-qwen3-coder-30b-sdk-canary`. The one capped
+  attempt with this served model failed closed with `native_budget_exceeded`
+  before a successful response; an installed-SDK capped probe in this
+  amendment also failed before provider work with
+  `sdk_spend_controls_unavailable`, authorized_wei=0, paid_wei=0, and
+  usd=unknown. The interface profile remains `unverified`.
 - [Runtime convergence Phase 12 conditional review, 2026-08-19] Record —
   Phase 12 acceptance rests on `docs/agent-experience-report-2.md` plus
   `docs/agent-experience-report-corrective.md`; report 1 is retained as the

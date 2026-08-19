@@ -82,6 +82,7 @@ _CONTRACT_FIELDS = {
     "request_profile",
     "response_media_type",
     "response_profile",
+    "served_model",
     "streaming",
     "task",
 }
@@ -251,11 +252,13 @@ class TextCompletionInputs:
             timeout_seconds=timeout,
         )
 
-    def application_payload(self, *, application: str) -> dict[str, Any]:
+    def application_payload(
+        self, *, application: str, model: str | None = None
+    ) -> dict[str, Any]:
         """Return the exact non-streaming OpenAI chat-completion JSON body."""
 
         return {
-            "model": application,
+            "model": model or application,
             "messages": [{"role": "user", "content": self.prompt}],
             "max_tokens": self.max_tokens,
             "temperature": self.temperature,
@@ -282,6 +285,11 @@ class TextCompletionApplicationContract:
     request_profile: str = TEXT_COMPLETION_REQUEST_PROFILE
     response_profile: str = TEXT_COMPLETION_RESPONSE_PROFILE
     request_path: str = ""
+    served_model: str = ""
+
+    @property
+    def request_model(self) -> str:
+        return self.served_model or self.application
 
     @classmethod
     def from_entry(cls, entry: Any) -> "TextCompletionApplicationContract":
@@ -313,7 +321,6 @@ class TextCompletionApplicationContract:
             "path_binding": "discovery_runner_url",
             "request_media_type": "application/json",
             "response_media_type": "application/json",
-            "model_binding": "application",
             "streaming": False,
         }
         if not application or application != entry_application:
@@ -327,6 +334,21 @@ class TextCompletionApplicationContract:
                     "sdk_application_contract_incompatible",
                     f"SDK application contract field {key} is incompatible",
                 )
+        model_binding = contract.get("model_binding", "application")
+        if model_binding == "application":
+            served_model = ""
+        elif model_binding == "served_model":
+            served_model = str(contract.get("served_model") or "").strip()
+            if not served_model:
+                raise TextCompletionProfileError(
+                    "sdk_application_contract_incompatible",
+                    "SDK application contract field served_model is required",
+                )
+        else:
+            raise TextCompletionProfileError(
+                "sdk_application_contract_incompatible",
+                "SDK application contract field model_binding is incompatible",
+            )
         if getattr(entry, "api_profile_id", "") != TEXT_COMPLETION_REQUEST_PROFILE:
             raise TextCompletionProfileError(
                 "sdk_application_profile_mismatch",
@@ -338,7 +360,11 @@ class TextCompletionApplicationContract:
             )
         except GatewayCallProtocolError as exc:
             raise TextCompletionProfileError(exc.code, exc.summary) from exc
-        return cls(application=application, request_path=request_path)
+        return cls(
+            application=application,
+            request_path=request_path,
+            served_model=served_model,
+        )
 
 
 @dataclass(frozen=True)
@@ -964,15 +990,17 @@ class TextCompletionCapabilityAdapter:
                 "operation_count": 1,
             }
             if provider == "gateway_sdk":
-                application = TextCompletionApplicationContract.from_entry(
-                    entry
-                ).application
+                contract = TextCompletionApplicationContract.from_entry(entry)
+                application = contract.application
                 if application != str(entry.runner_app or "").strip():
                     raise TextCompletionProfileError(
                         "sdk_application_contract_mismatch",
                         "selected application differs from the reviewed request contract",
                     )
-                invocation_input = inputs.application_payload(application=application)
+                invocation_input = inputs.application_payload(
+                    application=application,
+                    model=contract.request_model,
+                )
             from .adapters import CapabilityInvocation
 
             invocation = CapabilityInvocation(

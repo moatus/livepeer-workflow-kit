@@ -188,6 +188,7 @@ _GATEWAY_IMAGE_PAYLOAD_MESSAGE = (
 
 class TextCompletionApplicationClient(Protocol):
     application: str
+    request_model: str
 
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float
@@ -235,7 +236,10 @@ class OpenAITextCompletionDriver:
         application: TextCompletionApplicationClient,
         prepared: PreparedTextCompletionCall,
     ) -> Mapping[str, Any]:
-        payload = prepared.inputs.application_payload(application=application.application)
+        payload = prepared.inputs.application_payload(
+            application=application.application,
+            model=getattr(application, "request_model", application.application),
+        )
         raw = await application.complete_chat(
             payload,
             timeout_seconds=max(0.001, prepared.inputs.timeout_seconds),
@@ -621,6 +625,7 @@ class EndpointTextCompletionApplicationClient:
         self.api_key = str(api_key)
         self.base_url = str(base_url or DEFAULT_OPEN_CLEARINGHOUSE_URL).rstrip("/")
         self.application = str(application or offering)
+        self.request_model = self.application
         self.capability = str(capability)
         self.offering = str(offering)
         self._client = http_client if http_client is not None else _httpx_client()
@@ -872,6 +877,7 @@ class _GatewaySDKTextClient:
         self._entry = matches[0]
         contract = TextCompletionApplicationContract.from_entry(self._entry)
         self.application = contract.application
+        self.request_model = contract.request_model
         self._request_path = contract.request_path
 
     async def complete_chat(
