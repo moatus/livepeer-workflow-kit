@@ -19,7 +19,7 @@ and the governing documents themselves would regenerate the drift.
 ## Decision
 
 Adopt the Livepeer Roboflow Runtime Convergence Specification
-(`docs/specifications/gateway-sdk-block-runtime-refactor.md`) as the normative
+(`docs/specifications/001-gateway-sdk-block-runtime-refactor.md`) as the normative
 product design. In summary:
 
 - Stock Roboflow is the only workflow engine. The kit is an additive plugin;

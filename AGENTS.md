@@ -4,7 +4,7 @@ A stock-Roboflow application plus an additive Livepeer block plugin. Roboflow
 owns workflow semantics and execution; Livepeer blocks add media/AI
 capabilities behind two providers. The normative target design is the runtime
 convergence specification at
-`docs/specifications/gateway-sdk-block-runtime-refactor.md`, authorized by
+`docs/specifications/001-gateway-sdk-block-runtime-refactor.md`, authorized by
 `decisions/021-runtime-convergence.md`.
 
 Status: mid-convergence. The tree still contains superseded paths (one-block

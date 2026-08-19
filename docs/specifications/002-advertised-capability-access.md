@@ -2,7 +2,7 @@
 
 Status: Proposed — authorizing decision: Decision 024 (created in Phase 1)  
 Builds on: the Runtime Convergence Specification
-(`gateway-sdk-block-runtime-refactor.md`), whose invariants remain fully in
+(`001-gateway-sdk-block-runtime-refactor.md`), whose invariants remain fully in
 force  
 Scope: making every capability advertised on the Livepeer network usable by
 agents through the kit, without depending on network-side schema publication
