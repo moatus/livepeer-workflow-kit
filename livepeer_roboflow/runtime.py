@@ -14,6 +14,7 @@ import time
 import weakref
 import wave
 from typing import Any, Callable, Literal, Mapping, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 from .finite_workflow import FiniteWorkflowError
 from .capabilities import ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER
@@ -869,9 +870,9 @@ class _GatewaySDKTextClient:
                 "provider_incompatible", "no gateway_sdk text profile exists"
             )
         self._entry = matches[0]
-        self.application = TextCompletionApplicationContract.from_entry(
-            self._entry
-        ).application
+        contract = TextCompletionApplicationContract.from_entry(self._entry)
+        self.application = contract.application
+        self._request_path = contract.request_path
 
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float
@@ -898,6 +899,7 @@ class _GatewaySDKTextClient:
                 timeout_seconds=timeout_seconds,
                 limits=self._limits,
                 payment_authorizer=self._payment_authorizer,
+                request_path=self._request_path,
             )
         except Exception as exc:
             raise _map_gateway_sdk_runtime_error(
@@ -1111,6 +1113,7 @@ class _GatewaySDKGatewayCallClient:
         payload: Mapping[str, Any],
         content_type: str,
         timeout_seconds: float,
+        request_path: str = "",
     ) -> Mapping[str, Any]:
         if str(content_type).lower() != "application/json":
             raise FiniteWorkflowError(
@@ -1136,6 +1139,7 @@ class _GatewaySDKGatewayCallClient:
                 config=config,
                 application=app,
                 payload=payload,
+                request_path=request_path,
                 timeout_seconds=timeout_seconds,
                 limits=self._limits,
                 payment_authorizer=self._payment_authorizer,
@@ -1167,12 +1171,14 @@ async def _gateway_call_runner_json(
     timeout_seconds: float,
     limits: RunLimits,
     payment_authorizer: Callable[[Any], Any],
+    request_path: str = "",
 ) -> Mapping[str, Any]:
     return await _gateway_call_runner(
         sdk=sdk,
         config=config,
         application=application,
         payload=payload,
+        request_path=request_path,
         timeout_seconds=timeout_seconds,
         limits=limits,
         payment_authorizer=payment_authorizer,
@@ -1189,12 +1195,14 @@ async def _gateway_call_runner_response(
     timeout_seconds: float,
     limits: RunLimits,
     payment_authorizer: Callable[[Any], Any],
+    request_path: str = "",
 ) -> Mapping[str, Any]:
     return await _gateway_call_runner(
         sdk=sdk,
         config=config,
         application=application,
         payload=payload,
+        request_path=request_path,
         timeout_seconds=timeout_seconds,
         limits=limits,
         payment_authorizer=payment_authorizer,
@@ -1212,6 +1220,7 @@ async def _gateway_call_runner(
     limits: RunLimits,
     payment_authorizer: Callable[[Any], Any],
     decode_result: Callable[[Any], Mapping[str, Any]],
+    request_path: str = "",
 ) -> Mapping[str, Any]:
     limits.raise_if_inactive()
     selector_kwargs: dict[str, Any] = {
@@ -1253,6 +1262,19 @@ async def _gateway_call_runner(
                 "signer_headers": dict(config.signer_headers),
                 "timeout": remaining,
             }
+            if request_path:
+                if not _callable_accepts_explicit_parameters(
+                    getattr(sdk, "call_runner", None),
+                    "runner_url",
+                ):
+                    raise FiniteWorkflowError(
+                        "sdk_request_path_unsupported",
+                        "gateway_sdk call_runner must accept runner_url to target request_path",
+                    )
+                call_kwargs["runner_url"] = _runner_url_with_request_path(
+                    candidate,
+                    request_path,
+                )
             if _callable_accepts_explicit_parameters(
                 getattr(sdk, "call_runner", None),
                 *_GATEWAY_SPEND_CONTROL_PARAMETERS,
@@ -1288,6 +1310,24 @@ async def _gateway_call_runner(
         "no_compatible_runner",
         "gateway SDK discovery found no compatible runner",
     )
+
+
+def _runner_url_with_request_path(candidate: Any, request_path: str) -> str:
+    runner_url = str(getattr(candidate, "url", "") or "").strip()
+    parsed = urlsplit(runner_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise FiniteWorkflowError(
+            "provider_malformed_result",
+            "gateway SDK candidate did not expose an HTTP runner URL",
+        )
+    if parsed.query or parsed.fragment:
+        raise FiniteWorkflowError(
+            "provider_malformed_result",
+            "gateway SDK candidate runner URL must not include query or fragment",
+        )
+    base_path = parsed.path.rstrip("/")
+    path = f"{base_path}{request_path}" if base_path else request_path
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
 def _gateway_result_body(result: Any) -> Mapping[str, Any]:

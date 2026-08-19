@@ -135,6 +135,16 @@ Research failed records:
   probes reported `paid_wei=unknown`. No additional no-ceiling paid app call
   was run because local metadata could not enforce or directly observe spend
   within the approved $10 cap.
+- Request-path amendment probe: with
+  `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src` on branch
+  `feat/caller-spend-ceilings`, a capped
+  `vllm/qwen3-coder-30b` generic call used `request_path:
+  /v1/chat/completions` and `max_price_wei=100000000000000`. It reached the
+  routed app URL but failed with `provider_transport_failed` / HTTP 404 because
+  the runner reported the model id unavailable. No successful profile
+  verification was recorded. No provider metadata envelope was emitted on the
+  failed workflow; the call failed before payment authorization, so
+  `authorized_wei=0`, `paid_wei=0`, and `usd=unknown`.
 
 ## Budget Accounting
 

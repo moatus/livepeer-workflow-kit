@@ -16,6 +16,13 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   `sdk_spend_controls_unavailable`, successful session-bootstrap probes
   reported `paid_wei=unknown`, and no further no-ceiling paid calls should run
   until spend can be enforced or directly reconciled within the approved cap.
+- [Advertised capability request-path amendment, 2026-08-19] Deferred live
+  criterion — branch-SDK capped execution now reaches a profile-defined
+  request path for `vllm/qwen3-coder-30b`, but the routed
+  `/v1/chat/completions` probe still failed with `provider_transport_failed`
+  / HTTP 404 because the runner reported the model id unavailable. No profile
+  was marked verified; keep the real priced single-shot evidence deferred
+  until an advertised app/profile pair returns a successful capped response.
 - [Runtime convergence Phase 12 conditional review, 2026-08-19] Record —
   Phase 12 acceptance rests on `docs/agent-experience-report-2.md` plus
   `docs/agent-experience-report-corrective.md`; report 1 is retained as the

@@ -76,6 +76,7 @@ _CONTRACT_FIELDS = {
     "method",
     "model_binding",
     "path_binding",
+    "request_path",
     "request_media_type",
     "request_profile",
     "response_media_type",
@@ -279,6 +280,7 @@ class TextCompletionApplicationContract:
     application: str
     request_profile: str = TEXT_COMPLETION_REQUEST_PROFILE
     response_profile: str = TEXT_COMPLETION_RESPONSE_PROFILE
+    request_path: str = ""
 
     @classmethod
     def from_entry(cls, entry: Any) -> "TextCompletionApplicationContract":
@@ -329,7 +331,8 @@ class TextCompletionApplicationContract:
                 "sdk_application_profile_mismatch",
                 "catalog API profile is not the reviewed text-completion profile",
             )
-        return cls(application=application)
+        request_path = str(contract.get("request_path") or "").strip()
+        return cls(application=application, request_path=request_path)
 
 
 @dataclass(frozen=True)

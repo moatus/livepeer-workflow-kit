@@ -53,8 +53,10 @@ class LivepeerGatewayCallManifest(WorkflowBlockManifest):
                 "Calls a caller-selected Gateway app with a JSON object payload through "
                 "the shared LivepeerRuntime. The caller owns payload correctness; "
                 "catalog interface profiles, when present, describe app-specific shapes. "
-                "Phase 1 accepts application/json requests only and caps the canonical "
-                "JSON payload at 1 MB."
+                "Phase 1 accepts application/json requests only, caps the canonical "
+                "JSON payload at 1 MB, and accepts request_path only as empty, '/', "
+                "or a slash-prefixed path without query, fragment, dot segments, "
+                "escapes, or backslashes."
             ),
             "license": "Apache-2.0",
             "block_type": "model",
@@ -96,6 +98,14 @@ class LivepeerGatewayCallManifest(WorkflowBlockManifest):
         description=(
             "Optional request content type; defaults to application/json. "
             "Phase 1 rejects other request content types."
+        ),
+    )
+    request_path: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
+        default=None,
+        description=(
+            "Optional app route path such as /v1/chat/completions. Empty or / "
+            "uses the discovered runner root; absolute URLs, queries, fragments, "
+            "dot segments, escapes, and backslashes are rejected."
         ),
     )
     timeout_seconds: Union[
@@ -146,6 +156,7 @@ class LivepeerGatewayCallV1(WorkflowBlock):
         app: str,
         payload: Dict[str, Any],
         content_type: str | None = None,
+        request_path: str | None = None,
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
         if self._runtime is None:
@@ -172,6 +183,7 @@ class LivepeerGatewayCallV1(WorkflowBlock):
             "app": app,
             "payload": payload,
             "content_type": content_type,
+            "request_path": request_path,
             "timeout_seconds": timeout_seconds,
         }
         result = run_async_sync(execute(GenericGatewayCallDriver(), inputs))

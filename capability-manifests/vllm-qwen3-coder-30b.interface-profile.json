@@ -7,6 +7,7 @@
   "offeringId": "vllm-qwen3-coder-30b-sdk-canary",
   "request": {
     "contentType": "application/json",
+    "path": "/v1/chat/completions",
     "schema": {
       "type": "object",
       "additionalProperties": true,
@@ -201,6 +202,7 @@
   "workedExample": {
     "request": {
       "contentType": "application/json",
+      "path": "/v1/chat/completions",
       "payload": {
         "model": "vllm/qwen3-coder-30b",
         "messages": [
@@ -245,7 +247,8 @@
     "pricingStatus": "observed",
     "constraints": {
       "mode": "single-shot",
-      "requestContentType": "application/json"
+      "requestContentType": "application/json",
+      "requestPath": "/v1/chat/completions"
     },
     "extra": {
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
@@ -274,7 +277,7 @@
     },
     {
       "method": "probe",
-      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but failed with provider_transport_failed/LivepeerHTTPError; authorized_wei=0 and paid_wei=0 were reported."
+      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but failed with provider_transport_failed/LivepeerHTTPError when the OpenAI-compatible JSON payload was posted to the runner root. After request_path support was added, a capped branch-SDK probe to /v1/chat/completions also failed with HTTP 404 because the runner reported that model vllm/qwen3-coder-30b does not exist. No successful response was observed; authorized_wei=0, paid_wei=0, and usd=unknown."
     }
   ],
   "verification": {

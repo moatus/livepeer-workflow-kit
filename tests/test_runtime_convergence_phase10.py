@@ -99,13 +99,14 @@ class BranchSpendSDK:
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         max_price: int | None = None,
         payment_authorizer: Any = None,
         timeout: float = 5.0,
     ) -> Any:
-        del runner, method, signer_url, signer_headers, timeout
+        del runner, method, runner_url, signer_url, signer_headers, timeout
         self.call_runner_calls.append(
             {
                 "payload": dict(payload),
@@ -238,11 +239,12 @@ class StockSDK:
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         timeout: float = 5.0,
     ) -> Any:
-        del runner, method, signer_url, signer_headers, timeout
+        del runner, method, runner_url, signer_url, signer_headers, timeout
         self.runner_calls.append(dict(payload))
         return {}
 
@@ -286,13 +288,14 @@ class PriceRejectingBranchSDK(BranchSpendSDK):
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         max_price: int | None = None,
         payment_authorizer: Any = None,
         timeout: float = 5.0,
     ) -> Any:
-        del runner, payload, method, signer_url, signer_headers
+        del runner, payload, method, runner_url, signer_url, signer_headers
         del max_price, payment_authorizer, timeout
         raise self.PriceCeilingExceeded("too expensive")
 
@@ -351,6 +354,7 @@ class FirstCandidatePriceRejectingBranchSDK(BranchSpendSDK):
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         max_price: int | None = None,
@@ -358,7 +362,7 @@ class FirstCandidatePriceRejectingBranchSDK(BranchSpendSDK):
         timeout: float = 5.0,
     ) -> Any:
         if getattr(runner, "runner_id", "") == "expensive":
-            del payload, method, signer_url, signer_headers
+            del payload, method, runner_url, signer_url, signer_headers
             del max_price, payment_authorizer, timeout
             self.price_rejections += 1
             raise self.PriceCeilingExceeded("too expensive")
@@ -366,6 +370,7 @@ class FirstCandidatePriceRejectingBranchSDK(BranchSpendSDK):
             runner=runner,
             payload=payload,
             method=method,
+            runner_url=runner_url,
             signer_url=signer_url,
             signer_headers=signer_headers,
             max_price=max_price,

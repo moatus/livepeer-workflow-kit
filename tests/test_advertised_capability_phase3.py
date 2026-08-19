@@ -287,6 +287,13 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     assert vllm.metadata["interface_profile"]["request"]["contentType"] == (
         "application/json"
     )
+    assert vllm.metadata["interface_profile"]["request"]["path"] == (
+        "/v1/chat/completions"
+    )
+    assert vllm.metadata["operation"]["requestPath"] == "/v1/chat/completions"
+    assert vllm.metadata["gateway_sdk"]["application_contract"]["request_path"] == (
+        "/v1/chat/completions"
+    )
     assert rembg.metadata["research_failed"]["verification"] == {
         "status": "unverified"
     }
@@ -382,6 +389,7 @@ def test_capabilities_catalog_surfaces_profile_verification_status(
     rembg = by_key[("rembg-bg-remove", "rembg-bg-remove")]
 
     assert vllm["interface_profile"]["verification_status"] == "unverified"
+    assert vllm["interface_profile"]["request_path"] == "/v1/chat/completions"
     assert vllm["coverage_status"] == "typed_block"
     assert vllm["capability"] == "text.completion"
     assert vllm["compatibility_status"] != "incompatible"
@@ -526,6 +534,13 @@ def test_describe_block_surfaces_profile_verification_summary(
     )
     assert catalog["unverified_count"] >= 1
     assert catalog["research_failed_count"] >= 20
+    qwen = [
+        item
+        for item in catalog["items"]
+        if item["app"] == "vllm/qwen3-coder-30b"
+    ][0]
+    assert qwen["request_path"] == "/v1/chat/completions"
+    assert qwen["verification_status"] == "unverified"
     assert {
         (item["record_type"], item["verification_status"])
         for item in catalog["items"]

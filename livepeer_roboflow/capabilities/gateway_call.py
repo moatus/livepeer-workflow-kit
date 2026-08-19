@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass
 import time
 from typing import Any, Mapping, Protocol
@@ -31,6 +32,7 @@ class PreparedGatewayCall:
     app: str
     payload: dict[str, Any]
     request_content_type: str
+    request_path: str
     payload_bytes: bytes
     timeout_seconds: float
 
@@ -42,6 +44,7 @@ class GatewayCallApplicationClient(Protocol):
         app: str,
         payload: Mapping[str, Any],
         content_type: str,
+        request_path: str,
         timeout_seconds: float,
     ) -> Mapping[str, Any]: ...
 
@@ -70,11 +73,13 @@ class GenericGatewayCallDriver:
         content_type = _json_request_content_type(
             inputs.get("content_type", GATEWAY_CALL_DEFAULT_CONTENT_TYPE)
         )
+        request_path = _request_path(inputs.get("request_path"))
         timeout_seconds = _timeout_seconds(inputs.get("timeout_seconds"), deadline)
         return PreparedGatewayCall(
             app=app,
             payload=payload,
             request_content_type=content_type,
+            request_path=request_path,
             payload_bytes=payload_bytes,
             timeout_seconds=timeout_seconds,
         )
@@ -88,6 +93,7 @@ class GenericGatewayCallDriver:
             app=prepared.app,
             payload=prepared.payload,
             content_type=prepared.request_content_type,
+            request_path=prepared.request_path,
             timeout_seconds=prepared.timeout_seconds,
         )
         if not isinstance(raw, Mapping):
@@ -122,6 +128,7 @@ class GenericGatewayCallDriver:
             "protocol": GATEWAY_CALL_PROFILE,
             "request_bounds": {
                 "content_type": prepared.request_content_type,
+                "request_path": prepared.request_path or "/",
                 "payload_bytes": len(prepared.payload_bytes),
                 "timeout_seconds": prepared.timeout_seconds,
             },
@@ -213,6 +220,56 @@ def _json_request_content_type(value: Any) -> str:
             "generic gateway call only supports application/json request payloads",
         )
     return GATEWAY_CALL_DEFAULT_CONTENT_TYPE
+
+
+_REQUEST_PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._~!$&'()*+,;=:@-]+$")
+
+
+def _request_path(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str) and not value.strip():
+        return ""
+    path = _non_empty_string(
+        value,
+        field="request_path",
+        code="gateway_request_path_invalid",
+        max_length=512,
+    )
+    if path == "/":
+        return ""
+    if "://" in path or path.startswith("//"):
+        raise GatewayCallProtocolError(
+            "gateway_request_path_invalid",
+            "request_path must be a path, not an absolute URL",
+        )
+    if "?" in path or "#" in path:
+        raise GatewayCallProtocolError(
+            "gateway_request_path_invalid",
+            "request_path must not include query or fragment components",
+        )
+    if "\\" in path or "%" in path:
+        raise GatewayCallProtocolError(
+            "gateway_request_path_invalid",
+            "request_path must not include escapes or backslashes",
+        )
+    if not path.startswith("/"):
+        raise GatewayCallProtocolError(
+            "gateway_request_path_invalid",
+            "request_path must be empty, '/', or begin with '/'",
+        )
+    segments = path.split("/")[1:]
+    if not segments or any(segment in {"", ".", ".."} for segment in segments):
+        raise GatewayCallProtocolError(
+            "gateway_request_path_invalid",
+            "request_path must contain non-empty non-dot path segments",
+        )
+    if not all(_REQUEST_PATH_SEGMENT.fullmatch(segment) for segment in segments):
+        raise GatewayCallProtocolError(
+            "gateway_request_path_invalid",
+            "request_path contains unsupported path characters",
+        )
+    return path
 
 
 def _json_response_object(value: Any) -> dict[str, Any]:

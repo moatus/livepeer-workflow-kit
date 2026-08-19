@@ -79,7 +79,12 @@ testing-tier vocabulary.
 `roboflow_livepeer_blocks/livepeer_gateway_call@v1`:
 
 - Typed inputs: `app` (string), `payload` (JSON object), optional
-  `content_type`, optional `timeout_seconds`.
+  `content_type`, optional `request_path`, optional `timeout_seconds`.
+  `request_path` targets an app route relative to the discovered runner URL
+  for JSON single-shot calls. Accepted values are empty/omitted, `/`, or a
+  slash-prefixed path such as `/v1/chat/completions`; absolute URLs, query
+  strings, fragments, dot segments, empty path segments, escapes, and
+  backslashes are rejected before provider work.
 - Outputs: `data` (parsed JSON when applicable), `content`/`content_type`
   (otherwise), `provider_metadata` (standard namespaced composition).
 - Executes through the standard injected `LivepeerRuntime` via one

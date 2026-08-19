@@ -2302,6 +2302,7 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
     profile = metadata.get("interface_profile")
     if isinstance(profile, Mapping):
         verification = _profile_verification_summary(profile.get("verification"))
+        request_path = _profile_request_path(profile)
         result = {
             "record_type": "profile",
             "app": str(profile.get("app") or item.get("capability") or ""),
@@ -2315,6 +2316,8 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
             "response_content_type": _profile_content_type(profile, "response"),
             "manifest": str(profile.get("manifest") or ""),
         }
+        if request_path:
+            result["request_path"] = request_path
         if verification.get("verified"):
             result["verified"] = verification["verified"]
         return result
@@ -2335,7 +2338,8 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
 
     api_profile_id = str(item.get("api_profile_id") or "").strip()
     if api_profile_id:
-        return {
+        request_path = _item_request_path(item)
+        result = {
             "record_type": "api_profile_only",
             "app": str(item.get("capability") or ""),
             "mode": _profile_mode_from_item(item),
@@ -2346,6 +2350,9 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
             "response_content_type": "",
             "manifest": "",
         }
+        if request_path:
+            result["request_path"] = request_path
+        return result
     return {}
 
 
@@ -2362,6 +2369,12 @@ def _profile_content_type(profile: Mapping[str, Any], field: str) -> str:
     body = profile.get(field)
     body = body if isinstance(body, Mapping) else {}
     return str(body.get("contentType") or "").strip()
+
+
+def _profile_request_path(profile: Mapping[str, Any]) -> str:
+    request = profile.get("request")
+    request = request if isinstance(request, Mapping) else {}
+    return str(request.get("path") or "").strip()
 
 
 def _profile_mode_from_item(item: Mapping[str, Any]) -> str:
@@ -2390,6 +2403,20 @@ def _item_request_content_type(item: Mapping[str, Any]) -> str:
     contract = gateway.get("application_contract")
     contract = contract if isinstance(contract, Mapping) else {}
     return str(contract.get("request_media_type") or "")
+
+
+def _item_request_path(item: Mapping[str, Any]) -> str:
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    operation = metadata.get("operation")
+    operation = operation if isinstance(operation, Mapping) else {}
+    if operation.get("requestPath") or operation.get("request_path"):
+        return str(operation.get("requestPath") or operation.get("request_path"))
+    gateway = metadata.get("gateway_sdk")
+    gateway = gateway if isinstance(gateway, Mapping) else {}
+    contract = gateway.get("application_contract")
+    contract = contract if isinstance(contract, Mapping) else {}
+    return str(contract.get("request_path") or "")
 
 
 def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
@@ -2728,6 +2755,7 @@ def _describe_block_profile_catalog(block: Mapping[str, Any]) -> Dict[str, Any]:
                 "verification_status",
                 "verified",
                 "request_content_type",
+                "request_path",
                 "response_content_type",
                 "attempts_count",
                 "manifest",

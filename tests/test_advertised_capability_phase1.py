@@ -70,6 +70,7 @@ class StockGatewaySDK:
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         timeout: float = 5.0,
@@ -79,6 +80,7 @@ class StockGatewaySDK:
                 "runner": runner,
                 "payload": dict(payload),
                 "method": method,
+                **({"runner_url": runner_url} if runner_url else {}),
                 "signer_url": signer_url,
                 "signer_headers": dict(signer_headers or {}),
                 "timeout": timeout,
@@ -149,6 +151,7 @@ class BranchGatewaySDK(StockGatewaySDK):
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         max_price: int | None = None,
@@ -160,6 +163,7 @@ class BranchGatewaySDK(StockGatewaySDK):
                 "runner": runner,
                 "payload": dict(payload),
                 "method": method,
+                **({"runner_url": runner_url} if runner_url else {}),
                 "signer_url": signer_url,
                 "signer_headers": dict(signer_headers or {}),
                 "max_price": max_price,
@@ -241,6 +245,7 @@ def _gateway_call_workflow(
     *,
     app: str = "livepeer-example/hello-world",
     content_type: str | None = None,
+    request_path: str | None = None,
     name: str = "call",
 ) -> dict[str, Any]:
     step: dict[str, Any] = {
@@ -251,6 +256,8 @@ def _gateway_call_workflow(
     }
     if content_type is not None:
         step["content_type"] = content_type
+    if request_path is not None:
+        step["request_path"] = request_path
     return {
         "version": "1.0",
         "inputs": [],
@@ -309,6 +316,7 @@ class InjectedGatewayCallClient:
         app: str,
         payload: Mapping[str, Any],
         content_type: str,
+        request_path: str,
         timeout_seconds: float,
     ) -> Mapping[str, Any]:
         self.calls.append(
@@ -316,6 +324,7 @@ class InjectedGatewayCallClient:
                 "app": app,
                 "payload": dict(payload),
                 "content_type": content_type,
+                "request_path": request_path,
                 "timeout_seconds": timeout_seconds,
             }
         )
@@ -343,6 +352,7 @@ def test_generic_gateway_call_passthrough_json_no_ceiling(
     metadata = output["metadata"]
     assert sdk.selector_calls[0]["app"] == "livepeer-example/hello-world"
     assert sdk.call_runner_calls[0]["payload"] == request_payload
+    assert "runner_url" not in sdk.call_runner_calls[0]
     assert "max_price" not in sdk.selector_calls[0]
     assert "payment_authorizer" not in sdk.call_runner_calls[0]
     assert output["data"] == {
@@ -357,6 +367,7 @@ def test_generic_gateway_call_passthrough_json_no_ceiling(
     assert metadata["application"] == "livepeer-example/hello-world"
     assert metadata["protocol"] == "livepeer.gateway-call.single-shot-json@v1"
     assert metadata["request_bounds"]["content_type"] == "application/json"
+    assert metadata["request_bounds"]["request_path"] == "/"
     assert metadata["cost"]["native"]["authorized_wei"] == "0"
 
 
@@ -399,6 +410,105 @@ def test_generic_gateway_call_uses_factory_application_client_seam(
     assert result["data"]["data"] == {"ok": True, "app": "rembg-bg-remove"}
     assert result["provider_metadata"]["provider"] == "gateway_sdk"
     assert client.calls[0]["content_type"] == "application/json"
+    assert client.calls[0]["request_path"] == ""
+
+
+def test_generic_gateway_call_request_path_targets_sdk_runner_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request_payload = {
+        "model": "vllm/qwen3-coder-30b",
+        "messages": [{"role": "user", "content": "Return ok"}],
+        "max_tokens": 2,
+    }
+    sdk = BranchGatewaySDK(
+        lambda payload, _runner: _json_response({"ok": True, "echo": payload}),
+        attempt_price_wei=4,
+    )
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    result = workflow_executor.run_workflow(
+        _gateway_call_workflow(
+            request_payload,
+            app="vllm/qwen3-coder-30b",
+            request_path="/v1/chat/completions",
+        ),
+        provider="gateway_sdk",
+        max_price_wei=10,
+        timeout_seconds=30,
+    )
+
+    output = dict(result.outputs[0])
+    assert sdk.selector_calls[0]["app"] == "vllm/qwen3-coder-30b"
+    assert sdk.call_runner_calls[0]["runner_url"] == (
+        "https://runner.invalid/v1/chat/completions"
+    )
+    assert sdk.call_runner_calls[0]["payload"] == request_payload
+    assert output["metadata"]["request_bounds"]["request_path"] == (
+        "/v1/chat/completions"
+    )
+    assert output["metadata"]["cost"]["native"]["authorized_wei"] == "4"
+
+
+@pytest.mark.parametrize("request_path", ["", "/"])
+def test_generic_gateway_call_empty_request_path_keeps_root_behavior(
+    monkeypatch: pytest.MonkeyPatch,
+    request_path: str,
+) -> None:
+    sdk = BranchGatewaySDK(
+        lambda payload, _runner: _json_response({"echo": payload}),
+        attempt_price_wei=4,
+    )
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    result = workflow_executor.run_workflow(
+        _gateway_call_workflow(
+            {"message": "root"},
+            request_path=request_path,
+        ),
+        provider="gateway_sdk",
+        max_price_wei=10,
+        timeout_seconds=30,
+    )
+
+    assert "runner_url" not in sdk.call_runner_calls[0]
+    assert result.outputs[0]["metadata"]["request_bounds"]["request_path"] == "/"
+
+
+@pytest.mark.parametrize(
+    "request_path",
+    [
+        "v1/chat/completions",
+        "https://runner.invalid/v1/chat/completions",
+        "//runner.invalid/v1/chat/completions",
+        "/v1/chat/completions?stream=false",
+        "/v1/chat/completions#frag",
+        "/v1//chat",
+        "/v1/../chat",
+        "/v1/%2e%2e/chat",
+        "/v1\\chat",
+    ],
+)
+def test_generic_gateway_call_invalid_request_path_fails_before_provider_calls(
+    monkeypatch: pytest.MonkeyPatch,
+    request_path: str,
+) -> None:
+    sdk = StockGatewaySDK(lambda payload, _runner: _json_response({"echo": payload}))
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        workflow_executor.run_workflow(
+            _gateway_call_workflow(
+                {"prompt": "raw"},
+                request_path=request_path,
+            ),
+            provider="gateway_sdk",
+            timeout_seconds=30,
+        )
+
+    assert exc_info.value.code == "gateway_request_path_invalid"
+    assert sdk.selector_calls == []
+    assert sdk.call_runner_calls == []
 
 
 def test_generic_gateway_call_accepts_only_json_request_content_type(
@@ -575,6 +685,7 @@ def test_describe_block_shows_generic_gateway_escape_hatch_schema(
         "app",
         "payload",
         "content_type",
+        "request_path",
         "timeout_seconds",
     }
     assert set(block["output_schema"]["properties"]) == {

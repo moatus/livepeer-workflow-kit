@@ -48,7 +48,9 @@ class StockExecutableSDK:
 
     async def runner_selector(self, **kwargs: Any) -> Any:
         self.selector_calls.append(dict(kwargs))
-        return SimpleNamespace(candidates=[SimpleNamespace(runner_id="stock")])
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(runner_id="stock", url="https://runner.invalid")]
+        )
 
     async def call_runner(
         self,
@@ -56,6 +58,7 @@ class StockExecutableSDK:
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         timeout: float = 5.0,
@@ -65,6 +68,7 @@ class StockExecutableSDK:
                 "runner": runner,
                 "payload": dict(payload),
                 "method": method,
+                **({"runner_url": runner_url} if runner_url else {}),
                 "signer_url": signer_url,
                 "signer_headers": dict(signer_headers or {}),
                 "timeout": timeout,
@@ -145,7 +149,9 @@ class BranchSpendSDK(StockExecutableSDK):
                 "timeout": timeout,
             }
         )
-        return SimpleNamespace(candidates=[SimpleNamespace(runner_id="branch")])
+        return SimpleNamespace(
+            candidates=[SimpleNamespace(runner_id="branch", url="https://runner.invalid")]
+        )
 
     async def call_runner(
         self,
@@ -153,6 +159,7 @@ class BranchSpendSDK(StockExecutableSDK):
         runner: Any,
         payload: Mapping[str, Any],
         method: str = "POST",
+        runner_url: str = "",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         max_price: int | None = None,
@@ -164,6 +171,7 @@ class BranchSpendSDK(StockExecutableSDK):
                 "runner": runner,
                 "payload": dict(payload),
                 "method": method,
+                **({"runner_url": runner_url} if runner_url else {}),
                 "signer_url": signer_url,
                 "signer_headers": dict(signer_headers or {}),
                 "max_price": max_price,

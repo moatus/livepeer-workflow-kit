@@ -1160,6 +1160,7 @@ def _profile_manifest_entry(
     }
     request_content_type = str(request.get("contentType") or "").strip()
     response_content_type = str(response.get("contentType") or "").strip()
+    request_path = str(request.get("path") or "").strip()
     application_contract = _gateway_application_contract_for_profile(
         app=app,
         api_profile_id=api_profile_id,
@@ -1167,6 +1168,7 @@ def _profile_manifest_entry(
         mode=mode,
         request_content_type=request_content_type,
         response_content_type=response_content_type,
+        request_path=request_path,
     )
     return CapabilityManifestEntry(
         capability=capability,
@@ -1188,6 +1190,7 @@ def _profile_manifest_entry(
             "operation": {
                 "contentType": request_content_type,
                 "responseContentType": response_content_type,
+                **({"requestPath": request_path} if request_path else {}),
             },
             "gateway_sdk": {
                 "application": app,
@@ -1207,6 +1210,7 @@ def _gateway_application_contract_for_profile(
     mode: str,
     request_content_type: str,
     response_content_type: str,
+    request_path: str = "",
 ) -> Mapping[str, Any]:
     contract: Dict[str, Any] = {
         "request_media_type": request_content_type,
@@ -1214,6 +1218,8 @@ def _gateway_application_contract_for_profile(
         "request_profile": api_profile_id,
         "streaming": mode == "persistent",
     }
+    if request_path:
+        contract["request_path"] = request_path
     if (
         api_profile_id == TEXT_COMPLETION_REQUEST_PROFILE
         and TEXT_COMPLETION_TASK in set(tasks)

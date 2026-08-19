@@ -15,6 +15,10 @@
       "type": "object",
       "minProperties": 1
     },
+    "requestPath": {
+      "type": "string",
+      "pattern": "^/(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[A-Za-z0-9._~!$&'()*+,;=:@/-]*$"
+    },
     "sweep": {
       "type": "object",
       "additionalProperties": false,
@@ -71,6 +75,7 @@
       "required": ["contentType", "schema"],
       "properties": {
         "contentType": {"type": "string", "minLength": 1},
+        "path": {"$ref": "#/$defs/requestPath"},
         "schema": {"$ref": "#/$defs/jsonSchema"}
       }
     },
@@ -80,6 +85,7 @@
       "required": ["contentType", "payload"],
       "properties": {
         "contentType": {"type": "string", "minLength": 1},
+        "path": {"$ref": "#/$defs/requestPath"},
         "payload": true
       }
     },
