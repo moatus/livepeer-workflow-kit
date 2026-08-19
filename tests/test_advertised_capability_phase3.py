@@ -18,6 +18,13 @@ from livepeer_roboflow.capabilities import (
     FoundationSearchResponse,
     build_capability_registry,
 )
+from livepeer_roboflow.capabilities.text_completion import (
+    TEXT_COMPLETION_REQUEST_PROFILE,
+    TEXT_COMPLETION_RESPONSE_PROFILE,
+    TEXT_COMPLETION_TASK,
+    TextCompletionApplicationContract,
+    TextCompletionProfileError,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_SCHEMA = ROOT / "schemas/capabilities/interface_profile.v1.json"
@@ -634,6 +641,127 @@ def test_interface_profile_loader_rejects_malformed_profile_schema(
             environ={},
             gateway_configured=False,
         )
+
+
+@pytest.mark.parametrize("request_path", ["/", "/v1/chat/completions", "/x.y_z~a"])
+def test_interface_profile_schema_accepts_driver_compatible_request_paths(
+    request_path: str,
+) -> None:
+    schema = _json(PROFILE_SCHEMA)
+    profile = json.loads(json.dumps(_record_by_app()["vllm/qwen3-coder-30b"]))
+    profile["request"]["path"] = request_path
+    profile["workedExample"]["request"]["path"] = request_path
+
+    jsonschema.Draft202012Validator(schema).validate(profile)
+
+
+@pytest.mark.parametrize(
+    "request_path",
+    [
+        "https://evil.invalid/x",
+        "/x?y=1",
+        "/../../admin",
+        "/x\\y",
+        "not-a-path",
+        "//evil",
+        "/v1/",
+    ],
+)
+def test_interface_profile_schema_rejects_invalid_request_paths(
+    request_path: str,
+) -> None:
+    schema = _json(PROFILE_SCHEMA)
+    profile = json.loads(json.dumps(_record_by_app()["vllm/qwen3-coder-30b"]))
+    profile["request"]["path"] = request_path
+    profile["workedExample"]["request"]["path"] = request_path
+
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(schema).validate(profile)
+
+
+@pytest.mark.parametrize(
+    "request_path",
+    [
+        "https://evil.invalid/x",
+        "/x?y=1",
+        "/../../admin",
+        "/x\\y",
+        "not-a-path",
+        "//evil",
+        "/v1/",
+    ],
+)
+def test_interface_profile_loader_rejects_hostile_request_paths(
+    tmp_path: Path,
+    request_path: str,
+) -> None:
+    profile = json.loads(json.dumps(_record_by_app()["vllm/qwen3-coder-30b"]))
+    profile["request"]["path"] = request_path
+    profile["workedExample"]["request"]["path"] = request_path
+    (tmp_path / "hostile-profile.json").write_text(
+        json.dumps(profile),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="failed schema validation|request\\.path invalid"):
+        build_capability_registry(
+            runners_path=None,
+            include_block_metadata=False,
+            capability_manifests_path=tmp_path,
+            environ={},
+            gateway_configured=False,
+        )
+
+
+@pytest.mark.parametrize(
+    "request_path",
+    [
+        "https://evil.invalid/x",
+        "/x?y=1",
+        "/../../admin",
+        "/x\\y",
+        "not-a-path",
+        "//evil",
+        "/v1/",
+    ],
+)
+def test_text_completion_contract_rejects_hostile_catalog_request_paths(
+    request_path: str,
+) -> None:
+    entry = CapabilityManifestEntry(
+        capability=TEXT_COMPLETION_TASK,
+        offering="vllm-qwen3-coder-30b-sdk-canary",
+        tasks=(TEXT_COMPLETION_TASK,),
+        transports=("gateway-sdk-json",),
+        providers=("gateway_sdk",),
+        sources=("local_manifest",),
+        runner_app="vllm/qwen3-coder-30b",
+        configured=True,
+        provider_availability={"gateway_sdk": True},
+        api_profile_id=TEXT_COMPLETION_REQUEST_PROFILE,
+        metadata={
+            "gateway_sdk": {
+                "application_contract": {
+                    "task": TEXT_COMPLETION_TASK,
+                    "application": "vllm/qwen3-coder-30b",
+                    "method": "POST",
+                    "path_binding": "discovery_runner_url",
+                    "request_path": request_path,
+                    "request_media_type": "application/json",
+                    "request_profile": TEXT_COMPLETION_REQUEST_PROFILE,
+                    "response_media_type": "application/json",
+                    "response_profile": TEXT_COMPLETION_RESPONSE_PROFILE,
+                    "model_binding": "application",
+                    "streaming": False,
+                }
+            }
+        },
+    )
+
+    with pytest.raises(TextCompletionProfileError) as exc_info:
+        TextCompletionApplicationContract.from_entry(entry)
+
+    assert exc_info.value.code == "gateway_request_path_invalid"
 
 
 def test_interface_profile_loader_rejects_verified_without_probe(

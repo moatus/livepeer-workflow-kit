@@ -74,6 +74,10 @@ Profiles must never contain credentials, signer material, orchestrator
 addresses as required routing (addresses come from live discovery), or
 testing-tier vocabulary.
 
+When a typed/profile-backed driver uses a profile request path, the path is
+validated with the same runner-relative rules as generic block input before it
+can alter the discovered runner URL.
+
 ## 4. Generic Call Block
 
 `roboflow_livepeer_blocks/livepeer_gateway_call@v1`:

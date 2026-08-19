@@ -18,6 +18,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from ..cli_contract import redact as redact_cli_credentials
 from ..schemas.capability import CapabilityResult
+from .gateway_call import GatewayCallProtocolError, validate_gateway_request_path
 from .gateway_sdk import (
     GATEWAY_CANDIDATE_IDENTITY_FIELD_ORDER,
     GATEWAY_CANDIDATE_IDENTITY_SCHEMA,
@@ -331,7 +332,12 @@ class TextCompletionApplicationContract:
                 "sdk_application_profile_mismatch",
                 "catalog API profile is not the reviewed text-completion profile",
             )
-        request_path = str(contract.get("request_path") or "").strip()
+        try:
+            request_path = validate_gateway_request_path(
+                contract.get("request_path")
+            )
+        except GatewayCallProtocolError as exc:
+            raise TextCompletionProfileError(exc.code, exc.summary) from exc
         return cls(application=application, request_path=request_path)
 
 

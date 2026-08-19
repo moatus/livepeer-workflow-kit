@@ -23,6 +23,7 @@ except ModuleNotFoundError:  # pragma: no cover
 
 from ..resources import asset_path
 from .discovery import DEFAULT_RUNNERS_TOML, CapabilityBroker
+from .gateway_call import GatewayCallProtocolError, validate_gateway_request_path
 from .text_completion import (
     TEXT_COMPLETION_REQUEST_PROFILE,
     TEXT_COMPLETION_RESPONSE_PROFILE,
@@ -1160,7 +1161,12 @@ def _profile_manifest_entry(
     }
     request_content_type = str(request.get("contentType") or "").strip()
     response_content_type = str(response.get("contentType") or "").strip()
-    request_path = str(request.get("path") or "").strip()
+    try:
+        request_path = validate_gateway_request_path(request.get("path"))
+    except GatewayCallProtocolError as exc:
+        raise ValueError(
+            f"interface profile {path} request.path invalid: {exc.summary}"
+        ) from exc
     application_contract = _gateway_application_contract_for_profile(
         app=app,
         api_profile_id=api_profile_id,

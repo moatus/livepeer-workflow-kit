@@ -10,6 +10,17 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Advertised capability request-path amendment review, 2026-08-19] Follow-up —
+  `sdk_request_path_unsupported` is covered only on the request-path execution
+  path; broaden timing/coverage later without changing Phase 1 spend semantics.
+- [Advertised capability request-path amendment review, 2026-08-19] Follow-up —
+  reconcile Phase 1 criterion wording if it is read as requiring broad priced
+  app success before SDK spend enforcement can be proven; do not paper over
+  the live evidence gap.
+- [Advertised capability request-path amendment review, 2026-08-19] Phase 4/5
+  debt — profile-declared request paths are now usable by typed
+  text-completion, but future promoted typed drivers need explicit catalog
+  linkage so profile paths remain visible in their block bindings.
 - [Advertised capability Phase 3 fixer, 2026-08-19] Deferred live criterion —
   Phase 1 advertised-capability criterion 4 remains unresolved for a real
   priced single-shot app: capped Gateway preflight failed closed with

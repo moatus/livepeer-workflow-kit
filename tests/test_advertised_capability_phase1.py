@@ -592,6 +592,9 @@ def test_gateway_text_completion_decoder_keeps_preexisting_data_precedence(
     )
 
     assert result.outputs[0]["text"] == "completion:preserved"
+    assert sdk.call_runner_calls[0]["runner_url"] == (
+        "https://runner.invalid/v1/chat/completions"
+    )
 
 
 def test_generic_gateway_call_maps_malformed_gateway_config_to_credentials_error(

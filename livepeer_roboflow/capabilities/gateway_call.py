@@ -225,7 +225,13 @@ def _json_request_content_type(value: Any) -> str:
 _REQUEST_PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._~!$&'()*+,;=:@-]+$")
 
 
-def _request_path(value: Any) -> str:
+def validate_gateway_request_path(value: Any) -> str:
+    """Validate a Gateway runner-relative request path.
+
+    Returns ``""`` for omitted, empty, or root paths so provider code preserves
+    existing root URL behavior.
+    """
+
     if value is None:
         return ""
     if isinstance(value, str) and not value.strip():
@@ -270,6 +276,10 @@ def _request_path(value: Any) -> str:
             "request_path contains unsupported path characters",
         )
     return path
+
+
+def _request_path(value: Any) -> str:
+    return validate_gateway_request_path(value)
 
 
 def _json_response_object(value: Any) -> dict[str, Any]:
@@ -337,4 +347,5 @@ __all__ = [
     "GatewayCallApplicationClient",
     "GatewayCallProtocolError",
     "PreparedGatewayCall",
+    "validate_gateway_request_path",
 ]
