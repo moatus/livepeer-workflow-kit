@@ -10,6 +10,57 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Runtime convergence Phase 12 conditional review, 2026-08-19] Record —
+  Phase 12 acceptance rests on `docs/agent-experience-report-2.md` plus
+  `docs/agent-experience-report-corrective.md`; report 1 is retained as the
+  pre-improvement stale-installed-CLI experience that motivated fixes, not as
+  final acceptance evidence.
+- [Runtime convergence Phase 12 final review, 2026-08-19] Follow-up —
+  `livepeer_local_media_trim@v1` now fails closed on empty or invalid
+  transcript chunks before writing a clip, but its specific
+  `local_media_transcript_chunks_invalid` code is normalized to
+  `workflow_graph_invalid` at the agent-facing `run_workflow`/CLI envelope.
+  Preserve the actionable code at the product surface and add a regression
+  test for that path.
+- [Runtime convergence Phase 12 conditional review, 2026-08-19] Follow-up —
+  the accepted live validation workload is intentionally thin: one authored
+  audio-transcribe plus local-trim workflow path, with a capped corrective
+  Gateway run. Broaden independent agent coverage across text/image and more
+  failure envelopes before treating Phase 12 as broad UX evidence.
+- [Runtime convergence Phase 12 conditional review, 2026-08-19] Follow-up —
+  the Phase 12 review noted impact-map scope drift. The misplaced Phase 12
+  completion entry was removed from the Gateway SDK M0 impact map here; keep
+  future runtime-convergence evidence pointers in phase reports or this
+  backlog, not in M0 audit inventory.
+- [Runtime convergence Phase 12 corrective run, 2026-08-19] Follow-up —
+  `run` envelopes should report explicit spend-control enforcement state and a
+  stable reason when paid wei or USD spend remains unknown; Phase 12 records
+  the observed authorized wei and stops further live attempts instead of
+  guessing spend.
+- [Runtime convergence Phase 12 corrective run, 2026-08-19] Follow-up —
+  `blocks --json` needs compact filtering such as origin/task/provider filters;
+  Phase 12 restored exact block discovery and schema commands but leaves
+  catalog ergonomics for scheduled CLI work.
+- [Runtime convergence Phase 12 corrective run, 2026-08-19] Follow-up —
+  shipped workflow resources should include an audio-transcribe plus local-trim
+  highlight example; Phase 12 validates that agents can author the workflow
+  from installed block schemas without adding another pack surface.
+- [Runtime convergence Phase 12 corrective run, 2026-08-19] Follow-up —
+  long `run` calls should expose progress/status events and local trim outputs
+  should include checksum metadata; Phase 12 keeps runtime behavior stable and
+  records the generated artifact paths and sizes.
+- [Runtime convergence Phase 12 triage, 2026-08-19] Follow-up — direct
+  `transcribe --provider gateway_sdk` still needs a more specific failure
+  envelope and first-class `--timeout-seconds`; Phase 12 validates the workflow
+  block path instead of expanding direct-helper scope.
+- [Runtime convergence Phase 12 triage, 2026-08-19] Follow-up — failed
+  legacy session-pack runs can name event/artifact paths that are absent after
+  early validation failure; this remains session-runtime cleanup and is not
+  part of the stock Roboflow workflow path.
+- [Runtime convergence Phase 12 triage, 2026-08-19] Rejected — adding
+  Gateway support to the legacy `auto-clipper` session pack would extend a
+  superseded runtime surface; agents should use portable workflow JSON and
+  installed blocks.
 - [Runtime convergence Phase 10 fixer, 2026-08-18] Medium — duplicate
   persistent-session reservation primitives remain in `runtime.py`:
   `GatewaySDKPersistentApplicationClient` is retained for structural SDK

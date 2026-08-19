@@ -185,6 +185,9 @@ def test_livepeer_catalog_driver_metadata_matches_runtime_bindings() -> None:
     for block in list_installed_blocks():
         if block.get("origin") != "livepeer":
             continue
+        if block.get("local_execution"):
+            assert block["local_execution"]["provider_required"] is False
+            continue
         livepeer = block.get("livepeer")
         assert isinstance(livepeer, dict)
         if block["discriminator"] not in CONVERGED_LIVEPEER_BLOCKS:

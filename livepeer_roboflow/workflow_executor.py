@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .block_catalog import is_livepeer_discriminator
+from .block_catalog import is_livepeer_runtime_discriminator
 from .cli_contract import redact
 from .finite_workflow import (
     FiniteWorkflowError,
@@ -80,7 +80,7 @@ def workflow_contains_livepeer_block(workflow: Mapping[str, Any]) -> bool:
         if not isinstance(step, Mapping):
             continue
         block_type = str(step.get("type") or "")
-        if is_livepeer_discriminator(block_type):
+        if is_livepeer_runtime_discriminator(block_type):
             return True
     return False
 

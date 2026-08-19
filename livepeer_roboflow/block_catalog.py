@@ -26,6 +26,13 @@ _CONVERGED_BLOCK_CAPABILITIES = {
     "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1": "audio.transcription",
     "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1": "image.analysis",
 }
+_STATIC_RUNTIME_DISCRIMINATORS = frozenset(_CONVERGED_BLOCK_CAPABILITIES)
+_STATIC_RUNTIME_ALIASES = frozenset(
+    {
+        "LivepeerAudioTranscribe",
+        "LivepeerImageScreenUnderstanding",
+    }
+)
 
 
 def list_installed_blocks(
@@ -88,6 +95,36 @@ def is_livepeer_discriminator(block_type: str) -> bool:
     return requested.casefold().startswith(f"{LIVEPEER_BLOCK_SOURCE}/")
 
 
+def is_livepeer_runtime_discriminator(block_type: str) -> bool:
+    """Return true for Livepeer blocks that require the injected runtime."""
+
+    requested = str(block_type or "").strip()
+    if not requested:
+        return False
+    try:
+        blocks = list_installed_blocks()
+    except (FiniteWorkflowError, ImportError, ModuleNotFoundError):
+        return _is_static_runtime_discriminator(requested)
+    for entry in blocks:
+        aliases = {
+            str(item["discriminator"])
+            for item in entry.get("deprecated_aliases", [])
+            if isinstance(item, Mapping)
+        }
+        if requested != entry["discriminator"] and requested not in aliases:
+            continue
+        livepeer = entry.get("livepeer")
+        if not isinstance(livepeer, Mapping):
+            return False
+        return bool(livepeer.get("providers"))
+    return _is_static_runtime_discriminator(requested)
+
+
+def _is_static_runtime_discriminator(block_type: str) -> bool:
+    requested = str(block_type or "").strip()
+    return requested in _STATIC_RUNTIME_DISCRIMINATORS or requested in _STATIC_RUNTIME_ALIASES
+
+
 @lru_cache(maxsize=1)
 def livepeer_discriminators() -> frozenset[str]:
     result: set[str] = set()
@@ -143,7 +180,11 @@ def _block_catalog_entry(block: Any) -> dict[str, Any]:
         "output_schema": _output_schema(block.outputs_manifest),
     }
     if livepeer_block:
-        entry["livepeer"] = _livepeer_metadata(discriminator, schema)
+        local_execution = schema.get("local_execution")
+        if isinstance(local_execution, Mapping):
+            entry["local_execution"] = deepcopy(dict(local_execution))
+        else:
+            entry["livepeer"] = _livepeer_metadata(discriminator, schema)
     return entry
 
 
@@ -157,7 +198,10 @@ def _block_summary(entry: Mapping[str, Any]) -> dict[str, Any]:
         "deprecated_aliases": deepcopy(list(entry.get("deprecated_aliases", []))),
     }
     if entry.get("origin") == LIVEPEER_ORIGIN:
-        summary["livepeer"] = deepcopy(dict(entry.get("livepeer", {})))
+        if isinstance(entry.get("livepeer"), Mapping):
+            summary["livepeer"] = deepcopy(dict(entry.get("livepeer", {})))
+        if isinstance(entry.get("local_execution"), Mapping):
+            summary["local_execution"] = deepcopy(dict(entry.get("local_execution", {})))
     return summary
 
 
@@ -291,6 +335,7 @@ __all__ = [
     "catalog_document",
     "describe_installed_block",
     "is_livepeer_discriminator",
+    "is_livepeer_runtime_discriminator",
     "list_installed_blocks",
     "livepeer_discriminators",
 ]
