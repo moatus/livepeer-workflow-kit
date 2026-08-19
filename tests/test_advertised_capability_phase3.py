@@ -58,9 +58,9 @@ def _foundation_feeds() -> FoundationDiscoveryFeeds:
                 "/v1/discovery/raw",
             ],
             "orchestrator_discovery": {
-                "attempted": 1,
-                "documents": 1,
-                "errors": 0,
+                "attempted": 5,
+                "documents": 2,
+                "errors": 3,
                 "truncated": False,
             },
         },
@@ -99,6 +99,8 @@ def _advertised_apps_from_fixtures() -> set[str]:
         for entry in capabilities_payload["entries"]
         if isinstance(entry, Mapping)
     )
+    for row in _json(FOUNDATION_RAW_FIXTURE):
+        advertised.update(str(item) for item in row.get("capabilities", []))
     for document in _json(ORCHESTRATOR_DISCOVERY_FIXTURE):
         for runner in document.get("runners", []):
             advertised.add(str(runner["app"]))
@@ -131,25 +133,21 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
 
     by_app = _record_by_app()
     advertised = _advertised_apps_from_fixtures()
-    assert len(advertised) >= 50
+    assert len(advertised) == 33
     assert {
-        "streamdiffusion",
         "streamdiffusion-sdxl",
         "streamdiffusion-sdxl-v2v",
-        "wan-21-t2v",
-        "wan-22-ti2v",
         "wan22-ti2v",
         "image-generation/black-forest-labs/FLUX.1-dev",
-        "flux-dev",
-        "flux-schnell",
+        "flux-schnell-t2i",
         "moatus/audio-diarized-transcription",
         "moatus/audio-diarized-transcription-stream",
         "moatus/florence-2-large",
         "real-esrgan-upscale",
         "sam3",
-        "drive-upload",
         "livepeer-example/hello-world",
     } <= advertised
+    assert "rembg-bg-remove" not in advertised
     assert advertised <= set(by_app)
     assert sum(record["recordType"] == "profile" for record in records) >= 1
     assert sum(record["recordType"] == "research_failed" for record in records) >= 40
@@ -158,16 +156,34 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
         for record in records
         if record["verification"]["status"] == "verified"
     ]
-    assert {record["app"] for record in verified} == {
-        "livepeer-example/hello-world",
-        "livepeer-example/flux-klein",
-        "transcode/ffmpeg",
-    }
+    assert all(record["mode"] == "single-shot" for record in verified)
     assert all(record["sweep"]["networkUsed"] is True for record in records)
     assert all(
-        "live sweep 2026-08-19T18:15Z" in str(record["sweep"]["source"])
+        "2026-08-19T18:15Z" in str(record["sweep"]["source"])
         for record in records
     )
+
+
+def test_orchestrator_fixture_matches_configured_raw_feed_selection() -> None:
+    raw = _json(FOUNDATION_RAW_FIXTURE)
+    expected_attempts = [
+        str(row["address"]).rstrip("/") + "/discovery"
+        for row in sorted(raw, key=lambda row: (-float(row["score"]), str(row["address"])))[:5]
+    ]
+    documents = _json(ORCHESTRATOR_DISCOVERY_FIXTURE)
+    document_addresses = {str(document["address"]).rstrip("/") for document in documents}
+
+    assert "http://154.61.61.108:8787/discovery" in expected_attempts
+    assert "https://apps.pon-eth.com:8935/discovery" not in expected_attempts
+    assert document_addresses == {
+        "http://154.61.61.108:8787",
+        "https://ai-orch.transcode.ninja:48936",
+    }
+    assert {
+        runner["app"]
+        for document in documents
+        for runner in document["runners"]
+    } <= _advertised_apps_from_fixtures()
 
 
 def test_interface_profile_verification_policy_requires_probe_provenance() -> None:
@@ -279,8 +295,7 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     assert rembg.transports == ()
     assert rembg.features == ()
     assert hello.metadata["interface_profile"]["verification"] == {
-        "status": "verified",
-        "verified": "2026-08-19",
+        "status": "unverified",
     }
     assert hello.metadata["interface_profile"]["networkBinding"]["extra"]["cost"] == {
         "authorizedWei": "0",
@@ -328,11 +343,19 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
     assert rembg["coverage_status"] == "research_failed"
     assert rembg["catalog_access"]["attempts"] >= 3
     assert hello["coverage_status"] == "profile_only"
-    assert hello["interface_profile"]["verification_status"] == "verified"
+    assert hello["interface_profile"]["verification_status"] == "unverified"
+    assert hello["catalog_access"]["executable"] is False
+    assert hello["catalog_access"]["reason"] == (
+        "profile_not_supported_by_generic_gateway_call"
+    )
     assert transcode["coverage_status"] == "profile_only"
-    assert transcode["interface_profile"]["verification_status"] == "verified"
+    assert transcode["interface_profile"]["verification_status"] == "unverified"
+    assert transcode["catalog_access"]["executable"] is False
+    assert transcode["catalog_access"]["reason"] == (
+        "profile_not_supported_by_generic_gateway_call"
+    )
     assert output["coverage_summary"]["typed_block"] >= 1
-    assert output["coverage_summary"]["research_failed"] >= 40
+    assert output["coverage_summary"]["research_failed"] >= 20
     assert sum(output["coverage_summary"].values()) == output["count"]
     assert {
         item["coverage_status"] for item in output["advertised_gaps"]
@@ -494,18 +517,35 @@ def test_describe_block_surfaces_profile_verification_summary(
     catalog = output["result"]["block"]["interface_profile_catalog"]
 
     assert rc == 0
-    assert catalog["count"] >= 50
-    assert catalog["verified_count"] == 3
+    assert catalog["count"] >= 30
+    assert catalog["verified_count"] == sum(
+        1
+        for item in catalog["items"]
+        if item["record_type"] == "profile"
+        and item["verification_status"] == "verified"
+    )
     assert catalog["unverified_count"] >= 1
-    assert catalog["research_failed_count"] >= 40
+    assert catalog["research_failed_count"] >= 20
     assert {
         (item["record_type"], item["verification_status"])
         for item in catalog["items"]
-    } == {
+    } <= {
         ("profile", "verified"),
         ("profile", "unverified"),
         ("research_failed", "unverified"),
     }
+    persistent = {
+        item["app"]: item
+        for item in catalog["items"]
+        if item["app"]
+        in {
+            "livepeer-example/hello-world",
+            "livepeer-example/flux-klein",
+            "transcode/ffmpeg",
+        }
+    }
+    assert persistent
+    assert all(item["verification_status"] == "unverified" for item in persistent.values())
 
 
 def test_interface_profile_freshness_structural_check_has_no_age_rejection(

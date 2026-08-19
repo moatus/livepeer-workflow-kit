@@ -37,7 +37,7 @@
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
     "networkUsed": true
   }
 }

@@ -77,7 +77,9 @@
         "paidWei": "unknown",
         "usd": "unknown"
       },
-      "pricePerSecondWei": "45174031628"
+      "pricePerSecondWei": "45174031628",
+      "probeStatus": "successful_persistent_session_bootstrap_not_generic_single_shot_verification",
+      "genericBlockSupport": "unsupported_persistent_mode"
     }
   },
   "tasks": [
@@ -96,16 +98,15 @@
     },
     {
       "method": "probe",
-      "summary": "Successful live generic Gateway block probe on 2026-08-19 returned session_id, app_url, and control_url. Cost metadata reported authorized_wei=0 and paid_wei=unknown on the installed SDK."
+      "summary": "A live Gateway probe on 2026-08-19 returned a persistent session bootstrap object (session_id, app_url, control_url), but persistent generic calls are out of scope for the Phase 3 single-shot profile sweep; paid_wei remained unknown on the installed SDK."
     }
   ],
   "verification": {
-    "status": "verified",
-    "verified": "2026-08-19"
+    "status": "unverified"
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
     "networkUsed": true
   }
 }

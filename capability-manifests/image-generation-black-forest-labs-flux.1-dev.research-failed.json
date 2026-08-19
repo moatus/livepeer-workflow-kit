@@ -7,29 +7,22 @@
   "attempts": [
     {
       "method": "convention",
-      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app image-generation/black-forest-labs/FLUX.1-dev; no schema was inferred from the name alone."
+      "summary": "The app name identifies the Black Forest Labs FLUX.1-dev image-generation family, but not the Gateway JSON/media wire contract."
     },
     {
       "method": "source",
-      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
+      "summary": "No authoritative source for exact payload fields, media limits, or result artifact shape was found during workspace/public-source reading."
     },
     {
       "method": "probe",
-      "summary": "A live generic Gateway probe on 2026-08-19 with a minimal prompt payload failed with provider_transport_failed/LivepeerHTTPError; authorized_wei=0 and paid_wei=0."
+      "summary": "The raw-selected 154.61.61.108 orchestrator advertised single-shot routes and pricing, but a live generic probe failed with provider_transport_failed/LivepeerHTTPError before payment; authorized_wei=0 and paid_wei=0 were reported."
     }
   ],
   "provenance": [
     {
-      "method": "convention",
-      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app image-generation/black-forest-labs/FLUX.1-dev; no schema was inferred from the name alone."
-    },
-    {
       "method": "source",
-      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
-    },
-    {
-      "method": "probe",
-      "summary": "A live generic Gateway probe on 2026-08-19 with a minimal prompt payload failed with provider_transport_failed/LivepeerHTTPError; authorized_wei=0 and paid_wei=0."
+      "sourcePath": "docs/advertised-capability-phase3-live-baseline.md",
+      "summary": "Phase 3 sweep accounting records the configured and supplemental discovery sources and why this app remained unverified."
     }
   ],
   "verification": {
@@ -37,7 +30,7 @@
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
     "networkUsed": true
   }
 }

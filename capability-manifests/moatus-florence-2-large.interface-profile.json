@@ -139,12 +139,12 @@
     {
       "method": "source",
       "sourcePath": "../florence-2-runner/README.md",
-      "summary": "The workspace runner documents POST /v1/vision/analyze JSON and OpenAI-compatible vision chat routes."
+      "summary": "A sibling workspace runner documents a Florence-2-style JSON vision API; this is candidate family evidence for moatus/florence-2-large, not remote-contract verification."
     },
     {
       "method": "source",
       "sourcePath": "../florence-2-runner/RUNNERS.md",
-      "summary": "The runner reference lists accepted image reference fields, model/task options, and direct analysis response fields."
+      "summary": "The runner reference was used to bound possible image/task fields; no live probe verified the advertised moatus/florence-2-large app contract."
     }
   ],
   "verification": {
@@ -152,7 +152,7 @@
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
     "networkUsed": true
   }
 }

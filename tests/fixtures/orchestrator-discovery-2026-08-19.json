@@ -1,401 +1,183 @@
 [
   {
-    "address": "https://ai-orch.transcode.ninja:48936",
+    "address": "http://154.61.61.108:8787/",
     "runners": [
       {
-        "app": "moatus/audio-diarized-transcription-stream",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-43f92234-46ea-1831-0ba9-943eee84d812",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
+        "url": "http://154.61.61.108:8787/apps/runner_pk3e5rqo/session",
+        "app": "livepeer-example/flux-klein",
+        "runner_id": "",
         "mode": "persistent",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_6tiko3dt/session"
+        "capacity": 1,
+        "price_info": {
+          "price": 45174031628,
+          "currency": "wei",
+          "unit": "seconds"
+        }
       },
       {
-        "app": "moatus/audio-diarized-transcription",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-43f92234-46ea-1831-0ba9-943eee84d812",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
+        "url": "http://154.61.61.108:8787/apps/runner_fn36tnhi/app",
+        "app": "image-generation/black-forest-labs/FLUX.1-dev",
+        "runner_id": "",
         "mode": "single-shot",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_zu4nwors/app"
+        "capacity": 2,
+        "price_info": {
+          "price": 45174031628,
+          "currency": "wei",
+          "unit": "seconds"
+        }
       },
       {
-        "app": "moatus/audio-diarized-transcription-stream",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-43f92234-46ea-1831-0ba9-943eee84d812",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
+        "url": "http://154.61.61.108:8787/apps/runner_q364t6gk/app",
+        "app": "vllm/qwen3-coder-30b",
+        "runner_id": "",
+        "mode": "single-shot",
+        "capacity": 4,
+        "price_info": {
+          "price": 45174031628,
+          "currency": "wei",
+          "unit": "seconds"
+        }
+      },
+      {
+        "url": "http://154.61.61.108:8787/apps/runner_6ateyazt/app",
+        "app": "image-generation/black-forest-labs/FLUX.1-dev",
+        "runner_id": "",
+        "mode": "single-shot",
+        "capacity": 2,
+        "price_info": {
+          "price": 45174031628,
+          "currency": "wei",
+          "unit": "seconds"
+        }
+      },
+      {
+        "url": "http://154.61.61.108:8787/apps/runner_avkmr3uy/session",
+        "app": "livepeer-example/hello-world",
+        "runner_id": "",
         "mode": "persistent",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_spjqxvyv/session"
+        "capacity": 1,
+        "price_info": {
+          "price": 13286479890,
+          "currency": "wei",
+          "unit": "seconds"
+        }
       },
       {
-        "app": "moatus/audio-diarized-transcription",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-43f92234-46ea-1831-0ba9-943eee84d812",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
-        "mode": "single-shot",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_exn4tswc/app"
-      },
-      {
-        "app": "moatus/florence-2-large",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-5dfade4e-d5c9-bcc8-ef4c-6966ee0be3bf",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
-        "mode": "single-shot",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_vukshmnx/app"
-      },
-      {
-        "app": "livepeer/parler-tts-mini",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-5dfade4e-d5c9-bcc8-ef4c-6966ee0be3bf",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
-        "mode": "single-shot",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_4gwkeie7/app"
-      },
-      {
-        "app": "moatus/audio-diarized-transcription-stream",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-43f92234-46ea-1831-0ba9-943eee84d812",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
+        "url": "http://154.61.61.108:8787/apps/runner_figad6o3/session",
+        "app": "livepeer-example/realtime-transcription",
+        "runner_id": "",
         "mode": "persistent",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_jthlabl5/session"
+        "capacity": 1,
+        "price_info": {
+          "price": 66432399453,
+          "currency": "wei",
+          "unit": "seconds"
+        }
       },
       {
-        "app": "moatus/audio-diarized-transcription",
-        "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "gpu": {
-          "id": "GPU-43f92234-46ea-1831-0ba9-943eee84d812",
-          "name": "NVIDIA GeForce RTX 3090",
-          "vram_mb": 24576
-        },
+        "url": "http://154.61.61.108:8787/apps/runner_eelnaidp/app",
+        "app": "vllm/qwen3-coder-30b",
+        "runner_id": "",
         "mode": "single-shot",
-        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_l7gi3glr/app"
+        "capacity": 4,
+        "price_info": {
+          "price": 45174031628,
+          "currency": "wei",
+          "unit": "seconds"
+        }
+      },
+      {
+        "url": "http://154.61.61.108:8787/apps/runner_64tcik7j/session",
+        "app": "livepeer-example/flux-klein",
+        "runner_id": "",
+        "mode": "persistent",
+        "capacity": 1,
+        "price_info": {
+          "price": 45174031628,
+          "currency": "wei",
+          "unit": "seconds"
+        }
+      },
+      {
+        "url": "http://154.61.61.108:8787/apps/runner_ijvoxae2/session",
+        "app": "transcode/ffmpeg",
+        "runner_id": "",
+        "mode": "persistent",
+        "capacity": 18,
+        "price_info": {
+          "price": 22587015814,
+          "currency": "wei",
+          "unit": "seconds"
+        }
       }
     ]
   },
   {
-    "address": "https://apps.pon-eth.com:8935",
+    "address": "https://ai-orch.transcode.ninja:48936",
     "runners": [
       {
-        "app": "wan-22-ti2v",
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_l7gi3glr/app",
+        "app": "moatus/audio-diarized-transcription",
+        "runner_id": "",
+        "mode": "single-shot",
         "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_7tsyhim3/app"
+        "price_info": {}
       },
       {
-        "app": "flux-schnell",
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_6tiko3dt/session",
+        "app": "moatus/audio-diarized-transcription-stream",
+        "runner_id": "",
+        "mode": "persistent",
         "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_sqtrxi5j/app"
+        "price_info": {}
       },
       {
-        "app": "sdxl-t2i",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_zu4nwors/app",
+        "app": "moatus/audio-diarized-transcription",
+        "runner_id": "",
         "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_36ywwe7e/app"
-      },
-      {
-        "app": "real-esrgan-upscale",
-        "capacity": 4,
-        "capacity_available": 4,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_fuvf7cfc/app"
-      },
-      {
-        "app": "ace-step-t2m",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_sffnnjbo/app"
-      },
-      {
-        "app": "nemo-diarized-asr",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_cpnyfe37/app"
-      },
-      {
-        "app": "ffmpeg-watermark",
-        "capacity": 4,
-        "capacity_available": 4,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_enig5cig/app"
-      },
-      {
-        "app": "ffmpeg-palette",
-        "capacity": 4,
-        "capacity_available": 4,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_7vfcyp4z/app"
-      },
-      {
-        "app": "github-release-asset",
-        "capacity": 8,
-        "capacity_available": 8,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_67cwjlfe/app"
-      },
-      {
-        "app": "wan-22-i2v",
         "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_byeye7st/app"
+        "price_info": {}
       },
       {
-        "app": "ffmpeg-resize",
-        "capacity": 4,
-        "capacity_available": 4,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_oapi6rku/app"
-      },
-      {
-        "app": "slack-send-file",
-        "capacity": 8,
-        "capacity_available": 8,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_ppjqd6t3/app"
-      },
-      {
-        "app": "flux-dev",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_2oz24kt4/app"
-      },
-      {
-        "app": "florence-2",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_ldv4uagt/app"
-      },
-      {
-        "app": "kokoro-tts",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_x2cawkpb/app"
-      },
-      {
-        "app": "linear-create-issue",
-        "capacity": 8,
-        "capacity_available": 8,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_apy7q3yg/app"
-      },
-      {
-        "app": "notion-page",
-        "capacity": 8,
-        "capacity_available": 8,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_tarftfhc/app"
-      },
-      {
-        "app": "demucs-stem-split",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_4uskiy3l/app"
-      },
-      {
-        "app": "wan-21-t2v",
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_spjqxvyv/session",
+        "app": "moatus/audio-diarized-transcription-stream",
+        "runner_id": "",
+        "mode": "persistent",
         "capacity": 1,
-        "capacity_available": 1,
-        "capacity_used": 0,
-        "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 45174031628,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_ev54r5fy/app"
+        "price_info": {}
       },
       {
-        "app": "rembg-bg-remove",
-        "capacity": 4,
-        "capacity_available": 4,
-        "capacity_used": 0,
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_exn4tswc/app",
+        "app": "moatus/audio-diarized-transcription",
+        "runner_id": "",
         "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_zxgsoy5i/app"
+        "capacity": 1,
+        "price_info": {}
       },
       {
-        "app": "whisper-large-v3-asr",
-        "capacity": 2,
-        "capacity_available": 2,
-        "capacity_used": 0,
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_vukshmnx/app",
+        "app": "moatus/florence-2-large",
+        "runner_id": "",
         "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_kdnwtjmu/app"
+        "capacity": 1,
+        "price_info": {}
       },
       {
-        "app": "drive-upload",
-        "capacity": 8,
-        "capacity_available": 8,
-        "capacity_used": 0,
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_4gwkeie7/app",
+        "app": "livepeer/parler-tts-mini",
+        "runner_id": "",
         "mode": "single-shot",
-        "price_info": {
-          "currency": "wei",
-          "price": 6643239945,
-          "unit": "seconds"
-        },
-        "url": "https://apps.pon-eth.com:8935/apps/runner_hc7eqbm5/app"
+        "capacity": 1,
+        "price_info": {}
+      },
+      {
+        "url": "https://ai-orch.transcode.ninja:48936/apps/runner_jthlabl5/session",
+        "app": "moatus/audio-diarized-transcription-stream",
+        "runner_id": "",
+        "mode": "persistent",
+        "capacity": 1,
+        "price_info": {}
       }
     ]
   }

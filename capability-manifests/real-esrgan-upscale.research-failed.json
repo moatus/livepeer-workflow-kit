@@ -7,29 +7,22 @@
   "attempts": [
     {
       "method": "convention",
-      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app real-esrgan-upscale; no schema was inferred from the name alone."
+      "summary": "Real-ESRGAN identifies an upscaling family, but the advertised app did not publish the required image payload/result contract."
     },
     {
       "method": "source",
-      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
+      "summary": "No local runner source or authoritative public Livepeer app profile was found for exact accepted media fields, output format, or artifact delivery."
     },
     {
       "method": "probe",
-      "summary": "Read-only SDK discovery on 2026-08-19 did not expose a callable exact application route, or the app-specific live probe failed before payment; no successful verification was recorded."
+      "summary": "Foundation raw advertised real-esrgan-upscale, but the configured top-five orchestrator discovery documents did not expose a callable exact route; no paid probe was run without enforceable spend controls."
     }
   ],
   "provenance": [
     {
-      "method": "convention",
-      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app real-esrgan-upscale; no schema was inferred from the name alone."
-    },
-    {
       "method": "source",
-      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
-    },
-    {
-      "method": "probe",
-      "summary": "Read-only SDK discovery on 2026-08-19 did not expose a callable exact application route, or the app-specific live probe failed before payment; no successful verification was recorded."
+      "sourcePath": "docs/advertised-capability-phase3-live-baseline.md",
+      "summary": "Phase 3 sweep accounting records the configured and supplemental discovery sources and why this app remained unverified."
     }
   ],
   "verification": {
@@ -37,7 +30,7 @@
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
     "networkUsed": true
   }
 }

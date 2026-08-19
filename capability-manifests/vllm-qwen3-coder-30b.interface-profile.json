@@ -17,7 +17,8 @@
       "properties": {
         "model": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "default": "vllm/qwen3-coder-30b"
         },
         "messages": {
           "type": "array",
@@ -31,9 +32,34 @@
             ],
             "properties": {
               "role": {
+                "type": "string",
+                "enum": [
+                  "system",
+                  "user",
+                  "assistant",
+                  "tool"
+                ]
+              },
+              "content": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                ]
+              },
+              "name": {
                 "type": "string"
               },
-              "content": {}
+              "tool_call_id": {
+                "type": "string"
+              }
             }
           }
         },
@@ -41,8 +67,69 @@
           "type": "integer",
           "minimum": 1
         },
+        "max_completion_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
         "temperature": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "default": 0
+        },
+        "top_p": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "stream": {
+          "type": "boolean",
+          "default": false
+        },
+        "stop": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "presence_penalty": {
+          "type": "number",
+          "minimum": -2,
+          "maximum": 2
+        },
+        "frequency_penalty": {
+          "type": "number",
+          "minimum": -2,
+          "maximum": 2
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "tool_choice": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": true
+            }
+          ]
+        },
+        "response_format": {
+          "type": "object",
+          "additionalProperties": true
         }
       }
     }
@@ -56,14 +143,57 @@
         "choices"
       ],
       "properties": {
-        "choices": {
-          "type": "array"
+        "id": {
+          "type": "string"
         },
-        "usage": {
-          "type": "object"
+        "object": {
+          "type": "string"
+        },
+        "created": {
+          "type": "integer"
         },
         "model": {
           "type": "string"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "message"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": [
+                  "role",
+                  "content"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string"
+                  },
+                  "content": {
+                    "type": "string"
+                  }
+                }
+              },
+              "finish_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "usage": {
+          "type": "object"
         }
       }
     }
@@ -140,16 +270,11 @@
   "provenance": [
     {
       "method": "convention",
-      "summary": "The app follows the OpenAI chat-completions family used by the existing text-completion driver."
-    },
-    {
-      "method": "source",
-      "sourcePath": "livepeer_roboflow/capabilities/text_completion.py",
-      "summary": "The existing driver defines the OpenAI-compatible chat request and response normalization contract."
+      "summary": "The app is advertised as an OpenAI-compatible chat completion runner; the restored detailed schema follows that public API family."
     },
     {
       "method": "probe",
-      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but the application call failed with provider_transport_failed/LivepeerHTTPError; authorized_wei=0 and paid_wei=0."
+      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but failed with provider_transport_failed/LivepeerHTTPError; authorized_wei=0 and paid_wei=0 were reported."
     }
   ],
   "verification": {
@@ -157,7 +282,7 @@
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
     "networkUsed": true
   }
 }

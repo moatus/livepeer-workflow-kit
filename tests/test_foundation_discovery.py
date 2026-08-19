@@ -53,9 +53,9 @@ def _foundation_feeds() -> FoundationDiscoveryFeeds:
                 "/v1/discovery/raw",
             ],
             "orchestrator_discovery": {
-                "attempted": 1,
-                "documents": 1,
-                "errors": 0,
+                "attempted": 5,
+                "documents": 2,
+                "errors": 3,
                 "truncated": False,
             },
         },
@@ -314,7 +314,7 @@ def test_foundation_client_fetches_deployed_discovery_feed_shapes() -> None:
         client=http,
     )
 
-    feeds = client.discovery_feeds(capability="rembg-bg-remove")
+    feeds = client.discovery_feeds(capability="livepeer-example/hello-world")
 
     assert len(feeds.capabilities["capabilities"]) == 33
     assert {
@@ -333,7 +333,7 @@ def test_foundation_client_fetches_deployed_discovery_feed_shapes() -> None:
     }
     assert {"streamdiffusion-sdxl", "streamdiffusion-sdxl-v2v"} <= raw_capabilities
     assert any(
-        runner["app"] == "rembg-bg-remove"
+        runner["app"] == "livepeer-example/hello-world"
         for document in feeds.orchestrator_documents
         for runner in document["runners"]
     )
@@ -343,8 +343,9 @@ def test_foundation_client_fetches_deployed_discovery_feed_shapes() -> None:
         "https://discover.livepeer.example/v1/discovery/raw",
     ]
     assert len(urls[2:]) == 5
+    assert "http://154.61.61.108:8787/discovery" in urls
     assert "https://ai-orch.transcode.ninja:48936/discovery" in urls
-    assert http.calls[1]["params"] == [("caps", "rembg-bg-remove")]
+    assert http.calls[1]["params"] == [("caps", "livepeer-example/hello-world")]
 
 
 def test_foundation_feed_offering_filter_does_not_corrupt_raw_caps() -> None:
@@ -496,23 +497,24 @@ def test_registry_merges_foundation_feeds_and_orchestrator_mode_price(
             "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": "{}",
         },
     )
-    rembg = registry.search(capability="rembg-bg-remove")[0]
+    vllm = registry.search(capability="vllm/qwen3-coder-30b")[0]
     manifest_json = json.dumps(registry.to_manifest())
 
-    assert set(rembg.sources) == {"orchestrator_discovery"}
-    assert rembg.providers == ("gateway_sdk",)
-    assert rembg.provider_availability == {"gateway_sdk": True}
-    assert rembg.transports == ()
-    assert rembg.work_unit == "seconds"
-    assert rembg.price_per_work_unit_wei == "6643239945"
-    assert rembg.metadata["interaction_mode"] == "single-shot"
-    assert rembg.metadata["execution_mode"] == "single-shot"
-    assert rembg.metadata["capacity"] == 4
-    assert rembg.metadata["price_info"] == {
-        "price": 6643239945,
+    assert set(vllm.sources) == {"foundation", "orchestrator_discovery"}
+    assert vllm.providers == ("gateway_sdk",)
+    assert vllm.provider_availability == {"gateway_sdk": True}
+    assert vllm.transports == ()
+    assert vllm.work_unit == "seconds"
+    assert vllm.price_per_work_unit_wei == "45174031628"
+    assert vllm.metadata["interaction_mode"] == "single-shot"
+    assert vllm.metadata["execution_mode"] == "single-shot"
+    assert vllm.metadata["capacity"] == 4
+    assert vllm.metadata["price_info"] == {
+        "price": 45174031628,
         "currency": "wei",
         "unit": "seconds",
     }
+    assert vllm.metadata["raw_route_count"] == 1
     assert registry.discovery["source"] == "foundation"
     assert registry.discovery["fallback_used"] is False
     assert "recorded" not in manifest_json.lower()
@@ -922,8 +924,8 @@ def test_cli_capabilities_prefers_foundation_and_keeps_stable_envelope(
     assert output["command"] == "capabilities"
     assert output["manifest"]["discovery"]["source"] == "foundation"
     assert output["manifest"]["discovery"]["fallback_used"] is False
-    assert output["manifest"]["source_counts"]["foundation"] == 34
-    assert output["manifest"]["source_counts"]["orchestrator_discovery"] == 26
+    assert output["manifest"]["source_counts"]["foundation"] >= 30
+    assert output["manifest"]["source_counts"]["orchestrator_discovery"] == 10
     assert output["manifest"]["discovery"]["reviewed_search"] == {
         "attempted": True,
         "available": True,
@@ -978,7 +980,7 @@ def test_cli_search_lists_research_failed_advertised_apps_as_gaps(
         [
             "search",
             "--capability",
-            "rembg-bg-remove",
+            "real-esrgan-upscale",
             "--json",
         ]
     )
@@ -995,15 +997,41 @@ def test_cli_search_lists_research_failed_advertised_apps_as_gaps(
         "profile_available": False,
         "verification_status": "unverified",
         "reason": "interface_profile_research_failed",
-            "attempts": 3,
-        }
-    assert gap["coverage_status"] == "research_failed"
-    assert gap["capability"] == "rembg-bg-remove"
-    assert set(gap["sources"]) == {
-        "orchestrator_discovery",
-        "local_manifest",
+        "attempts": 3,
     }
-    assert gap["price_per_work_unit_wei"] == "6643239945"
+    assert gap["coverage_status"] == "research_failed"
+    assert gap["capability"] == "real-esrgan-upscale"
+    assert set(gap["sources"]) == {"foundation", "local_manifest"}
+    assert gap["price_per_work_unit_wei"] == ""
+
+
+def test_cli_search_retains_supplemental_research_failed_records(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        cli.FoundationDiscoveryClient,
+        "from_config",
+        lambda **_kwargs: _Foundation(),
+    )
+
+    rc = cli.main(
+        [
+            "search",
+            "--capability",
+            "rembg-bg-remove",
+            "--json",
+        ]
+    )
+    output = _output(capsys)
+
+    assert rc == 0
+    assert output["count"] == 1
+    item = output["items"][0]
+    assert item["coverage_status"] == "research_failed"
+    assert item["catalog_access"]["reason"] == "interface_profile_research_failed"
+    assert set(item["sources"]) == {"local_manifest"}
+    assert output["advertised_gaps"] == []
 
 
 def test_catalog_access_uses_typed_bindings_and_respects_configuration() -> None:

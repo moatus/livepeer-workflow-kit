@@ -19,6 +19,7 @@
           "oneOf": [
             {
               "type": "object",
+              "additionalProperties": false,
               "required": [
                 "url"
               ],
@@ -27,11 +28,11 @@
                   "type": "string",
                   "minLength": 1
                 }
-              },
-              "additionalProperties": false
+              }
             },
             {
               "type": "object",
+              "additionalProperties": false,
               "required": [
                 "base64"
               ],
@@ -41,15 +42,20 @@
                   "minLength": 1
                 },
                 "media_type": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
-              },
-              "additionalProperties": false
+              }
             }
           ]
         },
         "response_format": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "json",
+            "verbose_json"
+          ],
+          "default": "verbose_json"
         },
         "language": {
           "type": "string"
@@ -73,7 +79,32 @@
           "type": "string"
         },
         "segments": {
-          "type": "array"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "text",
+              "start",
+              "end"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "start": {
+                "type": "number",
+                "minimum": 0
+              },
+              "end": {
+                "type": "number",
+                "minimum": 0
+              },
+              "language": {
+                "type": "string"
+              }
+            }
+          }
         },
         "language": {
           "type": "string"
@@ -151,16 +182,11 @@
   "provenance": [
     {
       "method": "convention",
-      "summary": "The app name matches the Whisper ASR family and the promoted typed driver JSON convention."
-    },
-    {
-      "method": "source",
-      "sourcePath": "livepeer_roboflow/capabilities/audio_promotions.py",
-      "summary": "The typed driver encodes one audio source as URL or base64 JSON and normalizes text plus timed segments."
+      "summary": "The app name matches the Whisper ASR family; the detailed schema is the kit-side typed-driver convention and remains unverified against the remote app."
     },
     {
       "method": "probe",
-      "summary": "Read-only SDK discovery on 2026-08-19 found no exact application route for this app, so no paid probe was run."
+      "summary": "Read-only SDK discovery on 2026-08-19 found no exact callable route for whisper-large-v3-asr, so no paid probe was run and this profile remains unverified."
     }
   ],
   "verification": {
@@ -168,7 +194,7 @@
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936; supplemental apps.pon-eth.com /discovery records were hand-queried but are not part of the configured raw-feed denominator",
     "networkUsed": true
   }
 }

@@ -19,34 +19,42 @@ Live sources checked:
 
 - `https://discovery-service-production-8955.up.railway.app/v1/discovery/capabilities`
 - `https://discovery-service-production-8955.up.railway.app/v1/discovery/raw`
+- `http://154.61.61.108:8787/discovery` (selected from the raw feed)
 - `https://ai-orch.transcode.ninja:48936/discovery`
-- `https://apps.pon-eth.com:8935/discovery`
+
+The configured raw-feed path ranks orchestrator addresses by `(-score,
+address)` and attempts the top five. At this capture, the successful
+documents among those attempts were `http://154.61.61.108:8787/discovery` and
+`https://ai-orch.transcode.ninja:48936/discovery`; `45.137.88.208:48935`,
+`ai.chasemedia.io:8935`, and `ai.lpt-3.moudi.network:18936` returned 404 for
+`/discovery`. Earlier notes also hand-queried
+`https://apps.pon-eth.com:8935/discovery`, but that address was not advertised
+by `/v1/discovery/raw`, returned 404 when checked by the configured address,
+and is not part of the configured-feed denominator below. Records retained
+from that supplemental query are marked as supplemental, not configured-feed
+advertisements.
 
 Captured counts:
 
 - Foundation capabilities: 33
 - Foundation raw rows: 30
 - Orchestrator discovery documents: 2
-- Advertised app denominator: 54
+- Configured-feed advertised app denominator: 33
+- Supplemental retained records outside denominator: 21
 
-Advertised apps at sweep time:
+Configured-feed advertised apps at sweep time:
 
-`ace-step-t2m`, `chat`, `demucs-stem-split`, `drive-upload`, `edit`,
-`extend`, `extract-conditioning`, `ffmpeg-palette`, `ffmpeg-resize`,
-`ffmpeg-watermark`, `florence-2`, `flux-dev`, `flux-schnell`,
-`flux-schnell-t2i`, `github-release-asset`, `i2v`, `ic-lora-generate`,
-`image`, `image-generation/black-forest-labs/FLUX.1-dev`, `kokoro-tts`,
-`layer`, `linear-create-issue`, `livepeer-example/flux-klein`,
-`livepeer-example/hello-world`, `livepeer-example/realtime-transcription`,
-`livepeer/parler-tts-mini`, `moatus/audio-diarized-transcription`,
+`chat`, `edit`, `extend`, `extract-conditioning`, `flux-schnell-t2i`, `i2v`,
+`ic-lora-generate`, `image`,
+`image-generation/black-forest-labs/FLUX.1-dev`, `layer`,
+`livepeer-example/flux-klein`, `livepeer-example/hello-world`,
+`livepeer-example/realtime-transcription`, `livepeer/parler-tts-mini`,
+`moatus/audio-diarized-transcription`,
 `moatus/audio-diarized-transcription-stream`, `moatus/florence-2-large`,
-`nemo-diarized-asr`, `notion-page`, `prompt-enhance`,
-`real-esrgan-upscale`, `rembg-bg-remove`, `restyle`, `retake`, `sam3`,
-`sdxl-t2i`, `slack-send-file`, `streamdiffusion`,
-`streamdiffusion-sdxl`, `streamdiffusion-sdxl-v2v`, `style-frame`,
-`suggest-gap-prompt`, `suggest-layers`, `t2v`, `transcode/ffmpeg`,
-`video-creator`, `vllm/qwen3-coder-30b`, `wan-21-t2v`, `wan-22-i2v`,
-`wan-22-ti2v`, `wan22-ti2v`, `whisper-large-v3-asr`.
+`prompt-enhance`, `real-esrgan-upscale`, `restyle`, `retake`, `sam3`,
+`streamdiffusion`, `streamdiffusion-sdxl`, `streamdiffusion-sdxl-v2v`,
+`style-frame`, `suggest-gap-prompt`, `suggest-layers`, `t2v`,
+`transcode/ffmpeg`, `video-creator`, `vllm/qwen3-coder-30b`, `wan22-ti2v`.
 
 ## Live Gateway Calls
 
@@ -61,7 +69,7 @@ The installed SDK did not expose the spend-control hooks needed for
 `sdk_spend_controls_unavailable` and reported `authorized_wei=0`,
 `paid_wei=0`. Subsequent probes used short timeouts and small JSON payloads.
 
-Successful calls:
+Successful session-bootstrap calls:
 
 - `livepeer-example/hello-world`: generic Gateway block succeeded. Response
   included a session bootstrap object. Provider metadata reported
@@ -72,6 +80,11 @@ Successful calls:
 - `transcode/ffmpeg`: generic Gateway block succeeded. SDK discovery price was
   `22587015814 wei/seconds`. Provider metadata reported `authorized_wei=0`,
   `paid_wei=unknown`, `usd=unknown`.
+
+These three apps are persistent-mode session bootstraps. Persistent generic
+calls are out of scope for
+`roboflow_livepeer_blocks/livepeer_gateway_call@v1`, so they are retained as
+unverified profile notes, not verified Phase 3 generic single-shot profiles.
 
 Failed zero-authorization calls:
 
@@ -85,27 +98,43 @@ Failed zero-authorization calls:
 
 ## Profile Verdicts
 
-Verified profiles from actual successful live probes:
+Verified profiles from actual successful in-scope single-shot live probes:
 
-- `livepeer-example/hello-world`
-- `livepeer-example/flux-klein`
-- `transcode/ffmpeg`
+- None.
 
 Unverified profiles from convention/source evidence or failed/no-route probe:
 
 - `demucs-stem-split`
 - `florence-2`
 - `livepeer/parler-tts-mini`
+- `livepeer-example/hello-world`
+- `livepeer-example/flux-klein`
 - `moatus/audio-diarized-transcription`
 - `moatus/audio-diarized-transcription-stream`
 - `moatus/florence-2-large`
+- `transcode/ffmpeg`
 - `vllm/qwen3-coder-30b`
 - `whisper-large-v3-asr`
 
 Research failed records:
 
-- The remaining 43 advertised apps each have a `research_failed` record with
-  convention/source/probe attempt notes under `capability-manifests/`.
+- 43 apps have a `research_failed` record with convention/source/probe
+  attempt notes under `capability-manifests/`. The configured-feed denominator
+  is fully covered; supplemental records from the earlier unadvertised
+  `apps.pon-eth.com` query remain clearly labeled as outside the denominator.
+
+## Phase 1 Live Criteria Accounting
+
+- `livepeer-example/hello-world`: a live Gateway call returned a persistent
+  session bootstrap object with `authorized_wei=0`, `paid_wei=unknown`, and
+  `usd=unknown`. This confirms the observed bootstrap behavior, but it is not
+  a verified generic single-shot profile because persistent generic calls are
+  out of scope.
+- Real priced single-shot app: unresolved/deferred. The capped preflight failed
+  closed with `sdk_spend_controls_unavailable`, and subsequent successful
+  probes reported `paid_wei=unknown`. No additional no-ceiling paid app call
+  was run because local metadata could not enforce or directly observe spend
+  within the approved $10 cap.
 
 ## Budget Accounting
 

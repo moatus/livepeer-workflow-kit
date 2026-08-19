@@ -10,6 +10,12 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Advertised capability Phase 3 fixer, 2026-08-19] Deferred live criterion —
+  Phase 1 advertised-capability criterion 4 remains unresolved for a real
+  priced single-shot app: capped Gateway preflight failed closed with
+  `sdk_spend_controls_unavailable`, successful session-bootstrap probes
+  reported `paid_wei=unknown`, and no further no-ceiling paid calls should run
+  until spend can be enforced or directly reconciled within the approved cap.
 - [Runtime convergence Phase 12 conditional review, 2026-08-19] Record —
   Phase 12 acceptance rests on `docs/agent-experience-report-2.md` plus
   `docs/agent-experience-report-corrective.md`; report 1 is retained as the
