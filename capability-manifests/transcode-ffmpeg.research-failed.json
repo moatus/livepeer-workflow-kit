@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "research_failed",
+  "app": "transcode/ffmpeg",
+  "mode": "single-shot",
+  "offeringId": "default",
+  "attempts": [
+    {
+      "method": "convention",
+      "summary": "No reusable single-shot JSON request and response family was available from the app id alone."
+    },
+    {
+      "method": "source",
+      "sourcePath": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json",
+      "summary": "The durable discovery fixture identifies advertisement and offering id only; it does not publish a callable schema."
+    },
+    {
+      "method": "source",
+      "sourcePath": "tests/fixtures/orchestrator-discovery-2026-08-19.json",
+      "summary": "The discovery document supplies app, mode, capacity, and price fields only."
+    },
+    {
+      "method": "source",
+      "sourcePath": "../discovery-service/internal/catalog/guides/live-transcode-gateway-ingest.md",
+      "summary": "The local reviewed transcode guide describes a different persistent gateway-ingest profile, not this advertised single-shot app."
+    },
+    {
+      "method": "probe",
+      "summary": "A live profile probe was not run because no spend budget was approved for this sweep."
+    }
+  ],
+  "provenance": [
+    {
+      "method": "source",
+      "sourcePath": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json",
+      "summary": "The fixture-backed discovery baseline advertised this app during the sweep."
+    }
+  ],
+  "verification": {"status": "unverified"},
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
+    "networkUsed": false
+  }
+}

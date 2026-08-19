@@ -2157,10 +2157,15 @@ def cmd_search(args: argparse.Namespace) -> int:
         }.items()
         if value not in (None, False, "")
     }
+    coverage_summary: Dict[str, int] = {}
+    for item in items:
+        status = str(item.get("coverage_status") or "")
+        if status:
+            coverage_summary[status] = coverage_summary.get(status, 0) + 1
     advertised_gaps = [
         item
         for item in items
-        if item.get("catalog_access", {}).get("status") == "advertised_gap"
+        if _is_advertised_gap_item(item)
     ]
     payload = {
         "command": "search",
@@ -2169,6 +2174,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         "discovery": dict(registry.discovery),
         "items": items,
         "count": len(items),
+        "coverage_summary": coverage_summary,
         "advertised_gaps": advertised_gaps,
         "gap_count": len(advertised_gaps),
         **({"resolution": resolution} if resolution is not None else {}),
@@ -2191,6 +2197,9 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
     """Add the exact M4 block contract without altering M3 route truthfulness."""
 
     item = _public_capability_item(entry.to_dict())
+    profile_summary = _interface_profile_summary(item)
+    if profile_summary:
+        item["interface_profile"] = profile_summary
     if item.get("task_identity") == "text.completion":
         item.update(
             {
@@ -2240,6 +2249,110 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
     return item
 
 
+def _is_advertised_gap_item(item: Mapping[str, Any]) -> bool:
+    sources = {str(source) for source in item.get("sources", [])}
+    if not sources.intersection({"foundation", "orchestrator_discovery"}):
+        return False
+    status = str(item.get("coverage_status") or "")
+    return status in {"advertised_gap", "profile_only", "research_failed"}
+
+
+def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    profile = metadata.get("interface_profile")
+    if isinstance(profile, Mapping):
+        verification = _profile_verification_summary(profile.get("verification"))
+        result = {
+            "record_type": "profile",
+            "app": str(profile.get("app") or item.get("capability") or ""),
+            "mode": str(profile.get("mode") or ""),
+            "apiProfileId": str(
+                profile.get("apiProfileId") or item.get("api_profile_id") or ""
+            ),
+            "offeringId": str(profile.get("offeringId") or item.get("offering") or ""),
+            "verification_status": verification["status"],
+            "request_content_type": _profile_content_type(profile, "request"),
+            "response_content_type": _profile_content_type(profile, "response"),
+            "manifest": str(profile.get("manifest") or ""),
+        }
+        if verification.get("verified"):
+            result["verified"] = verification["verified"]
+        return result
+
+    failure = metadata.get("research_failed")
+    if isinstance(failure, Mapping):
+        verification = _profile_verification_summary(failure.get("verification"))
+        attempts = failure.get("attempts")
+        return {
+            "record_type": "research_failed",
+            "app": str(failure.get("app") or item.get("capability") or ""),
+            "mode": str(failure.get("mode") or ""),
+            "offeringId": str(failure.get("offeringId") or item.get("offering") or ""),
+            "verification_status": verification["status"],
+            "attempts_count": len(attempts) if isinstance(attempts, list) else 0,
+            "manifest": str(failure.get("manifest") or ""),
+        }
+
+    api_profile_id = str(item.get("api_profile_id") or "").strip()
+    if api_profile_id:
+        return {
+            "record_type": "profile",
+            "app": str(item.get("capability") or ""),
+            "mode": _profile_mode_from_item(item),
+            "apiProfileId": api_profile_id,
+            "offeringId": str(item.get("offering") or ""),
+            "verification_status": "unverified",
+            "request_content_type": _item_request_content_type(item),
+            "response_content_type": "",
+            "manifest": "",
+        }
+    return {}
+
+
+def _profile_verification_summary(value: Any) -> Dict[str, str]:
+    verification = value if isinstance(value, Mapping) else {}
+    status = str(verification.get("status") or "").strip()
+    if status == "verified":
+        verified = str(verification.get("verified") or "").strip()
+        return {"status": "verified", "verified": verified}
+    return {"status": "unverified"}
+
+
+def _profile_content_type(profile: Mapping[str, Any], field: str) -> str:
+    body = profile.get(field)
+    body = body if isinstance(body, Mapping) else {}
+    return str(body.get("contentType") or "").strip()
+
+
+def _profile_mode_from_item(item: Mapping[str, Any]) -> str:
+    session_type = str(item.get("session_type") or "").strip().lower()
+    if session_type in {"streaming", "persistent"}:
+        return "persistent"
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    gateway = metadata.get("gateway_sdk")
+    gateway = gateway if isinstance(gateway, Mapping) else {}
+    mode = str(gateway.get("expected_execution_mode") or "").replace("_", "-")
+    if mode == "persistent":
+        return "persistent"
+    return "single-shot"
+
+
+def _item_request_content_type(item: Mapping[str, Any]) -> str:
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    operation = metadata.get("operation")
+    operation = operation if isinstance(operation, Mapping) else {}
+    if operation.get("contentType") or operation.get("content_type"):
+        return str(operation.get("contentType") or operation.get("content_type"))
+    gateway = metadata.get("gateway_sdk")
+    gateway = gateway if isinstance(gateway, Mapping) else {}
+    contract = gateway.get("application_contract")
+    contract = contract if isinstance(contract, Mapping) else {}
+    return str(contract.get("request_media_type") or "")
+
+
 def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
     metadata = item.get("metadata")
     metadata = metadata if isinstance(metadata, Mapping) else {}
@@ -2250,6 +2363,20 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
     ).strip()
     api_profile_id = str(item.get("api_profile_id") or "").strip()
     sources = {str(source) for source in item.get("sources", [])}
+    profile = _interface_profile_summary(item)
+    verification_status = str(
+        profile.get("verification_status") if profile else "unverified"
+    )
+    if profile and profile.get("record_type") == "research_failed":
+        return {
+            "status": "research_failed",
+            "executable": False,
+            "block_type": "",
+            "profile_available": False,
+            "verification_status": verification_status,
+            "reason": "interface_profile_research_failed",
+            "attempts": int(profile.get("attempts_count") or 0),
+        }
     typed = _typed_block_coverage(item, block_type=block_type)
     if typed is not None:
         executable, reason = _typed_block_executability(item, typed)
@@ -2258,16 +2385,18 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
             "executable": executable,
             "block_type": typed["block_type"],
             "profile_available": bool(api_profile_id),
+            "verification_status": verification_status if api_profile_id else "",
             "reason": reason,
             "driver_id": typed["driver_id"],
         }
     if api_profile_id:
         executable, block_type, reason = _generic_gateway_access(item)
         return {
-            "status": "interface_profile",
+            "status": "profile_only",
             "executable": executable,
             "block_type": block_type,
             "profile_available": True,
+            "verification_status": verification_status,
             "reason": reason,
         }
     if sources.intersection({"foundation", "orchestrator_discovery"}):
@@ -2276,6 +2405,7 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
             "executable": False,
             "block_type": "",
             "profile_available": False,
+            "verification_status": "",
             "reason": "no_installed_typed_block_or_interface_profile",
         }
     return {
@@ -2283,6 +2413,7 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
         "executable": bool(item.get("configured")),
         "block_type": "",
         "profile_available": False,
+        "verification_status": "",
         "reason": "provider_catalog_entry_without_profile",
     }
 
@@ -2499,6 +2630,9 @@ def cmd_describe_block(args: argparse.Namespace) -> int:
     """Emit the generated catalog record for one installed block."""
 
     block = describe_installed_block(args.block_type)
+    profile_catalog = _describe_block_profile_catalog(block)
+    if profile_catalog["count"] or profile_catalog["research_failed_count"]:
+        block = {**block, "interface_profile_catalog": profile_catalog}
     payload = {
         "command": "describe-block",
         "ok": True,
@@ -2506,6 +2640,96 @@ def cmd_describe_block(args: argparse.Namespace) -> int:
     }
     _emit_describe_block(payload, as_json=args.json)
     return 0
+
+
+def _describe_block_profile_catalog(block: Mapping[str, Any]) -> Dict[str, Any]:
+    registry = build_capability_registry(
+        runners_path=None,
+        include_block_metadata=False,
+    )
+    profile_items = [
+        _capability_cli_item(entry)
+        for entry in registry.entries
+        if isinstance(entry.metadata, Mapping)
+        and (
+            isinstance(entry.metadata.get("interface_profile"), Mapping)
+            or isinstance(entry.metadata.get("research_failed"), Mapping)
+        )
+    ]
+    discriminator = str(block.get("discriminator") or "")
+    if discriminator != "roboflow_livepeer_blocks/livepeer_gateway_call@v1":
+        profile_items = [
+            item
+            for item in profile_items
+            if _profile_matches_described_block(item, block)
+        ]
+    summaries = [
+        {
+            key: value
+            for key, value in dict(item.get("interface_profile") or {}).items()
+            if key
+            in {
+                "record_type",
+                "app",
+                "mode",
+                "apiProfileId",
+                "offeringId",
+                "verification_status",
+                "verified",
+                "request_content_type",
+                "response_content_type",
+                "attempts_count",
+                "manifest",
+            }
+        }
+        for item in profile_items
+    ]
+    verified_count = sum(
+        1
+        for item in summaries
+        if item.get("record_type") == "profile"
+        and item.get("verification_status") == "verified"
+    )
+    unverified_count = sum(
+        1
+        for item in summaries
+        if item.get("record_type") == "profile"
+        and item.get("verification_status") == "unverified"
+    )
+    research_failed_count = sum(
+        1 for item in summaries if item.get("record_type") == "research_failed"
+    )
+    return {
+        "count": len(summaries),
+        "verified_count": verified_count,
+        "unverified_count": unverified_count,
+        "research_failed_count": research_failed_count,
+        "items": summaries,
+    }
+
+
+def _profile_matches_described_block(
+    item: Mapping[str, Any],
+    block: Mapping[str, Any],
+) -> bool:
+    livepeer = block.get("livepeer")
+    livepeer = livepeer if isinstance(livepeer, Mapping) else {}
+    capability_id = str(livepeer.get("capability_id") or "").strip()
+    driver_id = str(livepeer.get("driver_id") or "").strip()
+    block_type = str(block.get("discriminator") or "").strip()
+    candidates = {
+        str(item.get("capability") or ""),
+        str(item.get("block_type") or ""),
+    }
+    candidates.update(str(task) for task in item.get("tasks", []))
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    candidates.add(str(metadata.get("block_type") or ""))
+    if block_type and block_type in candidates:
+        return True
+    return bool(capability_id and capability_id in candidates) or bool(
+        driver_id and driver_id in candidates
+    )
 
 
 # ======================================================================================

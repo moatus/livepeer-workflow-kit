@@ -111,6 +111,7 @@ from .gateway_sdk import (
 from .registry import (
     CAPABILITY_MANIFEST_SCHEMA_VERSION,
     CAPABILITY_MERGE_POLICY,
+    INTERFACE_PROFILE_SCHEMA_VERSION,
     CapabilityManifestEntry,
     CapabilityRegistry,
     build_capability_registry,
@@ -150,6 +151,7 @@ __all__ = [
     "build_capability_registry",
     "CAPABILITY_MANIFEST_SCHEMA_VERSION",
     "CAPABILITY_MERGE_POLICY",
+    "INTERFACE_PROFILE_SCHEMA_VERSION",
     "DEFAULT_FOUNDATION_DISCOVERY_TIMEOUT_SECONDS",
     "FOUNDATION_DISCOVERY_TIMEOUT_ENV",
     "FOUNDATION_DISCOVERY_URL_ENV",

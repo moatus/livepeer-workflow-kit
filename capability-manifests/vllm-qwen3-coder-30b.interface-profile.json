@@ -1,0 +1,135 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "vllm/qwen3-coder-30b",
+  "mode": "single-shot",
+  "apiProfileId": "openai.chat-completions@v1",
+  "offeringId": "vllm-qwen3-coder-30b-sdk-canary",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "messages", "max_tokens", "temperature", "stream"],
+      "properties": {
+        "model": {"const": "vllm/qwen3-coder-30b"},
+        "messages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "content"],
+            "properties": {
+              "role": {"type": "string", "enum": ["system", "user", "assistant"]},
+              "content": {"type": "string", "maxUtf8Bytes": 256}
+            }
+          }
+        },
+        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 16, "default": 1},
+        "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0},
+        "stream": {"const": false}
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "required": ["choices"],
+      "properties": {
+        "id": {"type": "string"},
+        "object": {"type": "string"},
+        "created": {"type": "integer"},
+        "model": {"type": "string"},
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["message"],
+            "properties": {
+              "index": {"type": "integer"},
+              "message": {
+                "type": "object",
+                "required": ["role", "content"],
+                "properties": {
+                  "role": {"type": "string"},
+                  "content": {"type": "string"}
+                }
+              },
+              "finish_reason": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "usage": {"type": "object"}
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "model": "vllm/qwen3-coder-30b",
+        "messages": [{"role": "user", "content": "Return the word ok."}],
+        "max_tokens": 1,
+        "temperature": 0,
+        "stream": false
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "id": "chatcmpl-profile-example",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "vllm/qwen3-coder-30b",
+        "choices": [
+          {
+            "index": 0,
+            "message": {"role": "assistant", "content": "ok"},
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 5}
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "openai.chat-completions@v1",
+    "capabilityId": "vllm/qwen3-coder-30b",
+    "offeringId": "vllm-qwen3-coder-30b-sdk-canary",
+    "interactionMode": "single-shot",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the network route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "resolved_at_request_time",
+    "constraints": {"stream": false},
+    "extra": {}
+  },
+  "tasks": ["text.completion", "chat"],
+  "features": ["openai-compatible", "non-streaming", "json"],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "The app matches the OpenAI-compatible chat completion request and response family already used by the kit text completion driver."
+    },
+    {
+      "method": "source",
+      "sourcePath": "livepeer_roboflow/capabilities/text_completion.py",
+      "summary": "The driver validates this app with the OpenAI chat completions request profile and normalized chat completion response profile."
+    },
+    {
+      "method": "source",
+      "sourcePath": "roboflow_livepeer_blocks/text_completion.py",
+      "summary": "The installed typed block exposes the same bounded text completion inputs and output fields."
+    }
+  ],
+  "verification": {"status": "unverified"},
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
+    "networkUsed": false
+  }
+}

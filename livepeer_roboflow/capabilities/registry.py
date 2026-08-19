@@ -20,6 +20,7 @@ from .discovery import DEFAULT_RUNNERS_TOML, CapabilityBroker
 from .text_completion import TEXT_COMPLETION_TASK, text_completion_discovery_view
 
 CAPABILITY_MANIFEST_SCHEMA_VERSION = "livepeer.capability_manifest.v1"
+INTERFACE_PROFILE_SCHEMA_VERSION = "livepeer.interface_profile.v1"
 CAPABILITY_MERGE_POLICY = {
     "identity": ["capability", "offering", "api_profile_id"],
     "sets": [
@@ -76,6 +77,7 @@ _SOURCE_PRIORITY = {
 }
 FOUNDATION_FEED_SOURCE = "foundation"
 ORCHESTRATOR_DISCOVERY_SOURCE = "orchestrator_discovery"
+LOCAL_MANIFEST_SOURCE = "local_manifest"
 
 
 def _unique(values: Iterable[str]) -> Tuple[str, ...]:
@@ -318,7 +320,7 @@ class CapabilityRegistry:
         merged: Dict[tuple[str, str, str], CapabilityManifestEntry] = {}
         order: list[tuple[str, str, str]] = []
         for _, entry in indexed_entries:
-            key = (entry.capability, entry.offering, entry.api_profile_id)
+            key = _registry_identity_key(entry)
             if key not in merged:
                 merged[key] = entry
                 order.append(key)
@@ -678,7 +680,19 @@ class CapabilityRegistry:
                 raise ValueError(f"invalid local capability manifest {path}") from exc
             if not isinstance(raw, Mapping):
                 raise ValueError(f"local capability manifest {path} must be an object")
-            if raw.get("schema_version") != "livepeer.capability_metadata.v1":
+            schema_version = str(
+                raw.get("schema_version") or raw.get("schemaVersion") or ""
+            )
+            if schema_version == INTERFACE_PROFILE_SCHEMA_VERSION:
+                entries.append(
+                    _interface_profile_entry(
+                        raw,
+                        path=path,
+                        gateway_configured=bool(gateway_configured),
+                    )
+                )
+                continue
+            if schema_version != "livepeer.capability_metadata.v1":
                 raise ValueError(
                     f"local capability manifest {path} has unsupported schema_version"
                 )
@@ -760,7 +774,7 @@ class CapabilityRegistry:
                     features=_unique(raw.get("features") or ()),
                     transports=_unique(raw.get("transports") or ()),
                     providers=providers,
-                    sources=("local_manifest",),
+                    sources=(LOCAL_MANIFEST_SOURCE,),
                     endpoint=endpoint_url,
                     runner_app=str(gateway_metadata.get("application") or ""),
                     work_unit=str(
@@ -943,6 +957,239 @@ class CapabilityRegistry:
             )
         )
         return cls(entries)
+
+
+def _registry_identity_key(
+    entry: CapabilityManifestEntry,
+) -> tuple[str, str, str]:
+    if _is_local_interface_profile_entry(entry):
+        return (entry.capability, entry.offering, "")
+    return (entry.capability, entry.offering, entry.api_profile_id)
+
+
+def _is_local_interface_profile_entry(entry: CapabilityManifestEntry) -> bool:
+    if LOCAL_MANIFEST_SOURCE not in entry.sources:
+        return False
+    metadata = entry.metadata
+    return isinstance(metadata.get("interface_profile"), Mapping) or isinstance(
+        metadata.get("research_failed"), Mapping
+    )
+
+
+def _interface_profile_entry(
+    raw: Mapping[str, Any],
+    *,
+    path: Path,
+    gateway_configured: bool,
+) -> CapabilityManifestEntry:
+    record_type = str(raw.get("recordType") or "").strip()
+    app = str(raw.get("app") or "").strip()
+    mode = _profile_mode(raw.get("mode"))
+    offering = str(raw.get("offeringId") or app).strip()
+    if not app or not offering:
+        raise ValueError(f"interface profile {path} requires app and offeringId")
+    if record_type == "profile":
+        return _profile_manifest_entry(
+            raw,
+            path=path,
+            app=app,
+            mode=mode,
+            offering=offering,
+            gateway_configured=gateway_configured,
+        )
+    if record_type == "research_failed":
+        return _research_failed_manifest_entry(
+            raw,
+            path=path,
+            app=app,
+            mode=mode,
+            offering=offering,
+            gateway_configured=gateway_configured,
+        )
+    raise ValueError(f"interface profile {path} has unsupported recordType")
+
+
+def _profile_manifest_entry(
+    raw: Mapping[str, Any],
+    *,
+    path: Path,
+    app: str,
+    mode: str,
+    offering: str,
+    gateway_configured: bool,
+) -> CapabilityManifestEntry:
+    api_profile_id = str(raw.get("apiProfileId") or "").strip()
+    if not api_profile_id:
+        raise ValueError(f"interface profile {path} requires apiProfileId")
+    network_binding = raw.get("networkBinding")
+    network_binding = (
+        dict(network_binding) if isinstance(network_binding, Mapping) else {}
+    )
+    if network_binding.get("apiProfileId") != api_profile_id:
+        raise ValueError(
+            f"interface profile {path} networkBinding.apiProfileId mismatch"
+        )
+    capability = str(network_binding.get("capabilityId") or app).strip()
+    request = _profile_body(raw.get("request"), path=path, field="request")
+    response = _profile_body(raw.get("response"), path=path, field="response")
+    work_unit = network_binding.get("workUnit")
+    work_unit = dict(work_unit) if isinstance(work_unit, Mapping) else {}
+    tasks = _unique(raw.get("tasks") or ())
+    if not tasks:
+        tasks = _derive_tasks(
+            capability=capability,
+            offering=offering,
+            interaction_mode=mode,
+            extra={"apiProfileId": api_profile_id, "app": app},
+        )
+    profile = {
+        "record_type": "profile",
+        "manifest": path.name,
+        "app": app,
+        "mode": mode,
+        "apiProfileId": api_profile_id,
+        "offeringId": offering,
+        "request": request,
+        "response": response,
+        "workedExample": _mapping_or_empty(raw.get("workedExample")),
+        "networkBinding": network_binding,
+        "provenance": _list_of_mappings(raw.get("provenance")),
+        "verification": _verification(raw.get("verification")),
+        "sweep": _mapping_or_empty(raw.get("sweep")),
+    }
+    request_content_type = str(request.get("contentType") or "").strip()
+    response_content_type = str(response.get("contentType") or "").strip()
+    return CapabilityManifestEntry(
+        capability=capability,
+        offering=offering,
+        tasks=tasks,
+        features=_unique(raw.get("features") or ()),
+        transports=_unique((_transport_for_profile(mode, request_content_type),)),
+        providers=("gateway_sdk",),
+        sources=(LOCAL_MANIFEST_SOURCE,),
+        runner_app=app,
+        work_unit=str(work_unit.get("name") or ""),
+        price_per_work_unit_wei=str(network_binding.get("pricePerUnitWei") or ""),
+        configured=gateway_configured,
+        provider_availability={"gateway_sdk": gateway_configured},
+        api_profile_id=api_profile_id,
+        session_type=_session_type_for_mode(mode),
+        metadata={
+            "interface_profile": profile,
+            "operation": {
+                "contentType": request_content_type,
+                "responseContentType": response_content_type,
+            },
+            "gateway_sdk": {
+                "application": app,
+                "expected_execution_mode": _gateway_execution_mode(mode),
+                "expected_price_unit": str(work_unit.get("name") or ""),
+                "application_contract": {
+                    "request_media_type": request_content_type,
+                    "response_media_type": response_content_type,
+                    "request_profile": api_profile_id,
+                    "streaming": mode == "persistent",
+                },
+            },
+        },
+    )
+
+
+def _research_failed_manifest_entry(
+    raw: Mapping[str, Any],
+    *,
+    path: Path,
+    app: str,
+    mode: str,
+    offering: str,
+    gateway_configured: bool,
+) -> CapabilityManifestEntry:
+    attempts = _list_of_mappings(raw.get("attempts"))
+    if not attempts:
+        raise ValueError(f"research_failed profile {path} requires attempts")
+    failure = {
+        "record_type": "research_failed",
+        "manifest": path.name,
+        "app": app,
+        "mode": mode,
+        "offeringId": offering,
+        "attempts": attempts,
+        "provenance": _list_of_mappings(raw.get("provenance")),
+        "verification": _verification(raw.get("verification")),
+        "sweep": _mapping_or_empty(raw.get("sweep")),
+    }
+    return CapabilityManifestEntry(
+        capability=app,
+        offering=offering,
+        tasks=_derive_tasks(
+            capability=app,
+            offering=offering,
+            interaction_mode=mode,
+            extra={},
+        ),
+        features=_unique((app, offering, mode)),
+        transports=_unique((_transport_for_profile(mode, ""),)),
+        providers=("gateway_sdk",),
+        sources=(LOCAL_MANIFEST_SOURCE,),
+        runner_app=app,
+        configured=gateway_configured,
+        provider_availability={"gateway_sdk": gateway_configured},
+        metadata={"research_failed": failure},
+    )
+
+
+def _profile_mode(value: Any) -> str:
+    mode = str(value or "").strip().replace("_", "-")
+    if mode not in {"single-shot", "persistent"}:
+        raise ValueError("interface profile mode must be single-shot or persistent")
+    return mode
+
+
+def _profile_body(value: Any, *, path: Path, field: str) -> Mapping[str, Any]:
+    body = dict(value) if isinstance(value, Mapping) else {}
+    if not str(body.get("contentType") or "").strip():
+        raise ValueError(f"interface profile {path} {field}.contentType is required")
+    schema = body.get("schema")
+    if not isinstance(schema, Mapping):
+        raise ValueError(f"interface profile {path} {field}.schema is required")
+    return body
+
+
+def _mapping_or_empty(value: Any) -> Mapping[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _list_of_mappings(value: Any) -> list[Mapping[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, Mapping)]
+
+
+def _verification(value: Any) -> Mapping[str, Any]:
+    verification = dict(value) if isinstance(value, Mapping) else {}
+    status = str(verification.get("status") or "").strip()
+    if status == "verified":
+        verified = str(verification.get("verified") or "").strip()
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", verified):
+            raise ValueError("verified interface profiles require an ISO date")
+        return {"status": "verified", "verified": verified}
+    return {"status": "unverified"}
+
+
+def _session_type_for_mode(mode: str) -> str:
+    return "request_response" if mode == "single-shot" else "streaming"
+
+
+def _gateway_execution_mode(mode: str) -> str:
+    return "single_shot" if mode == "single-shot" else "persistent"
+
+
+def _transport_for_profile(mode: str, content_type: str) -> str:
+    if mode == "persistent":
+        return "websocket"
+    if "json" in content_type.lower():
+        return "gateway-sdk-json"
+    return "single-shot"
 
 
 def build_capability_registry(
@@ -1338,6 +1585,7 @@ def _merge_metadata(
 __all__ = [
     "CAPABILITY_MANIFEST_SCHEMA_VERSION",
     "CAPABILITY_MERGE_POLICY",
+    "INTERFACE_PROFILE_SCHEMA_VERSION",
     "CapabilityManifestEntry",
     "CapabilityRegistry",
     "build_capability_registry",

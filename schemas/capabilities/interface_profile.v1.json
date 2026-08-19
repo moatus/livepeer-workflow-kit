@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://livepeer.org/schemas/capabilities/interface_profile.v1.json",
+  "title": "Livepeer advertised capability interface profile",
+  "oneOf": [
+    {"$ref": "#/$defs/profileRecord"},
+    {"$ref": "#/$defs/researchFailedRecord"}
+  ],
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "jsonSchema": {
+      "type": "object",
+      "minProperties": 1
+    },
+    "sweep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date", "source", "networkUsed"],
+      "properties": {
+        "date": {"$ref": "#/$defs/date"},
+        "source": {"type": "string", "minLength": 1},
+        "networkUsed": {"type": "boolean"}
+      }
+    },
+    "provenanceItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "summary"],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["convention", "source", "probe"]
+        },
+        "sourceUrl": {"type": "string", "format": "uri"},
+        "sourcePath": {"type": "string", "minLength": 1},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/provenanceItem"}
+    },
+    "verification": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": {"const": "unverified"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "verified"],
+          "properties": {
+            "status": {"const": "verified"},
+            "verified": {"$ref": "#/$defs/date"}
+          }
+        }
+      ]
+    },
+    "bodySchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contentType", "schema"],
+      "properties": {
+        "contentType": {"type": "string", "minLength": 1},
+        "schema": {"$ref": "#/$defs/jsonSchema"}
+      }
+    },
+    "workedBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contentType", "payload"],
+      "properties": {
+        "contentType": {"type": "string", "minLength": 1},
+        "payload": true
+      }
+    },
+    "workedExample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request", "response"],
+      "properties": {
+        "request": {"$ref": "#/$defs/workedBody"},
+        "response": {"$ref": "#/$defs/workedBody"}
+      }
+    },
+    "workUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "description": {"type": "string"},
+        "usageField": {"type": "string"}
+      }
+    },
+    "networkBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiProfileId",
+        "capabilityId",
+        "offeringId",
+        "interactionMode",
+        "workUnit",
+        "pricingStatus",
+        "constraints",
+        "extra"
+      ],
+      "properties": {
+        "apiProfileId": {"type": "string", "minLength": 1},
+        "capabilityId": {"type": "string", "minLength": 1},
+        "offeringId": {"type": "string", "minLength": 1},
+        "interactionMode": {"type": "string", "minLength": 1},
+        "workUnit": {"$ref": "#/$defs/workUnit"},
+        "pricePerUnitWei": {"type": "string", "pattern": "^[0-9]*$"},
+        "pricingStatus": {"type": "string", "minLength": 1},
+        "constraints": {"type": "object"},
+        "extra": {"type": "object"}
+      }
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "summary"],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": ["convention", "source", "probe"]
+        },
+        "sourceUrl": {"type": "string", "format": "uri"},
+        "sourcePath": {"type": "string", "minLength": 1},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "profileRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "app",
+        "mode",
+        "apiProfileId",
+        "offeringId",
+        "request",
+        "response",
+        "workedExample",
+        "networkBinding",
+        "provenance",
+        "verification",
+        "sweep"
+      ],
+      "properties": {
+        "schemaVersion": {"const": "livepeer.interface_profile.v1"},
+        "recordType": {"const": "profile"},
+        "app": {"type": "string", "minLength": 1},
+        "mode": {"type": "string", "enum": ["single-shot", "persistent"]},
+        "apiProfileId": {"type": "string", "minLength": 1},
+        "offeringId": {"type": "string", "minLength": 1},
+        "request": {"$ref": "#/$defs/bodySchema"},
+        "response": {"$ref": "#/$defs/bodySchema"},
+        "workedExample": {"$ref": "#/$defs/workedExample"},
+        "networkBinding": {"$ref": "#/$defs/networkBinding"},
+        "tasks": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "features": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "verification": {"$ref": "#/$defs/verification"},
+        "sweep": {"$ref": "#/$defs/sweep"}
+      }
+    },
+    "researchFailedRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "recordType",
+        "app",
+        "mode",
+        "offeringId",
+        "attempts",
+        "provenance",
+        "verification",
+        "sweep"
+      ],
+      "properties": {
+        "schemaVersion": {"const": "livepeer.interface_profile.v1"},
+        "recordType": {"const": "research_failed"},
+        "app": {"type": "string", "minLength": 1},
+        "mode": {"type": "string", "enum": ["single-shot", "persistent"]},
+        "offeringId": {"type": "string", "minLength": 1},
+        "attempts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/attempt"}
+        },
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "verification": {"$ref": "#/$defs/verification"},
+        "sweep": {"$ref": "#/$defs/sweep"}
+      }
+    }
+  }
+}

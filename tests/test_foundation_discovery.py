@@ -952,7 +952,7 @@ def test_cli_search_does_not_expose_quarantined_storyboard_metadata(
     assert output["items"] == []
 
 
-def test_cli_search_lists_advertised_apps_without_block_or_profile_as_gaps(
+def test_cli_search_lists_research_failed_advertised_apps_as_gaps(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -977,15 +977,21 @@ def test_cli_search_lists_advertised_apps_without_block_or_profile_as_gaps(
     assert output["gap_count"] == 1
     gap = output["advertised_gaps"][0]
     assert gap["catalog_access"] == {
-        "status": "advertised_gap",
+        "status": "research_failed",
         "executable": False,
         "block_type": "",
         "profile_available": False,
-        "reason": "no_installed_typed_block_or_interface_profile",
+        "verification_status": "unverified",
+        "reason": "interface_profile_research_failed",
+        "attempts": 5,
     }
-    assert gap["coverage_status"] == "advertised_gap"
+    assert gap["coverage_status"] == "research_failed"
     assert gap["capability"] == "rembg-bg-remove"
-    assert set(gap["sources"]) == {"foundation", "orchestrator_discovery"}
+    assert set(gap["sources"]) == {
+        "foundation",
+        "orchestrator_discovery",
+        "local_manifest",
+    }
     assert gap["price_per_work_unit_wei"] == "123"
 
 
@@ -1086,13 +1092,14 @@ def test_persistent_profiles_are_not_generic_gateway_executable() -> None:
     )
 
     assert item["catalog_access"] == {
-        "status": "interface_profile",
+        "status": "profile_only",
         "executable": False,
         "block_type": "",
         "profile_available": True,
+        "verification_status": "unverified",
         "reason": "profile_not_supported_by_generic_gateway_call",
     }
-    assert item["coverage_status"] == "interface_profile"
+    assert item["coverage_status"] == "profile_only"
 
 
 def test_validate_remains_static_when_foundation_source_is_configured(
