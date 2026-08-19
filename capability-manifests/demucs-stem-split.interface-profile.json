@@ -1,0 +1,140 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "demucs-stem-split",
+  "mode": "single-shot",
+  "apiProfileId": "livepeer.audio-stem-separation.single-shot-json@v1",
+  "offeringId": "demucs-stem-split",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["audio", "stems", "format"],
+      "properties": {
+        "audio": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url"],
+              "properties": {
+                "url": {"type": "string", "minLength": 1}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["base64"],
+              "properties": {
+                "base64": {"type": "string", "minLength": 1},
+                "media_type": {"type": "string", "minLength": 1}
+              }
+            }
+          ]
+        },
+        "stems": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1},
+          "default": ["vocals", "drums", "bass", "other"]
+        },
+        "format": {"type": "string", "default": "wav"}
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["stems"],
+      "properties": {
+        "stems": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {"type": "string", "minLength": 1},
+              {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "url": {"type": "string"},
+                  "audio_url": {"type": "string"},
+                  "audio_base64": {"type": "string"},
+                  "content_type": {"type": "string"}
+                }
+              }
+            ]
+          }
+        },
+        "content_type": {"type": "string"}
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "audio": {
+          "base64": "UklGRi4uLg==",
+          "media_type": "audio/wav"
+        },
+        "stems": ["vocals", "drums"],
+        "format": "wav"
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "stems": {
+          "vocals": {"url": "https://example.invalid/vocals.wav", "content_type": "audio/wav"},
+          "drums": {"url": "https://example.invalid/drums.wav", "content_type": "audio/wav"}
+        },
+        "content_type": "audio/wav"
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.audio-stem-separation.single-shot-json@v1",
+    "capabilityId": "audio.stem_separation",
+    "offeringId": "demucs-stem-split",
+    "interactionMode": "single-shot",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "resolved_at_request_time",
+    "constraints": {"mode": "single-shot", "requestContentType": "application/json"},
+    "extra": {
+      "typedBlock": "roboflow_livepeer_blocks/livepeer_audio_stem_separation@v1",
+      "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+      "manualSmoke": "One real stem-separation smoke call is required only after explicit user spend approval and budget."
+    }
+  },
+  "tasks": ["audio.stem_separation", "stem-separation"],
+  "features": ["audio", "demucs", "stem-separation", "single-shot", "json"],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "The app name matches the Demucs stem-separation family; this profile records the kit-side JSON convention used by the promoted typed driver."
+    },
+    {
+      "method": "source",
+      "sourcePath": "livepeer_roboflow/capabilities/audio_promotions.py",
+      "summary": "The typed driver encodes one audio source as URL or base64 JSON and normalizes a named stems object."
+    },
+    {
+      "method": "source",
+      "sourcePath": "roboflow_livepeer_blocks/audio_promotions.py",
+      "summary": "The installed block exposes stems, stem URLs, names, provider metadata, and the full normalized result."
+    }
+  ],
+  "verification": {"status": "unverified"},
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "Phase 4 typed promotion from convention/source reading only; no live probe or smoke call was approved.",
+    "networkUsed": false
+  }
+}

@@ -45,12 +45,18 @@ from inference.core.workflows.prototypes.block import (  # noqa: E402
 
 
 LIVEPEER_TEXT = "roboflow_livepeer_blocks/livepeer_text_completion@v1"
+LIVEPEER_AUDIO_ASR = "roboflow_livepeer_blocks/livepeer_audio_asr@v1"
 LIVEPEER_AUDIO = "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1"
+LIVEPEER_AUDIO_STEM = "roboflow_livepeer_blocks/livepeer_audio_stem_separation@v1"
+LIVEPEER_AUDIO_TTS = "roboflow_livepeer_blocks/livepeer_text_to_speech@v1"
 LIVEPEER_GATEWAY_CALL = "roboflow_livepeer_blocks/livepeer_gateway_call@v1"
 LIVEPEER_IMAGE = "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
 STOCK_CREDENTIAL_INPUT_BLOCK = "roboflow_core/anthropic_claude@v3"
 CONVERGED_LIVEPEER_BLOCKS = {
+    LIVEPEER_AUDIO_ASR: "audio.asr",
+    LIVEPEER_AUDIO_STEM: "audio.stem_separation",
     LIVEPEER_TEXT: "text.completion",
+    LIVEPEER_AUDIO_TTS: "audio.text_to_speech",
     LIVEPEER_AUDIO: "audio.transcription",
     LIVEPEER_GATEWAY_CALL: "gateway.call",
     LIVEPEER_IMAGE: "image.analysis",
@@ -207,6 +213,12 @@ def test_livepeer_catalog_metadata_is_explicit_and_stock_is_not_marked_livepeer(
         "executable": True,
         "reason": "provider_binding_available",
     }
+
+    asr = describe_installed_block(LIVEPEER_AUDIO_ASR)
+    assert asr["origin"] == "livepeer"
+    assert asr["livepeer"]["capability_id"] == "audio.asr"
+    assert asr["livepeer"]["driver_id"] == "audio.asr.single-shot-json@v1"
+    assert asr["livepeer"]["providers"] == ["gateway_sdk"]
 
 
 def test_livepeer_catalog_driver_metadata_matches_runtime_bindings() -> None:

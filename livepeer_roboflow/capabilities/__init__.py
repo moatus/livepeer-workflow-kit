@@ -86,6 +86,23 @@ from .gateway_call import (
     GenericGatewayCallDriver,
     PreparedGatewayCall,
 )
+from .audio_promotions import (
+    AUDIO_ASR_APPLICATION,
+    AUDIO_ASR_CAPABILITY,
+    AUDIO_ASR_PROFILE,
+    AUDIO_STEM_SEPARATION_APPLICATION,
+    AUDIO_STEM_SEPARATION_CAPABILITY,
+    AUDIO_STEM_SEPARATION_PROFILE,
+    AUDIO_TTS_APPLICATION,
+    AUDIO_TTS_CAPABILITY,
+    AUDIO_TTS_PROFILE,
+    AudioJSONApplicationClient,
+    AudioPromotionProtocolError,
+    PreparedAudioJSONCall,
+    SingleShotASRDriver,
+    StemSeparationDriver,
+    TextToSpeechDriver,
+)
 from .gateway_sdk_offline import GatewaySDKSessionTransport
 from .gateway_sdk import (
     DOCTOR_STATES as GATEWAY_SDK_DOCTOR_STATES,
@@ -247,4 +264,19 @@ __all__ = [
     "GatewayCallProtocolError",
     "GenericGatewayCallDriver",
     "PreparedGatewayCall",
+    "AUDIO_ASR_APPLICATION",
+    "AUDIO_ASR_CAPABILITY",
+    "AUDIO_ASR_PROFILE",
+    "AUDIO_STEM_SEPARATION_APPLICATION",
+    "AUDIO_STEM_SEPARATION_CAPABILITY",
+    "AUDIO_STEM_SEPARATION_PROFILE",
+    "AUDIO_TTS_APPLICATION",
+    "AUDIO_TTS_CAPABILITY",
+    "AUDIO_TTS_PROFILE",
+    "AudioJSONApplicationClient",
+    "AudioPromotionProtocolError",
+    "PreparedAudioJSONCall",
+    "SingleShotASRDriver",
+    "StemSeparationDriver",
+    "TextToSpeechDriver",
 ]

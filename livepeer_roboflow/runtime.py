@@ -22,6 +22,15 @@ from .capabilities.audio_transcription import (
     AudioTranscriptionDriver,
     GATEWAY_AUDIO_APPLICATION,
 )
+from .capabilities.audio_promotions import (
+    AUDIO_ASR_CAPABILITY,
+    AUDIO_STEM_SEPARATION_CAPABILITY,
+    AUDIO_TTS_CAPABILITY,
+    SingleShotASRDriver,
+    StemSeparationDriver,
+    TextToSpeechDriver,
+    gateway_single_shot_audio_driver_ids,
+)
 from .capabilities.adapters import (
     GatewaySDKConfig,
 )
@@ -297,6 +306,39 @@ _BASE_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
     GATEWAY_CALL_CAPABILITY: RuntimeDriverBinding(
         capability_id=GATEWAY_CALL_CAPABILITY,
         driver_id=GenericGatewayCallDriver.driver_id,
+        providers=(GATEWAY_SDK_PROVIDER,),
+        executability={
+            GATEWAY_SDK_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+        },
+    ),
+    AUDIO_ASR_CAPABILITY: RuntimeDriverBinding(
+        capability_id=AUDIO_ASR_CAPABILITY,
+        driver_id=SingleShotASRDriver.driver_id,
+        providers=(GATEWAY_SDK_PROVIDER,),
+        executability={
+            GATEWAY_SDK_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+        },
+    ),
+    AUDIO_TTS_CAPABILITY: RuntimeDriverBinding(
+        capability_id=AUDIO_TTS_CAPABILITY,
+        driver_id=TextToSpeechDriver.driver_id,
+        providers=(GATEWAY_SDK_PROVIDER,),
+        executability={
+            GATEWAY_SDK_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+        },
+    ),
+    AUDIO_STEM_SEPARATION_CAPABILITY: RuntimeDriverBinding(
+        capability_id=AUDIO_STEM_SEPARATION_CAPABILITY,
+        driver_id=StemSeparationDriver.driver_id,
         providers=(GATEWAY_SDK_PROVIDER,),
         executability={
             GATEWAY_SDK_PROVIDER: {
@@ -1734,16 +1776,22 @@ def create_livepeer_runtime(
         max_price_wei=native_budget,
     )
     bound_application_clients = dict(application_clients or {})
-    if (
-        selected == GATEWAY_SDK_PROVIDER
-        and GenericGatewayCallDriver.driver_id not in bound_application_clients
-    ):
-        bound_application_clients[GenericGatewayCallDriver.driver_id] = (
-            _GatewaySDKGatewayCallClient(
-                limits=limits,
-                environ=environ,
-            )
+    if selected == GATEWAY_SDK_PROVIDER:
+        gateway_json_client = bound_application_clients.get(
+            GenericGatewayCallDriver.driver_id
         )
+        for driver_id in (
+            GenericGatewayCallDriver.driver_id,
+            *gateway_single_shot_audio_driver_ids(),
+        ):
+            if driver_id in bound_application_clients:
+                continue
+            if gateway_json_client is None:
+                gateway_json_client = _GatewaySDKGatewayCallClient(
+                    limits=limits,
+                    environ=environ,
+                )
+            bound_application_clients[driver_id] = gateway_json_client
     return LivepeerRuntime(
         provider=selected,  # type: ignore[arg-type]
         limits=limits,

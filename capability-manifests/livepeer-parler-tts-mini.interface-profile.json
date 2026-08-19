@@ -1,0 +1,102 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "livepeer/parler-tts-mini",
+  "mode": "single-shot",
+  "apiProfileId": "livepeer.audio-tts.single-shot-json@v1",
+  "offeringId": "livepeer/parler-tts-mini",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "format"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "voice": {"type": "string"},
+        "format": {"type": "string", "default": "wav"},
+        "sample_rate": {"type": "integer", "minimum": 1}
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "audio_url": {"type": "string"},
+        "url": {"type": "string"},
+        "audio_base64": {"type": "string"},
+        "b64_json": {"type": "string"},
+        "content_type": {"type": "string"},
+        "duration_seconds": {"type": "number", "minimum": 0}
+      },
+      "anyOf": [
+        {"required": ["audio_url"]},
+        {"required": ["url"]},
+        {"required": ["audio_base64"]},
+        {"required": ["b64_json"]}
+      ]
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "text": "Hello from Livepeer.",
+        "format": "wav"
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "audio_url": "https://example.invalid/audio.wav",
+        "content_type": "audio/wav",
+        "duration_seconds": 1.4
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.audio-tts.single-shot-json@v1",
+    "capabilityId": "audio.text_to_speech",
+    "offeringId": "livepeer/parler-tts-mini",
+    "interactionMode": "single-shot",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "resolved_at_request_time",
+    "constraints": {"mode": "single-shot", "requestContentType": "application/json"},
+    "extra": {
+      "typedBlock": "roboflow_livepeer_blocks/livepeer_text_to_speech@v1",
+      "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+      "manualSmoke": "One real TTS smoke call is required only after explicit user spend approval and budget."
+    }
+  },
+  "tasks": ["audio.text_to_speech", "text-to-speech"],
+  "features": ["audio", "tts", "single-shot", "json"],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "The app name matches the text-to-speech family; this profile records the kit-side JSON convention used by the promoted typed driver."
+    },
+    {
+      "method": "source",
+      "sourcePath": "livepeer_roboflow/capabilities/audio_promotions.py",
+      "summary": "The typed driver sends text, optional voice, and format fields and normalizes audio URL or base64 output."
+    },
+    {
+      "method": "source",
+      "sourcePath": "roboflow_livepeer_blocks/audio_promotions.py",
+      "summary": "The installed block exposes audio URL/base64, content type, duration, provider metadata, and the full normalized result."
+    }
+  ],
+  "verification": {"status": "unverified"},
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "Phase 4 typed promotion from convention/source reading only; no live probe or smoke call was approved.",
+    "networkUsed": false
+  }
+}

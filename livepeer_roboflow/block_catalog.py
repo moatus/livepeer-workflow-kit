@@ -22,7 +22,10 @@ LIVEPEER_ORIGIN = "livepeer"
 
 _LIVEPEER_PROVIDERS = (ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER)
 _CONVERGED_BLOCK_CAPABILITIES = {
+    "roboflow_livepeer_blocks/livepeer_audio_asr@v1": "audio.asr",
+    "roboflow_livepeer_blocks/livepeer_audio_stem_separation@v1": "audio.stem_separation",
     "roboflow_livepeer_blocks/livepeer_text_completion@v1": "text.completion",
+    "roboflow_livepeer_blocks/livepeer_text_to_speech@v1": "audio.text_to_speech",
     "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1": "audio.transcription",
     "roboflow_livepeer_blocks/livepeer_gateway_call@v1": "gateway.call",
     "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1": "image.analysis",

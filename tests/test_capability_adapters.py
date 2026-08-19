@@ -496,7 +496,7 @@ def test_recorded_real_loc_catalog_merges_with_all_local_bindings_and_provenance
     assert manifest["source_counts"]["loc"] == 16
     assert manifest["source_counts"]["runners.toml"] == 4
     assert manifest["source_counts"]["local_manifest"] >= 4
-    assert manifest["source_counts"]["roboflow_blocks"] == 2
+    assert manifest["source_counts"]["roboflow_blocks"] == 5
     assert manifest["merge_policy"]["metadata_conflicts"] == "later_source_wins"
     assert all(entry.sources for entry in registry.entries)
     assert registry.search(task="content.generate.storyboard") == []

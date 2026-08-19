@@ -139,6 +139,9 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
         str(record["sweep"]["source"]).startswith(
             "fixture-baseline, not a live-network sweep:"
         )
+        or str(record["sweep"]["source"]).startswith(
+            "Phase 4 typed promotion from convention/source reading only;"
+        )
         for record in records
     )
 

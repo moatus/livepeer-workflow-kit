@@ -1,0 +1,811 @@
+"""Typed single-shot audio drivers for advertised Gateway applications."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import math
+import mimetypes
+from dataclasses import dataclass
+from pathlib import Path
+import time
+from typing import Any, Mapping, Protocol, Sequence
+
+
+AUDIO_ASR_CAPABILITY = "audio.asr"
+AUDIO_TTS_CAPABILITY = "audio.text_to_speech"
+AUDIO_STEM_SEPARATION_CAPABILITY = "audio.stem_separation"
+
+AUDIO_ASR_APPLICATION = "whisper-large-v3-asr"
+AUDIO_TTS_APPLICATION = "livepeer/parler-tts-mini"
+AUDIO_STEM_SEPARATION_APPLICATION = "demucs-stem-split"
+
+AUDIO_ASR_PROFILE = "livepeer.audio-asr.single-shot-json@v1"
+AUDIO_TTS_PROFILE = "livepeer.audio-tts.single-shot-json@v1"
+AUDIO_STEM_SEPARATION_PROFILE = "livepeer.audio-stem-separation.single-shot-json@v1"
+
+JSON_CONTENT_TYPE = "application/json"
+AUDIO_JSON_MAX_MEDIA_BYTES = 10_000_000
+AUDIO_JSON_MAX_TEXT_UTF8_BYTES = 20_000
+DEFAULT_ASR_RESPONSE_FORMAT = "verbose_json"
+DEFAULT_AUDIO_OUTPUT_FORMAT = "wav"
+DEFAULT_STEMS = ("vocals", "drums", "bass", "other")
+
+
+class AudioPromotionProtocolError(ValueError):
+    """Stable, body-free failure at a typed audio app boundary."""
+
+    def __init__(self, code: str, summary: str) -> None:
+        super().__init__(summary)
+        self.code = code
+        self.summary = summary
+
+
+@dataclass(frozen=True)
+class PreparedAudioJSONCall:
+    app: str
+    payload: dict[str, Any]
+    timeout_seconds: float
+    request_bounds: Mapping[str, Any]
+
+
+class AudioJSONApplicationClient(Protocol):
+    async def call_json(
+        self,
+        *,
+        app: str,
+        payload: Mapping[str, Any],
+        content_type: str,
+        timeout_seconds: float,
+    ) -> Mapping[str, Any]: ...
+
+
+class SingleShotASRDriver:
+    """Driver for a JSON single-shot ASR app in the Whisper family."""
+
+    driver_id = "audio.asr.single-shot-json@v1"
+
+    async def prepare(
+        self, inputs: Mapping[str, Any], *, deadline: float
+    ) -> PreparedAudioJSONCall:
+        source, source_bounds = _audio_source_payload(inputs, code_prefix="audio_asr")
+        response_format = _non_empty_string(
+            inputs.get("response_format", DEFAULT_ASR_RESPONSE_FORMAT),
+            field="response_format",
+            code="audio_asr_response_format_invalid",
+            max_length=64,
+        )
+        payload: dict[str, Any] = {
+            "audio": source,
+            "response_format": response_format,
+        }
+        language = _optional_string(
+            inputs.get("language"),
+            field="language",
+            code="audio_asr_language_invalid",
+            max_length=32,
+        )
+        prompt = _optional_string(
+            inputs.get("prompt"),
+            field="prompt",
+            code="audio_asr_prompt_invalid",
+            max_length=512,
+        )
+        if language:
+            payload["language"] = language
+        if prompt:
+            payload["prompt"] = prompt
+        timeout_seconds = _timeout_seconds(
+            inputs.get("timeout_seconds"),
+            deadline,
+            code="audio_asr_timeout_invalid",
+        )
+        request_bounds = {
+            **source_bounds,
+            "response_format": response_format,
+            "language": bool(language),
+            "prompt_utf8_bytes": len(prompt.encode("utf-8")) if prompt else 0,
+            "payload_bytes": len(_canonical_json_bytes(payload)),
+            "timeout_seconds": timeout_seconds,
+        }
+        return PreparedAudioJSONCall(
+            app=AUDIO_ASR_APPLICATION,
+            payload=payload,
+            timeout_seconds=timeout_seconds,
+            request_bounds=request_bounds,
+        )
+
+    async def invoke(
+        self,
+        application: AudioJSONApplicationClient,
+        prepared: PreparedAudioJSONCall,
+    ) -> Mapping[str, Any]:
+        raw = await application.call_json(
+            app=prepared.app,
+            payload=prepared.payload,
+            content_type=JSON_CONTENT_TYPE,
+            timeout_seconds=prepared.timeout_seconds,
+        )
+        if not isinstance(raw, Mapping):
+            raise AudioPromotionProtocolError(
+                "audio_asr_response_malformed",
+                "ASR application returned a non-object response carrier",
+            )
+        return {"raw": dict(raw), "request": prepared}
+
+    def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw, prepared = _raw_and_request(
+            result,
+            expected=PreparedAudioJSONCall,
+            code="audio_asr_response_malformed",
+            summary="ASR driver returned a malformed response envelope",
+        )
+        body = _response_body(
+            raw,
+            code="audio_asr_response_malformed",
+            summary="ASR application returned a malformed response body",
+        )
+        text = _first_string(body, ("text", "transcript"))
+        if not text:
+            raise AudioPromotionProtocolError(
+                "audio_asr_response_malformed",
+                "ASR application returned no transcript text",
+            )
+        segments = _transcript_segments(body)
+        language = _first_string(body, ("language", "detected_language"))
+        duration = _optional_number_from(body, ("duration", "duration_seconds"))
+        return _completed_result(
+            driver_id=self.driver_id,
+            app=prepared.app,
+            protocol=AUDIO_ASR_PROFILE,
+            raw=raw,
+            request_bounds=prepared.request_bounds,
+            data={
+                "text": text,
+                "segments": segments,
+                "chunks": segments,
+                "language": language,
+                "duration_seconds": duration,
+            },
+        )
+
+
+class TextToSpeechDriver:
+    """Driver for a JSON single-shot text-to-speech app."""
+
+    driver_id = "audio.text-to-speech.single-shot-json@v1"
+
+    async def prepare(
+        self, inputs: Mapping[str, Any], *, deadline: float
+    ) -> PreparedAudioJSONCall:
+        text = _non_empty_string(
+            inputs.get("text"),
+            field="text",
+            code="audio_tts_text_invalid",
+            max_length=AUDIO_JSON_MAX_TEXT_UTF8_BYTES,
+        )
+        text_bytes = len(text.encode("utf-8"))
+        if text_bytes > AUDIO_JSON_MAX_TEXT_UTF8_BYTES:
+            raise AudioPromotionProtocolError(
+                "audio_tts_text_invalid",
+                "text exceeds the typed TTS JSON safety bound",
+            )
+        output_format = _non_empty_string(
+            inputs.get("output_format", DEFAULT_AUDIO_OUTPUT_FORMAT),
+            field="output_format",
+            code="audio_tts_output_format_invalid",
+            max_length=16,
+        ).lstrip(".").lower()
+        payload: dict[str, Any] = {
+            "text": text,
+            "format": output_format,
+        }
+        voice = _optional_string(
+            inputs.get("voice"),
+            field="voice",
+            code="audio_tts_voice_invalid",
+            max_length=128,
+        )
+        sample_rate = _optional_positive_int(
+            inputs.get("sample_rate"),
+            field="sample_rate",
+            code="audio_tts_sample_rate_invalid",
+        )
+        if voice:
+            payload["voice"] = voice
+        if sample_rate is not None:
+            payload["sample_rate"] = sample_rate
+        timeout_seconds = _timeout_seconds(
+            inputs.get("timeout_seconds"),
+            deadline,
+            code="audio_tts_timeout_invalid",
+        )
+        return PreparedAudioJSONCall(
+            app=AUDIO_TTS_APPLICATION,
+            payload=payload,
+            timeout_seconds=timeout_seconds,
+            request_bounds={
+                "text_utf8_bytes": text_bytes,
+                "voice": bool(voice),
+                "output_format": output_format,
+                "sample_rate": sample_rate,
+                "payload_bytes": len(_canonical_json_bytes(payload)),
+                "timeout_seconds": timeout_seconds,
+            },
+        )
+
+    async def invoke(
+        self,
+        application: AudioJSONApplicationClient,
+        prepared: PreparedAudioJSONCall,
+    ) -> Mapping[str, Any]:
+        raw = await application.call_json(
+            app=prepared.app,
+            payload=prepared.payload,
+            content_type=JSON_CONTENT_TYPE,
+            timeout_seconds=prepared.timeout_seconds,
+        )
+        if not isinstance(raw, Mapping):
+            raise AudioPromotionProtocolError(
+                "audio_tts_response_malformed",
+                "TTS application returned a non-object response carrier",
+            )
+        return {"raw": dict(raw), "request": prepared}
+
+    def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw, prepared = _raw_and_request(
+            result,
+            expected=PreparedAudioJSONCall,
+            code="audio_tts_response_malformed",
+            summary="TTS driver returned a malformed response envelope",
+        )
+        body = _response_body_or_empty(raw)
+        if body is None:
+            raise AudioPromotionProtocolError(
+                "audio_tts_response_malformed",
+                "TTS application returned a malformed response body",
+            )
+        audio_url = _first_string(
+            body,
+            ("audio_url", "url", "output_url", "file_url"),
+        )
+        audio_base64 = _first_string(
+            body,
+            ("audio_base64", "b64_json", "base64", "audio"),
+        )
+        content = raw.get("content")
+        if isinstance(content, bytes):
+            audio_base64 = audio_base64 or base64.b64encode(content).decode("ascii")
+        elif isinstance(content, str) and content:
+            if _looks_like_url(content) and not audio_url:
+                audio_url = content
+            else:
+                audio_base64 = audio_base64 or content
+        if not audio_url and not audio_base64:
+            raise AudioPromotionProtocolError(
+                "audio_tts_response_malformed",
+                "TTS application returned no audio URL or base64 content",
+            )
+        content_type = _response_content_type(
+            raw,
+            body,
+            default=f"audio/{prepared.payload['format']}",
+        )
+        return _completed_result(
+            driver_id=self.driver_id,
+            app=prepared.app,
+            protocol=AUDIO_TTS_PROFILE,
+            raw=raw,
+            request_bounds=prepared.request_bounds,
+            data={
+                "text": str(prepared.payload["text"]),
+                "audio_url": audio_url,
+                "audio_base64": audio_base64,
+                "content_type": content_type,
+                "duration_seconds": _optional_number_from(
+                    body, ("duration", "duration_seconds")
+                ),
+            },
+            response_content_type=content_type,
+        )
+
+
+class StemSeparationDriver:
+    """Driver for a JSON single-shot audio stem-separation app."""
+
+    driver_id = "audio.stem-separation.single-shot-json@v1"
+
+    async def prepare(
+        self, inputs: Mapping[str, Any], *, deadline: float
+    ) -> PreparedAudioJSONCall:
+        source, source_bounds = _audio_source_payload(inputs, code_prefix="audio_stem")
+        stems = _stem_list(inputs.get("stems", DEFAULT_STEMS))
+        output_format = _non_empty_string(
+            inputs.get("output_format", DEFAULT_AUDIO_OUTPUT_FORMAT),
+            field="output_format",
+            code="audio_stem_output_format_invalid",
+            max_length=16,
+        ).lstrip(".").lower()
+        payload = {
+            "audio": source,
+            "stems": stems,
+            "format": output_format,
+        }
+        timeout_seconds = _timeout_seconds(
+            inputs.get("timeout_seconds"),
+            deadline,
+            code="audio_stem_timeout_invalid",
+        )
+        return PreparedAudioJSONCall(
+            app=AUDIO_STEM_SEPARATION_APPLICATION,
+            payload=payload,
+            timeout_seconds=timeout_seconds,
+            request_bounds={
+                **source_bounds,
+                "stems": stems,
+                "output_format": output_format,
+                "payload_bytes": len(_canonical_json_bytes(payload)),
+                "timeout_seconds": timeout_seconds,
+            },
+        )
+
+    async def invoke(
+        self,
+        application: AudioJSONApplicationClient,
+        prepared: PreparedAudioJSONCall,
+    ) -> Mapping[str, Any]:
+        raw = await application.call_json(
+            app=prepared.app,
+            payload=prepared.payload,
+            content_type=JSON_CONTENT_TYPE,
+            timeout_seconds=prepared.timeout_seconds,
+        )
+        if not isinstance(raw, Mapping):
+            raise AudioPromotionProtocolError(
+                "audio_stem_response_malformed",
+                "stem-separation application returned a non-object response carrier",
+            )
+        return {"raw": dict(raw), "request": prepared}
+
+    def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
+        raw, prepared = _raw_and_request(
+            result,
+            expected=PreparedAudioJSONCall,
+            code="audio_stem_response_malformed",
+            summary="stem-separation driver returned a malformed response envelope",
+        )
+        body = _response_body(
+            raw,
+            code="audio_stem_response_malformed",
+            summary="stem-separation application returned a malformed response body",
+        )
+        stems_raw = body.get("stems")
+        if not isinstance(stems_raw, Mapping):
+            stems_raw = body.get("outputs")
+        if not isinstance(stems_raw, Mapping) or not stems_raw:
+            raise AudioPromotionProtocolError(
+                "audio_stem_response_malformed",
+                "stem-separation application returned no stems object",
+            )
+        stems: dict[str, Any] = {}
+        for raw_name, value in stems_raw.items():
+            name = str(raw_name).strip()
+            if not name:
+                continue
+            stems[name] = _stem_payload(value)
+        if not stems:
+            raise AudioPromotionProtocolError(
+                "audio_stem_response_malformed",
+                "stem-separation application returned no usable stem outputs",
+            )
+        stem_urls = {
+            name: str(value["url"])
+            for name, value in stems.items()
+            if isinstance(value.get("url"), str) and value.get("url")
+        }
+        content_type = _response_content_type(
+            raw,
+            body,
+            default=f"audio/{prepared.payload['format']}",
+        )
+        return _completed_result(
+            driver_id=self.driver_id,
+            app=prepared.app,
+            protocol=AUDIO_STEM_SEPARATION_PROFILE,
+            raw=raw,
+            request_bounds=prepared.request_bounds,
+            data={
+                "stems": stems,
+                "stem_urls": stem_urls,
+                "stem_names": sorted(stems),
+                "content_type": content_type,
+            },
+            response_content_type=content_type,
+        )
+
+
+def gateway_single_shot_audio_driver_ids() -> tuple[str, ...]:
+    return (
+        SingleShotASRDriver.driver_id,
+        TextToSpeechDriver.driver_id,
+        StemSeparationDriver.driver_id,
+    )
+
+
+def _audio_source_payload(
+    inputs: Mapping[str, Any],
+    *,
+    code_prefix: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    candidates = {
+        "url": _optional_string(
+            inputs.get("audio_url"),
+            field="audio_url",
+            code=f"{code_prefix}_audio_url_invalid",
+            max_length=2048,
+        ),
+        "base64": _optional_string(
+            inputs.get("audio_base64"),
+            field="audio_base64",
+            code=f"{code_prefix}_audio_base64_invalid",
+            max_length=AUDIO_JSON_MAX_MEDIA_BYTES * 2,
+        ),
+        "path": _optional_string(
+            inputs.get("audio_path"),
+            field="audio_path",
+            code=f"{code_prefix}_audio_path_invalid",
+            max_length=4096,
+        ),
+    }
+    supplied = [name for name, value in candidates.items() if value]
+    if len(supplied) != 1:
+        raise AudioPromotionProtocolError(
+            f"{code_prefix}_audio_source_invalid",
+            "exactly one of audio_url, audio_base64, or audio_path is required",
+        )
+    if candidates["url"]:
+        return (
+            {"url": candidates["url"]},
+            {
+                "source_type": "url",
+                "media_type": "",
+                "audio_bytes": None,
+            },
+        )
+    if candidates["base64"]:
+        try:
+            decoded = base64.b64decode(candidates["base64"], validate=True)
+        except (ValueError, TypeError) as exc:
+            raise AudioPromotionProtocolError(
+                f"{code_prefix}_audio_base64_invalid",
+                "audio_base64 must be valid base64",
+            ) from exc
+        _enforce_media_size(decoded, code_prefix=code_prefix)
+        media_type = _optional_string(
+            inputs.get("media_type"),
+            field="media_type",
+            code=f"{code_prefix}_media_type_invalid",
+            max_length=128,
+        )
+        payload = {"base64": candidates["base64"]}
+        if media_type:
+            payload["media_type"] = media_type
+        return (
+            payload,
+            {
+                "source_type": "inline_base64",
+                "media_type": media_type,
+                "audio_bytes": len(decoded),
+            },
+        )
+    path = Path(str(candidates["path"]))
+    try:
+        audio_bytes = path.read_bytes()
+    except OSError as exc:
+        raise AudioPromotionProtocolError(
+            f"{code_prefix}_audio_path_invalid",
+            "audio_path is not a readable local file",
+        ) from exc
+    _enforce_media_size(audio_bytes, code_prefix=code_prefix)
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return (
+        {
+            "base64": base64.b64encode(audio_bytes).decode("ascii"),
+            "media_type": media_type,
+        },
+        {
+            "source_type": "local_file_base64",
+            "media_type": media_type,
+            "audio_bytes": len(audio_bytes),
+        },
+    )
+
+
+def _enforce_media_size(audio: bytes, *, code_prefix: str) -> None:
+    if not audio or len(audio) > AUDIO_JSON_MAX_MEDIA_BYTES:
+        raise AudioPromotionProtocolError(
+            f"{code_prefix}_audio_size_invalid",
+            "audio payload must be non-empty and within the typed JSON safety bound",
+        )
+
+
+def _stem_list(value: Any) -> list[str]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        raise AudioPromotionProtocolError(
+            "audio_stem_stems_invalid", "stems must be a list of non-empty strings"
+        )
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        stem = _non_empty_string(
+            item,
+            field="stems",
+            code="audio_stem_stems_invalid",
+            max_length=64,
+        ).lower()
+        if stem not in seen:
+            seen.add(stem)
+            result.append(stem)
+    if not result:
+        raise AudioPromotionProtocolError(
+            "audio_stem_stems_invalid", "stems must include at least one stem name"
+        )
+    return result
+
+
+def _stem_payload(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        return {"url": value} if _looks_like_url(value) else {"audio_base64": value}
+    if not isinstance(value, Mapping):
+        raise AudioPromotionProtocolError(
+            "audio_stem_response_malformed",
+            "stem output must be an object, URL, or base64 string",
+        )
+    url = _first_string(value, ("url", "audio_url", "output_url", "file_url"))
+    audio_base64 = _first_string(value, ("audio_base64", "base64", "b64_json"))
+    if not url and not audio_base64:
+        raise AudioPromotionProtocolError(
+            "audio_stem_response_malformed",
+            "stem output omitted URL or base64 content",
+        )
+    result: dict[str, Any] = {}
+    if url:
+        result["url"] = url
+    if audio_base64:
+        result["audio_base64"] = audio_base64
+    content_type = _first_string(value, ("content_type", "mime_type"))
+    if content_type:
+        result["content_type"] = content_type
+    return result
+
+
+def _raw_and_request(
+    result: Mapping[str, Any],
+    *,
+    expected: type[PreparedAudioJSONCall],
+    code: str,
+    summary: str,
+) -> tuple[Mapping[str, Any], PreparedAudioJSONCall]:
+    raw = result.get("raw")
+    prepared = result.get("request")
+    if not isinstance(raw, Mapping) or not isinstance(prepared, expected):
+        raise AudioPromotionProtocolError(code, summary)
+    return raw, prepared
+
+
+def _response_body(raw: Mapping[str, Any], *, code: str, summary: str) -> Mapping[str, Any]:
+    data = raw.get("data")
+    if isinstance(data, Mapping):
+        return data
+    carrier_keys = {"data", "content", "content_type"}
+    if not carrier_keys.intersection(raw):
+        return raw
+    raise AudioPromotionProtocolError(code, summary)
+
+
+def _response_body_or_empty(raw: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    data = raw.get("data")
+    if isinstance(data, Mapping):
+        return data
+    carrier_keys = {"data", "content", "content_type"}
+    if not carrier_keys.intersection(raw):
+        return raw
+    if isinstance(raw.get("content"), (bytes, str)):
+        return {}
+    return None
+
+
+def _completed_result(
+    *,
+    driver_id: str,
+    app: str,
+    protocol: str,
+    raw: Mapping[str, Any],
+    request_bounds: Mapping[str, Any],
+    data: Mapping[str, Any],
+    response_content_type: str = JSON_CONTENT_TYPE,
+) -> Mapping[str, Any]:
+    return {
+        "status": "completed",
+        "data": dict(data),
+        "usage": {},
+        "events": [],
+        "provider_metadata": {
+            "driver_id": driver_id,
+            "application": app,
+            "protocol": protocol,
+            "request_bounds": dict(request_bounds),
+            "response_content_type": response_content_type,
+            "response_sha256": hashlib.sha256(_canonical_json_bytes(raw)).hexdigest(),
+            "operation_count": 1,
+        },
+    }
+
+
+def _transcript_segments(body: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw_segments = body.get("segments")
+    if raw_segments is None:
+        raw_segments = body.get("chunks")
+    if raw_segments is None:
+        duration = _optional_number_from(body, ("duration", "duration_seconds"))
+        text = _first_string(body, ("text", "transcript"))
+        if duration is not None and duration > 0 and text:
+            return [{"text": text, "start": 0.0, "end": duration}]
+        return []
+    if not isinstance(raw_segments, list):
+        raise AudioPromotionProtocolError(
+            "audio_asr_response_malformed",
+            "ASR transcript segments must be a list",
+        )
+    segments: list[dict[str, Any]] = []
+    for item in raw_segments:
+        if not isinstance(item, Mapping):
+            raise AudioPromotionProtocolError(
+                "audio_asr_response_malformed",
+                "ASR transcript segment must be an object",
+            )
+        text = _first_string(item, ("text", "transcript"))
+        start = _optional_number_from(item, ("start", "start_seconds", "start_time"))
+        end = _optional_number_from(item, ("end", "end_seconds", "end_time"))
+        if end is None and start is not None:
+            duration = _optional_number_from(item, ("duration", "duration_seconds"))
+            if duration is not None:
+                end = start + duration
+        if not text or start is None or end is None or end <= start:
+            raise AudioPromotionProtocolError(
+                "audio_asr_response_malformed",
+                "ASR transcript segment omitted text or valid timing",
+            )
+        segment = {
+            "text": text,
+            "start": float(start),
+            "end": float(end),
+        }
+        language = _first_string(item, ("language",))
+        if language:
+            segment["language"] = language
+        segments.append(segment)
+    return segments
+
+
+def _first_string(value: Mapping[str, Any], keys: Sequence[str]) -> str:
+    for key in keys:
+        raw = value.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return ""
+
+
+def _optional_string(
+    value: Any,
+    *,
+    field: str,
+    code: str,
+    max_length: int,
+) -> str:
+    if value is None:
+        return ""
+    return _non_empty_string(value, field=field, code=code, max_length=max_length)
+
+
+def _non_empty_string(
+    value: Any,
+    *,
+    field: str,
+    code: str,
+    max_length: int,
+) -> str:
+    if not isinstance(value, str):
+        raise AudioPromotionProtocolError(code, f"{field} must be a non-empty string")
+    stripped = value.strip()
+    if not stripped or len(stripped) > max_length:
+        raise AudioPromotionProtocolError(code, f"{field} must be a non-empty string")
+    if any(character in stripped for character in "\r\n\t"):
+        raise AudioPromotionProtocolError(code, f"{field} contains control characters")
+    return stripped
+
+
+def _optional_positive_int(value: Any, *, field: str, code: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise AudioPromotionProtocolError(code, f"{field} must be a positive integer")
+    return value
+
+
+def _optional_number_from(value: Mapping[str, Any], keys: Sequence[str]) -> float | None:
+    for key in keys:
+        raw = value.get(key)
+        if isinstance(raw, bool) or raw is None:
+            continue
+        if not isinstance(raw, (int, float)):
+            continue
+        parsed = float(raw)
+        if math.isfinite(parsed):
+            return parsed
+    return None
+
+
+def _timeout_seconds(value: Any, deadline: float, *, code: str) -> float:
+    remaining = max(0.001, deadline - time.monotonic())
+    if value is None:
+        return remaining
+    if isinstance(value, bool):
+        raise AudioPromotionProtocolError(code, "timeout_seconds must be positive")
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise AudioPromotionProtocolError(
+            code, "timeout_seconds must be positive"
+        ) from exc
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise AudioPromotionProtocolError(code, "timeout_seconds must be positive")
+    return max(0.001, min(parsed, remaining))
+
+
+def _response_content_type(
+    raw: Mapping[str, Any],
+    body: Mapping[str, Any],
+    *,
+    default: str,
+) -> str:
+    for source in (body, raw):
+        value = source.get("content_type")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return default
+
+
+def _canonical_json_bytes(value: Mapping[str, Any]) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def _looks_like_url(value: str) -> bool:
+    return value.startswith(("http://", "https://", "ipfs://", "ar://"))
+
+
+__all__ = [
+    "AUDIO_ASR_APPLICATION",
+    "AUDIO_ASR_CAPABILITY",
+    "AUDIO_ASR_PROFILE",
+    "AUDIO_STEM_SEPARATION_APPLICATION",
+    "AUDIO_STEM_SEPARATION_CAPABILITY",
+    "AUDIO_STEM_SEPARATION_PROFILE",
+    "AUDIO_TTS_APPLICATION",
+    "AUDIO_TTS_CAPABILITY",
+    "AUDIO_TTS_PROFILE",
+    "AudioJSONApplicationClient",
+    "AudioPromotionProtocolError",
+    "PreparedAudioJSONCall",
+    "SingleShotASRDriver",
+    "StemSeparationDriver",
+    "TextToSpeechDriver",
+    "gateway_single_shot_audio_driver_ids",
+]

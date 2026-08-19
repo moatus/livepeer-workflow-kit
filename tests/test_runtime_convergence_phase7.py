@@ -15,6 +15,11 @@ from livepeer_roboflow import cli
 from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 from livepeer_roboflow.workflow_executor import WorkflowRunResult
 from roboflow_livepeer_blocks import load_blocks
+from roboflow_livepeer_blocks.audio_promotions import (
+    LivepeerAudioASRV1,
+    LivepeerAudioStemSeparationV1,
+    LivepeerTextToSpeechV1,
+)
 from roboflow_livepeer_blocks.image_blocks import LivepeerImageScreenUnderstandingV1
 from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
 from roboflow_livepeer_blocks.gateway_call import LivepeerGatewayCallV1
@@ -61,10 +66,13 @@ def _json_keys(document: Any) -> set[str]:
 
 def test_default_load_blocks_registers_task_capability_and_local_blocks() -> None:
     assert tuple(load_blocks()) == (
+        LivepeerAudioASRV1,
+        LivepeerAudioStemSeparationV1,
         LivepeerAudioTranscribeV1,
         LivepeerGatewayCallV1,
         LivepeerImageScreenUnderstandingV1,
         LivepeerLocalMediaTrimV1,
+        LivepeerTextToSpeechV1,
         LivepeerTextCompletionV1,
     )
 
