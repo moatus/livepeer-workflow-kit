@@ -1,0 +1,111 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "livepeer-example/flux-klein",
+  "mode": "persistent",
+  "apiProfileId": "livepeer.gateway-session.bootstrap-json@v1",
+  "offeringId": "livepeer-example/flux-klein",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "session_id",
+        "app_url",
+        "control_url"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "app_url": {
+          "type": "string"
+        },
+        "control_url": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "prompt": "red dot",
+        "width": 256,
+        "height": 256
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "session_id": "ed0f6888",
+        "app_url": "[live route URL redacted]",
+        "control_url": "[live route URL redacted]"
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.gateway-session.bootstrap-json@v1",
+    "capabilityId": "livepeer-example/flux-klein",
+    "offeringId": "livepeer-example/flux-klein",
+    "interactionMode": "persistent",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricePerUnitWei": "45174031628",
+    "pricingStatus": "observed",
+    "constraints": {
+      "mode": "persistent",
+      "requestContentType": "application/json"
+    },
+    "extra": {
+      "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+      "probeDate": "2026-08-19",
+      "cost": {
+        "authorizedWei": "0",
+        "paidWei": "unknown",
+        "usd": "unknown"
+      },
+      "pricePerSecondWei": "45174031628"
+    }
+  },
+  "tasks": [
+    "gateway.session"
+  ],
+  "features": [
+    "gateway",
+    "persistent",
+    "session-bootstrap",
+    "json"
+  ],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "Persistent Gateway apps return a JSON session bootstrap object when called through the generic block."
+    },
+    {
+      "method": "probe",
+      "summary": "Successful live generic Gateway block probe on 2026-08-19 returned session_id, app_url, and control_url. Cost metadata reported authorized_wei=0 and paid_wei=unknown on the installed SDK."
+    }
+  ],
+  "verification": {
+    "status": "verified",
+    "verified": "2026-08-19"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
+  }
+}

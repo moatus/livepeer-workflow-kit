@@ -10,36 +10,53 @@
     "schema": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["audio", "response_format"],
+      "required": [
+        "audio",
+        "response_format"
+      ],
       "properties": {
         "audio": {
           "oneOf": [
             {
               "type": "object",
-              "additionalProperties": false,
-              "required": ["url"],
+              "required": [
+                "url"
+              ],
               "properties": {
-                "url": {"type": "string", "minLength": 1}
-              }
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
-              "required": ["base64"],
+              "required": [
+                "base64"
+              ],
               "properties": {
-                "base64": {"type": "string", "minLength": 1},
-                "media_type": {"type": "string", "minLength": 1}
-              }
+                "base64": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "media_type": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             }
           ]
         },
         "response_format": {
-          "type": "string",
-          "enum": ["json", "verbose_json"],
-          "default": "verbose_json"
+          "type": "string"
         },
-        "language": {"type": "string"},
-        "prompt": {"type": "string"}
+        "language": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        }
       }
     }
   },
@@ -48,25 +65,23 @@
     "schema": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["text"],
+      "required": [
+        "text"
+      ],
       "properties": {
-        "text": {"type": "string"},
-        "segments": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true,
-            "required": ["text", "start", "end"],
-            "properties": {
-              "text": {"type": "string"},
-              "start": {"type": "number", "minimum": 0},
-              "end": {"type": "number", "minimum": 0},
-              "language": {"type": "string"}
-            }
-          }
+        "text": {
+          "type": "string"
         },
-        "language": {"type": "string"},
-        "duration_seconds": {"type": "number", "minimum": 0}
+        "segments": {
+          "type": "array"
+        },
+        "language": {
+          "type": "string"
+        },
+        "duration_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
       }
     }
   },
@@ -87,7 +102,12 @@
       "payload": {
         "text": "hello world",
         "segments": [
-          {"text": "hello world", "start": 0.0, "end": 1.2, "language": "en"}
+          {
+            "text": "hello world",
+            "start": 0.0,
+            "end": 1.2,
+            "language": "en"
+          }
         ],
         "language": "en",
         "duration_seconds": 1.2
@@ -104,20 +124,34 @@
       "description": "Execution time reported by the Gateway route.",
       "usageField": "usage.seconds"
     },
-    "pricingStatus": "resolved_at_request_time",
-    "constraints": {"mode": "single-shot", "requestContentType": "application/json"},
+    "pricePerUnitWei": "6643239945",
+    "pricingStatus": "observed",
+    "constraints": {
+      "mode": "single-shot",
+      "requestContentType": "application/json"
+    },
     "extra": {
       "typedBlock": "roboflow_livepeer_blocks/livepeer_audio_asr@v1",
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "manualSmoke": "One real ASR smoke call is required only after explicit user spend approval and budget."
+      "probeStatus": "not_routable_by_sdk"
     }
   },
-  "tasks": ["audio.asr", "transcribe", "transcription"],
-  "features": ["audio", "asr", "single-shot", "json", "trim-friendly-segments"],
+  "tasks": [
+    "audio.asr",
+    "transcribe",
+    "transcription"
+  ],
+  "features": [
+    "audio",
+    "asr",
+    "single-shot",
+    "json",
+    "trim-friendly-segments"
+  ],
   "provenance": [
     {
       "method": "convention",
-      "summary": "The app name matches the Whisper ASR family; this profile records the kit-side JSON convention used by the promoted typed driver."
+      "summary": "The app name matches the Whisper ASR family and the promoted typed driver JSON convention."
     },
     {
       "method": "source",
@@ -125,15 +159,16 @@
       "summary": "The typed driver encodes one audio source as URL or base64 JSON and normalizes text plus timed segments."
     },
     {
-      "method": "source",
-      "sourcePath": "roboflow_livepeer_blocks/audio_promotions.py",
-      "summary": "The installed block exposes text, segments, chunks, provider metadata, and the full normalized result."
+      "method": "probe",
+      "summary": "Read-only SDK discovery on 2026-08-19 found no exact application route for this app, so no paid probe was run."
     }
   ],
-  "verification": {"status": "unverified"},
+  "verification": {
+    "status": "unverified"
+  },
   "sweep": {
     "date": "2026-08-19",
-    "source": "Phase 4 typed promotion from convention/source reading only; no live probe or smoke call was approved.",
-    "networkUsed": false
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
   }
 }

@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "moatus/audio-diarized-transcription-stream",
+  "mode": "persistent",
+  "apiProfileId": "livepeer.audio-diarized-transcription.websocket@v1",
+  "offeringId": "moatus/audio-diarized-transcription-stream",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "binary_frames": {
+          "type": "string"
+        },
+        "control_messages": {
+          "type": "array"
+        }
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "events": {
+          "type": "array"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "binary_frames": "pcm16 16000 Hz mono frames",
+        "control_messages": [
+          {
+            "type": "finish"
+          }
+        ]
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "events": [
+          {
+            "type": "transcript.segment",
+            "payload": {
+              "text": "hello world",
+              "speaker": "speaker_0"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.audio-diarized-transcription.websocket@v1",
+    "capabilityId": "openai:audio-transcriptions",
+    "offeringId": "moatus/audio-diarized-transcription-stream",
+    "interactionMode": "persistent",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "resolved_at_request_time",
+    "constraints": {
+      "mode": "persistent",
+      "requestContentType": "application/json"
+    },
+    "extra": {
+      "genericBlock": "not_supported_for_persistent_websocket"
+    }
+  },
+  "tasks": [
+    "transcription",
+    "diarization",
+    "streaming"
+  ],
+  "features": [
+    "audio",
+    "diarization",
+    "websocket",
+    "persistent"
+  ],
+  "provenance": [
+    {
+      "method": "source",
+      "sourcePath": "../audio-diarized-transcription-runner/README.md",
+      "summary": "The workspace runner documents WS /v1/audio/transcriptions/stream with PCM16 frames and JSON control messages."
+    },
+    {
+      "method": "source",
+      "sourcePath": "../audio-diarized-transcription-runner/RUNNERS.md",
+      "summary": "The runner reference describes session snapshot, speaker update, transcript segment, and finished events."
+    }
+  ],
+  "verification": {
+    "status": "unverified"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
+  }
+}

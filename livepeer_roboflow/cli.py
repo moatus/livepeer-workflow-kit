@@ -2162,11 +2162,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         status = str(item.get("coverage_status") or "")
         if status:
             coverage_summary[status] = coverage_summary.get(status, 0) + 1
-    advertised_gaps = [
-        item
-        for item in items
-        if _is_advertised_gap_item(item)
-    ]
+    advertised_gaps = _advertised_gap_items(items)
     payload = {
         "command": "search",
         "ok": True,
@@ -2255,6 +2251,49 @@ def _is_advertised_gap_item(item: Mapping[str, Any]) -> bool:
         return False
     status = str(item.get("coverage_status") or "")
     return status in {"advertised_gap", "profile_only", "research_failed"}
+
+
+def _advertised_gap_items(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    covered_apps = {
+        app
+        for item in items
+        if str(item.get("coverage_status") or "") in {"typed_block", "profile_only", "research_failed"}
+        if (app := _advertised_app_key(item))
+    }
+    gaps: list[Mapping[str, Any]] = []
+    for item in items:
+        if not _is_advertised_gap_item(item):
+            continue
+        if (
+            str(item.get("coverage_status") or "") == "advertised_gap"
+            and _advertised_app_key(item) in covered_apps
+        ):
+            continue
+        gaps.append(item)
+    return gaps
+
+
+def _advertised_app_key(item: Mapping[str, Any]) -> str:
+    profile = item.get("interface_profile")
+    if isinstance(profile, Mapping):
+        app = str(profile.get("app") or "").strip()
+        if app:
+            return app
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    for key in ("interface_profile", "research_failed", "gateway_sdk", "capability"):
+        nested = metadata.get(key)
+        if isinstance(nested, Mapping):
+            app = str(
+                nested.get("app")
+                or nested.get("application")
+                or nested.get("advertised_app")
+                or ""
+            ).strip()
+            if app:
+                return app
+    advertised = str(metadata.get("advertised_app") or "").strip()
+    return advertised or str(item.get("capability") or "").strip()
 
 
 def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:

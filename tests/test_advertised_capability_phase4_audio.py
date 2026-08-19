@@ -357,7 +357,7 @@ def test_generic_gateway_describe_cross_links_audio_profiles(
         assert profiles[app]["request_content_type"] == "application/json"
 
 
-def test_audio_profile_records_keep_live_smoke_manual_and_unverified() -> None:
+def test_audio_profile_records_keep_live_smoke_unverified_until_success() -> None:
     for path in (
         ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json",
         ROOT / "capability-manifests/livepeer-parler-tts-mini.interface-profile.json",
@@ -365,9 +365,12 @@ def test_audio_profile_records_keep_live_smoke_manual_and_unverified() -> None:
     ):
         record = json.loads(path.read_text(encoding="utf-8"))
         assert record["verification"] == {"status": "unverified"}
-        assert record["sweep"]["networkUsed"] is False
-        assert "no live probe or smoke call was approved" in record["sweep"]["source"]
-        assert "explicit user spend approval" in record["networkBinding"]["extra"]["manualSmoke"]
+        assert record["sweep"]["networkUsed"] is True
+        assert "live sweep 2026-08-19T18:15Z" in record["sweep"]["source"]
+        assert any(
+            item["method"] == "probe"
+            for item in record["provenance"]
+        )
 
 
 def test_audio_promotion_does_not_add_app_specific_runtime_transport_or_cli_branches() -> None:

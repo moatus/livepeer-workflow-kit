@@ -1,28 +1,171 @@
 {
   "capabilities": [
-    "rembg-bg-remove",
+    "chat",
+    "edit",
+    "extend",
+    "extract-conditioning",
+    "flux-schnell-t2i",
+    "i2v",
+    "ic-lora-generate",
+    "image",
+    "image-generation/black-forest-labs/FLUX.1-dev",
+    "layer",
+    "livepeer-example/flux-klein",
+    "livepeer-example/hello-world",
+    "livepeer-example/realtime-transcription",
+    "livepeer/parler-tts-mini",
+    "moatus/audio-diarized-transcription",
+    "moatus/audio-diarized-transcription-stream",
+    "moatus/florence-2-large",
+    "prompt-enhance",
+    "real-esrgan-upscale",
+    "restyle",
+    "retake",
+    "sam3",
+    "style-frame",
+    "suggest-gap-prompt",
+    "suggest-layers",
+    "t2v",
     "transcode/ffmpeg",
-    "vllm/qwen3-coder-30b"
+    "video-creator",
+    "vllm/qwen3-coder-30b",
+    "wan22-ti2v",
+    "streamdiffusion",
+    "streamdiffusion-sdxl",
+    "streamdiffusion-sdxl-v2v"
   ],
   "entries": [
     {
-      "serviceType": "registry",
-      "capability": "rembg-bg-remove",
-      "offeringIds": []
+      "capability": "chat",
+      "serviceType": "live-runner"
     },
     {
-      "serviceType": "registry",
+      "capability": "edit",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "extend",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "extract-conditioning",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "flux-schnell-t2i",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "i2v",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "ic-lora-generate",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "image",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "image-generation/black-forest-labs/FLUX.1-dev",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "layer",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "livepeer-example/flux-klein",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "livepeer-example/hello-world",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "livepeer-example/realtime-transcription",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "livepeer/parler-tts-mini",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "moatus/audio-diarized-transcription",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "moatus/audio-diarized-transcription-stream",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "moatus/florence-2-large",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "prompt-enhance",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "real-esrgan-upscale",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "restyle",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "retake",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "sam3",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "style-frame",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "suggest-gap-prompt",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "suggest-layers",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "t2v",
+      "serviceType": "live-runner"
+    },
+    {
       "capability": "transcode/ffmpeg",
-      "offeringIds": [
-        "default"
-      ]
+      "serviceType": "live-runner"
     },
     {
-      "serviceType": "registry",
+      "capability": "video-creator",
+      "serviceType": "live-runner"
+    },
+    {
       "capability": "vllm/qwen3-coder-30b",
-      "offeringIds": [
-        "vllm-qwen3-coder-30b-sdk-canary"
-      ]
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "wan22-ti2v",
+      "serviceType": "live-runner"
+    },
+    {
+      "capability": "streamdiffusion",
+      "serviceType": "live-video-to-video"
+    },
+    {
+      "capability": "streamdiffusion-sdxl",
+      "serviceType": "live-video-to-video"
+    },
+    {
+      "capability": "streamdiffusion-sdxl-v2v",
+      "serviceType": "live-video-to-video"
     }
   ]
 }

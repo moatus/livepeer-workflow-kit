@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "research_failed",
+  "app": "slack-send-file",
+  "mode": "single-shot",
+  "offeringId": "slack-send-file",
+  "attempts": [
+    {
+      "method": "convention",
+      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app slack-send-file; no schema was inferred from the name alone."
+    },
+    {
+      "method": "source",
+      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
+    },
+    {
+      "method": "probe",
+      "summary": "Paid live probe was not run because the request schema remained unknown after convention and source passes; avoiding paid guesswork under the approved budget."
+    }
+  ],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app slack-send-file; no schema was inferred from the name alone."
+    },
+    {
+      "method": "source",
+      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
+    },
+    {
+      "method": "probe",
+      "summary": "Paid live probe was not run because the request schema remained unknown after convention and source passes; avoiding paid guesswork under the approved budget."
+    }
+  ],
+  "verification": {
+    "status": "unverified"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
+  }
+}

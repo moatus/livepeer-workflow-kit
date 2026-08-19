@@ -316,22 +316,34 @@ def test_foundation_client_fetches_deployed_discovery_feed_shapes() -> None:
 
     feeds = client.discovery_feeds(capability="rembg-bg-remove")
 
-    assert feeds.capabilities["capabilities"] == [
-        "rembg-bg-remove",
+    assert len(feeds.capabilities["capabilities"]) == 33
+    assert {
+        "streamdiffusion-sdxl-v2v",
         "transcode/ffmpeg",
         "vllm/qwen3-coder-30b",
-    ]
-    assert feeds.raw[0]["capabilities"] == [
-        "rembg-bg-remove",
-        "transcode/ffmpeg",
-    ]
-    assert feeds.orchestrator_documents[0]["runners"][0]["app"] == "rembg-bg-remove"
-    assert [call["url"] for call in http.calls] == [
+    } <= set(feeds.capabilities["capabilities"])
+    assert any(
+        entry.get("capability") == "livepeer-example/hello-world"
+        for entry in feeds.capabilities["entries"]
+    )
+    raw_capabilities = {
+        capability
+        for row in feeds.raw
+        for capability in row["capabilities"]
+    }
+    assert {"streamdiffusion-sdxl", "streamdiffusion-sdxl-v2v"} <= raw_capabilities
+    assert any(
+        runner["app"] == "rembg-bg-remove"
+        for document in feeds.orchestrator_documents
+        for runner in document["runners"]
+    )
+    urls = [call["url"] for call in http.calls]
+    assert urls[:2] == [
         "https://discover.livepeer.example/v1/discovery/capabilities",
         "https://discover.livepeer.example/v1/discovery/raw",
-        "https://orch-a.example:8935/discovery",
-        "https://orch-b.example:8935/discovery",
     ]
+    assert len(urls[2:]) == 5
+    assert "https://ai-orch.transcode.ninja:48936/discovery" in urls
     assert http.calls[1]["params"] == [("caps", "rembg-bg-remove")]
 
 
@@ -487,17 +499,17 @@ def test_registry_merges_foundation_feeds_and_orchestrator_mode_price(
     rembg = registry.search(capability="rembg-bg-remove")[0]
     manifest_json = json.dumps(registry.to_manifest())
 
-    assert set(rembg.sources) == {"foundation", "orchestrator_discovery"}
+    assert set(rembg.sources) == {"orchestrator_discovery"}
     assert rembg.providers == ("gateway_sdk",)
     assert rembg.provider_availability == {"gateway_sdk": True}
     assert rembg.transports == ()
     assert rembg.work_unit == "seconds"
-    assert rembg.price_per_work_unit_wei == "123"
+    assert rembg.price_per_work_unit_wei == "6643239945"
     assert rembg.metadata["interaction_mode"] == "single-shot"
     assert rembg.metadata["execution_mode"] == "single-shot"
-    assert rembg.metadata["capacity"] == {"available": 2, "total": 4}
+    assert rembg.metadata["capacity"] == 4
     assert rembg.metadata["price_info"] == {
-        "price": 123,
+        "price": 6643239945,
         "currency": "wei",
         "unit": "seconds",
     }
@@ -910,8 +922,8 @@ def test_cli_capabilities_prefers_foundation_and_keeps_stable_envelope(
     assert output["command"] == "capabilities"
     assert output["manifest"]["discovery"]["source"] == "foundation"
     assert output["manifest"]["discovery"]["fallback_used"] is False
-    assert output["manifest"]["source_counts"]["foundation"] == 4
-    assert output["manifest"]["source_counts"]["orchestrator_discovery"] == 2
+    assert output["manifest"]["source_counts"]["foundation"] == 34
+    assert output["manifest"]["source_counts"]["orchestrator_discovery"] == 26
     assert output["manifest"]["discovery"]["reviewed_search"] == {
         "attempted": True,
         "available": True,
@@ -983,16 +995,15 @@ def test_cli_search_lists_research_failed_advertised_apps_as_gaps(
         "profile_available": False,
         "verification_status": "unverified",
         "reason": "interface_profile_research_failed",
-        "attempts": 5,
-    }
+            "attempts": 3,
+        }
     assert gap["coverage_status"] == "research_failed"
     assert gap["capability"] == "rembg-bg-remove"
     assert set(gap["sources"]) == {
-        "foundation",
         "orchestrator_discovery",
         "local_manifest",
     }
-    assert gap["price_per_work_unit_wei"] == "123"
+    assert gap["price_per_work_unit_wei"] == "6643239945"
 
 
 def test_catalog_access_uses_typed_bindings_and_respects_configuration() -> None:

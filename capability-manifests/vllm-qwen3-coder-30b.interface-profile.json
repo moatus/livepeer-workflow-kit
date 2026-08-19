@@ -10,12 +10,14 @@
     "schema": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["model", "messages"],
+      "required": [
+        "model",
+        "messages"
+      ],
       "properties": {
         "model": {
           "type": "string",
-          "minLength": 1,
-          "default": "vllm/qwen3-coder-30b"
+          "minLength": 1
         },
         "messages": {
           "type": "array",
@@ -23,53 +25,25 @@
           "items": {
             "type": "object",
             "additionalProperties": true,
-            "required": ["role", "content"],
+            "required": [
+              "role",
+              "content"
+            ],
             "properties": {
               "role": {
-                "type": "string",
-                "enum": ["system", "user", "assistant", "tool"]
+                "type": "string"
               },
-              "content": {
-                "oneOf": [
-                  {"type": "string"},
-                  {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  }
-                ]
-              },
-              "name": {"type": "string"},
-              "tool_call_id": {"type": "string"}
+              "content": {}
             }
           }
         },
-        "max_tokens": {"type": "integer", "minimum": 1},
-        "max_completion_tokens": {"type": "integer", "minimum": 1},
-        "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0},
-        "top_p": {"type": "number", "minimum": 0, "maximum": 1},
-        "stream": {"type": "boolean", "default": false},
-        "stop": {
-          "oneOf": [
-            {"type": "string"},
-            {"type": "array", "items": {"type": "string"}}
-          ]
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1
         },
-        "presence_penalty": {"type": "number", "minimum": -2, "maximum": 2},
-        "frequency_penalty": {"type": "number", "minimum": -2, "maximum": 2},
-        "tools": {
-          "type": "array",
-          "items": {"type": "object", "additionalProperties": true}
-        },
-        "tool_choice": {
-          "oneOf": [
-            {"type": "string"},
-            {"type": "object", "additionalProperties": true}
-          ]
-        },
-        "response_format": {"type": "object", "additionalProperties": true}
+        "temperature": {
+          "type": "number"
+        }
       }
     }
   },
@@ -78,34 +52,19 @@
     "schema": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["choices"],
+      "required": [
+        "choices"
+      ],
       "properties": {
-        "id": {"type": "string"},
-        "object": {"type": "string"},
-        "created": {"type": "integer"},
-        "model": {"type": "string"},
         "choices": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true,
-            "required": ["message"],
-            "properties": {
-              "index": {"type": "integer"},
-              "message": {
-                "type": "object",
-                "additionalProperties": true,
-                "required": ["role", "content"],
-                "properties": {
-                  "role": {"type": "string"},
-                  "content": {"type": "string"}
-                }
-              },
-              "finish_reason": {"type": ["string", "null"]}
-            }
-          }
+          "type": "array"
         },
-        "usage": {"type": "object"}
+        "usage": {
+          "type": "object"
+        },
+        "model": {
+          "type": "string"
+        }
       }
     }
   },
@@ -114,8 +73,13 @@
       "contentType": "application/json",
       "payload": {
         "model": "vllm/qwen3-coder-30b",
-        "messages": [{"role": "user", "content": "Return the word ok."}],
-        "max_tokens": 1,
+        "messages": [
+          {
+            "role": "user",
+            "content": "Return exactly: ok"
+          }
+        ],
+        "max_tokens": 2,
         "temperature": 0,
         "stream": false
       }
@@ -123,18 +87,17 @@
     "response": {
       "contentType": "application/json",
       "payload": {
-        "id": "chatcmpl-profile-example",
-        "object": "chat.completion",
-        "created": 0,
-        "model": "vllm/qwen3-coder-30b",
         "choices": [
           {
-            "index": 0,
-            "message": {"role": "assistant", "content": "ok"},
-            "finish_reason": "stop"
+            "message": {
+              "role": "assistant",
+              "content": "ok"
+            }
           }
         ],
-        "usage": {"prompt_tokens": 4, "completion_tokens": 1, "total_tokens": 5}
+        "usage": {
+          "total_tokens": 5
+        }
       }
     }
   },
@@ -145,35 +108,56 @@
     "interactionMode": "single-shot",
     "workUnit": {
       "name": "seconds",
-      "description": "Execution time reported by the network route.",
+      "description": "Execution time reported by the Gateway route.",
       "usageField": "usage.seconds"
     },
-    "pricingStatus": "resolved_at_request_time",
-    "constraints": {"mode": "single-shot"},
-    "extra": {}
+    "pricePerUnitWei": "45174031628",
+    "pricingStatus": "observed",
+    "constraints": {
+      "mode": "single-shot",
+      "requestContentType": "application/json"
+    },
+    "extra": {
+      "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+      "probeStatus": "failed_provider_transport",
+      "cost": {
+        "authorizedWei": "0",
+        "paidWei": "0",
+        "usd": "unknown"
+      }
+    }
   },
-  "tasks": ["text.completion", "chat"],
-  "features": ["openai-compatible", "non-streaming", "json"],
+  "tasks": [
+    "text.completion",
+    "chat"
+  ],
+  "features": [
+    "text",
+    "chat",
+    "openai-compatible",
+    "json"
+  ],
   "provenance": [
     {
       "method": "convention",
-      "summary": "The app matches the OpenAI-compatible chat completions request and response family."
+      "summary": "The app follows the OpenAI chat-completions family used by the existing text-completion driver."
     },
     {
       "method": "source",
       "sourcePath": "livepeer_roboflow/capabilities/text_completion.py",
-      "summary": "The driver validates this app with the OpenAI chat completions request profile and normalized chat completion response profile."
+      "summary": "The existing driver defines the OpenAI-compatible chat request and response normalization contract."
     },
     {
-      "method": "source",
-      "sourcePath": "roboflow_livepeer_blocks/text_completion.py",
-      "summary": "The installed typed block exposes the same bounded text completion inputs and output fields."
+      "method": "probe",
+      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but the application call failed with provider_transport_failed/LivepeerHTTPError; authorized_wei=0 and paid_wei=0."
     }
   ],
-  "verification": {"status": "unverified"},
+  "verification": {
+    "status": "unverified"
+  },
   "sweep": {
     "date": "2026-08-19",
-    "source": "fixture-baseline, not a live-network sweep: tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
-    "networkUsed": false
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
   }
 }

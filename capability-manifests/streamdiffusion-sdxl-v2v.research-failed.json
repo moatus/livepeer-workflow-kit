@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "research_failed",
+  "app": "streamdiffusion-sdxl-v2v",
+  "mode": "persistent",
+  "offeringId": "streamdiffusion-sdxl-v2v",
+  "attempts": [
+    {
+      "method": "convention",
+      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app streamdiffusion-sdxl-v2v; no schema was inferred from the name alone."
+    },
+    {
+      "method": "source",
+      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
+    },
+    {
+      "method": "source",
+      "sourceUrl": "https://github.com/livepeer/ai-runner/actions/runs/20442181987",
+      "summary": "Public Livepeer ai-runner activity indicates a streamdiffusion SDXL/V2V family build, but it does not publish a stable request or response schema."
+    }
+  ],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app streamdiffusion-sdxl-v2v; no schema was inferred from the name alone."
+    },
+    {
+      "method": "source",
+      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
+    },
+    {
+      "method": "source",
+      "sourceUrl": "https://github.com/livepeer/ai-runner/actions/runs/20442181987",
+      "summary": "Public Livepeer ai-runner activity indicates a streamdiffusion SDXL/V2V family build, but it does not publish a stable request or response schema."
+    }
+  ],
+  "verification": {
+    "status": "unverified"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
+  }
+}

@@ -10,36 +10,63 @@
     "schema": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["audio", "stems", "format"],
+      "required": [
+        "audio",
+        "stems",
+        "format"
+      ],
       "properties": {
         "audio": {
           "oneOf": [
             {
               "type": "object",
-              "additionalProperties": false,
-              "required": ["url"],
+              "required": [
+                "url"
+              ],
               "properties": {
-                "url": {"type": "string", "minLength": 1}
-              }
+                "url": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
             },
             {
               "type": "object",
-              "additionalProperties": false,
-              "required": ["base64"],
+              "required": [
+                "base64"
+              ],
               "properties": {
-                "base64": {"type": "string", "minLength": 1},
-                "media_type": {"type": "string", "minLength": 1}
-              }
+                "base64": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "media_type": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             }
           ]
         },
         "stems": {
           "type": "array",
           "minItems": 1,
-          "items": {"type": "string", "minLength": 1},
-          "default": ["vocals", "drums", "bass", "other"]
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": [
+            "vocals",
+            "drums",
+            "bass",
+            "other"
+          ]
         },
-        "format": {"type": "string", "default": "wav"}
+        "format": {
+          "type": "string",
+          "default": "wav"
+        }
       }
     }
   },
@@ -48,27 +75,17 @@
     "schema": {
       "type": "object",
       "additionalProperties": true,
-      "required": ["stems"],
+      "required": [
+        "stems"
+      ],
       "properties": {
         "stems": {
           "type": "object",
-          "additionalProperties": {
-            "oneOf": [
-              {"type": "string", "minLength": 1},
-              {
-                "type": "object",
-                "additionalProperties": true,
-                "properties": {
-                  "url": {"type": "string"},
-                  "audio_url": {"type": "string"},
-                  "audio_base64": {"type": "string"},
-                  "content_type": {"type": "string"}
-                }
-              }
-            ]
-          }
+          "additionalProperties": true
         },
-        "content_type": {"type": "string"}
+        "content_type": {
+          "type": "string"
+        }
       }
     }
   },
@@ -80,7 +97,10 @@
           "base64": "UklGRi4uLg==",
           "media_type": "audio/wav"
         },
-        "stems": ["vocals", "drums"],
+        "stems": [
+          "vocals",
+          "drums"
+        ],
         "format": "wav"
       }
     },
@@ -88,8 +108,14 @@
       "contentType": "application/json",
       "payload": {
         "stems": {
-          "vocals": {"url": "https://example.invalid/vocals.wav", "content_type": "audio/wav"},
-          "drums": {"url": "https://example.invalid/drums.wav", "content_type": "audio/wav"}
+          "vocals": {
+            "url": "https://example.invalid/vocals.wav",
+            "content_type": "audio/wav"
+          },
+          "drums": {
+            "url": "https://example.invalid/drums.wav",
+            "content_type": "audio/wav"
+          }
         },
         "content_type": "audio/wav"
       }
@@ -105,20 +131,33 @@
       "description": "Execution time reported by the Gateway route.",
       "usageField": "usage.seconds"
     },
-    "pricingStatus": "resolved_at_request_time",
-    "constraints": {"mode": "single-shot", "requestContentType": "application/json"},
+    "pricePerUnitWei": "6643239945",
+    "pricingStatus": "observed",
+    "constraints": {
+      "mode": "single-shot",
+      "requestContentType": "application/json"
+    },
     "extra": {
       "typedBlock": "roboflow_livepeer_blocks/livepeer_audio_stem_separation@v1",
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "manualSmoke": "One real stem-separation smoke call is required only after explicit user spend approval and budget."
+      "probeStatus": "not_routable_by_sdk"
     }
   },
-  "tasks": ["audio.stem_separation", "stem-separation"],
-  "features": ["audio", "demucs", "stem-separation", "single-shot", "json"],
+  "tasks": [
+    "audio.stem_separation",
+    "stem-separation"
+  ],
+  "features": [
+    "audio",
+    "demucs",
+    "stem-separation",
+    "single-shot",
+    "json"
+  ],
   "provenance": [
     {
       "method": "convention",
-      "summary": "The app name matches the Demucs stem-separation family; this profile records the kit-side JSON convention used by the promoted typed driver."
+      "summary": "The app name matches the Demucs stem-separation family and the promoted typed driver JSON convention."
     },
     {
       "method": "source",
@@ -126,15 +165,16 @@
       "summary": "The typed driver encodes one audio source as URL or base64 JSON and normalizes a named stems object."
     },
     {
-      "method": "source",
-      "sourcePath": "roboflow_livepeer_blocks/audio_promotions.py",
-      "summary": "The installed block exposes stems, stem URLs, names, provider metadata, and the full normalized result."
+      "method": "probe",
+      "summary": "Read-only SDK discovery on 2026-08-19 found no exact application route for this app, so no paid probe was run."
     }
   ],
-  "verification": {"status": "unverified"},
+  "verification": {
+    "status": "unverified"
+  },
   "sweep": {
     "date": "2026-08-19",
-    "source": "Phase 4 typed promotion from convention/source reading only; no live probe or smoke call was approved.",
-    "networkUsed": false
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
   }
 }

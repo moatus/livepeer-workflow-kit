@@ -1,17 +1,243 @@
 [
   {
-    "address": "https://orch-a.example:8935",
-    "score": 0.91,
+    "address": "https://ai4.pon-eth.com:9190",
     "capabilities": [
-      "rembg-bg-remove",
-      "transcode/ffmpeg"
-    ]
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 1
   },
   {
-    "address": "https://orch-b.example:8935",
-    "score": 0.77,
+    "address": "https://lp-orch.j1v.co:8936",
     "capabilities": [
-      "vllm/qwen3-coder-30b"
-    ]
+      "streamdiffusion-sdxl-v2v",
+      "streamdiffusion-sdxl"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://rtvai.deficrypto.dev:8936",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://server.ai-bitbender.xyz:1112",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 0.431
+  },
+  {
+    "address": "https://flowlivepeer.go.ro:8936",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://legiocorp.link:8777",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.849
+  },
+  {
+    "address": "https://ai.livepeer-utopia.xyz:8935",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.848
+  },
+  {
+    "address": "https://ai-orch.transcode.ninja:48936",
+    "capabilities": [
+      "moatus/florence-2-large",
+      "livepeer/parler-tts-mini",
+      "moatus/audio-diarized-transcription-stream",
+      "moatus/audio-diarized-transcription"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://orchestrator-5090-3.dpn.gg",
+    "capabilities": [
+      "video-creator",
+      "chat",
+      "edit",
+      "extend",
+      "extract-conditioning",
+      "i2v",
+      "ic-lora-generate",
+      "image",
+      "layer",
+      "prompt-enhance",
+      "restyle",
+      "retake",
+      "sam3",
+      "style-frame",
+      "suggest-gap-prompt",
+      "suggest-layers",
+      "t2v"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai.organic-node.uk:59165",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://lpt.gzp.link:8888",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.857
+  },
+  {
+    "address": "https://ai.tinyhoshi.xyz:18936",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai.eventhorizons.cc:8935",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.861
+  },
+  {
+    "address": "https://ai3.ultimaratio.link:18937",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v",
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.846
+  },
+  {
+    "address": "https://stream2.speedybird.xyz:18937",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://kilout.link:8999",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai.ad-astra.live:9966",
+    "capabilities": [
+      "streamdiffusion"
+    ],
+    "score": 0.867
+  },
+  {
+    "address": "https://ai.chasemedia.io:8935",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://45.137.88.208:48935",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai.stronk.rocks:9994",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.838
+  },
+  {
+    "address": "http://154.61.61.108:8787",
+    "capabilities": [
+      "image-generation/black-forest-labs/FLUX.1-dev",
+      "livepeer-example/hello-world",
+      "livepeer-example/realtime-transcription",
+      "vllm/qwen3-coder-30b",
+      "livepeer-example/flux-klein",
+      "transcode/ffmpeg"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://dd-us2.fastagents.biz:8935",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v",
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.824
+  },
+  {
+    "address": "https://ai.tor-node.uk:59166",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai.nightnode.net:8888",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai2.arjo-node.uk:6655",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v",
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.846
+  },
+  {
+    "address": "https://ai.lpt-3.moudi.network:18936",
+    "capabilities": [
+      "streamdiffusion-sdxl"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai-mdw.eliteencoder.net:8936",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v",
+      "streamdiffusion-sdxl"
+    ],
+    "score": 0.565
+  },
+  {
+    "address": "https://livepeer.ultimaratio.link:8935",
+    "capabilities": [
+      "real-esrgan-upscale",
+      "wan22-ti2v",
+      "flux-schnell-t2i"
+    ],
+    "score": 1
+  },
+  {
+    "address": "https://ai.vin-node.com:9898",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 0.822
+  },
+  {
+    "address": "https://dexpeer-ai.code4.us:8935",
+    "capabilities": [
+      "streamdiffusion-sdxl-v2v"
+    ],
+    "score": 0.744
   }
 ]

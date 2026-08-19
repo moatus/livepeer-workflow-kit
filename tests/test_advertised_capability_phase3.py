@@ -130,18 +130,42 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
             )
 
     by_app = _record_by_app()
-    assert _advertised_apps_from_fixtures() <= set(by_app)
+    advertised = _advertised_apps_from_fixtures()
+    assert len(advertised) >= 50
+    assert {
+        "streamdiffusion",
+        "streamdiffusion-sdxl",
+        "streamdiffusion-sdxl-v2v",
+        "wan-21-t2v",
+        "wan-22-ti2v",
+        "wan22-ti2v",
+        "image-generation/black-forest-labs/FLUX.1-dev",
+        "flux-dev",
+        "flux-schnell",
+        "moatus/audio-diarized-transcription",
+        "moatus/audio-diarized-transcription-stream",
+        "moatus/florence-2-large",
+        "real-esrgan-upscale",
+        "sam3",
+        "drive-upload",
+        "livepeer-example/hello-world",
+    } <= advertised
+    assert advertised <= set(by_app)
     assert sum(record["recordType"] == "profile" for record in records) >= 1
-    assert sum(record["recordType"] == "research_failed" for record in records) >= 2
-    assert all(record["verification"]["status"] == "unverified" for record in records)
-    assert all(record["sweep"]["networkUsed"] is False for record in records)
+    assert sum(record["recordType"] == "research_failed" for record in records) >= 40
+    verified = [
+        record
+        for record in records
+        if record["verification"]["status"] == "verified"
+    ]
+    assert {record["app"] for record in verified} == {
+        "livepeer-example/hello-world",
+        "livepeer-example/flux-klein",
+        "transcode/ffmpeg",
+    }
+    assert all(record["sweep"]["networkUsed"] is True for record in records)
     assert all(
-        str(record["sweep"]["source"]).startswith(
-            "fixture-baseline, not a live-network sweep:"
-        )
-        or str(record["sweep"]["source"]).startswith(
-            "Phase 4 typed promotion from convention/source reading only;"
-        )
+        "live sweep 2026-08-19T18:15Z" in str(record["sweep"]["source"])
         for record in records
     )
 
@@ -164,6 +188,11 @@ def test_interface_profile_verification_policy_requires_probe_provenance() -> No
     invalid_verified = json.loads(
         json.dumps(_record_by_app()["vllm/qwen3-coder-30b"])
     )
+    invalid_verified["provenance"] = [
+        item
+        for item in invalid_verified["provenance"]
+        if item.get("method") != "probe"
+    ]
     invalid_verified["verification"] = {
         "status": "verified",
         "verified": "2026-08-19",
@@ -232,6 +261,7 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     assert len(vllm_entries) == 1
     vllm = vllm_entries[0]
     rembg = registry.search(capability="rembg-bg-remove")[0]
+    hello = registry.search(capability="livepeer-example/hello-world")[0]
 
     assert vllm.api_profile_id == "openai.chat-completions@v1"
     assert vllm.metadata["interface_profile"]["app"] == "vllm/qwen3-coder-30b"
@@ -248,6 +278,15 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     assert rembg.providers == ()
     assert rembg.transports == ()
     assert rembg.features == ()
+    assert hello.metadata["interface_profile"]["verification"] == {
+        "status": "verified",
+        "verified": "2026-08-19",
+    }
+    assert hello.metadata["interface_profile"]["networkBinding"]["extra"]["cost"] == {
+        "authorizedWei": "0",
+        "paidWei": "unknown",
+        "usd": "unknown",
+    }
 
 
 def test_search_surfaces_typed_profile_and_research_failed_statuses(
@@ -279,23 +318,25 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
         )
     ]
     assert len(vllm_matches) == 1
-    vllm = items[
-        ("vllm/qwen3-coder-30b", "vllm-qwen3-coder-30b-sdk-canary")
-    ]
+    vllm = vllm_matches[0]
     rembg = items[("rembg-bg-remove", "rembg-bg-remove")]
-    transcode = items[("transcode/ffmpeg", "default")]
+    hello = items[("livepeer-example/hello-world", "livepeer-example/hello-world")]
+    transcode = items[("transcode/ffmpeg", "transcode/ffmpeg")]
 
     assert vllm["coverage_status"] == "typed_block"
     assert vllm["interface_profile"]["verification_status"] == "unverified"
     assert rembg["coverage_status"] == "research_failed"
     assert rembg["catalog_access"]["attempts"] >= 3
-    assert transcode["coverage_status"] == "research_failed"
+    assert hello["coverage_status"] == "profile_only"
+    assert hello["interface_profile"]["verification_status"] == "verified"
+    assert transcode["coverage_status"] == "profile_only"
+    assert transcode["interface_profile"]["verification_status"] == "verified"
     assert output["coverage_summary"]["typed_block"] >= 1
-    assert output["coverage_summary"]["research_failed"] == 2
+    assert output["coverage_summary"]["research_failed"] >= 40
     assert sum(output["coverage_summary"].values()) == output["count"]
     assert {
         item["coverage_status"] for item in output["advertised_gaps"]
-    } == {"research_failed"}
+    } == {"profile_only", "research_failed"}
 
 
 def test_capabilities_catalog_surfaces_profile_verification_status(
@@ -453,14 +494,18 @@ def test_describe_block_surfaces_profile_verification_summary(
     catalog = output["result"]["block"]["interface_profile_catalog"]
 
     assert rc == 0
-    assert catalog["count"] >= 3
-    assert catalog["verified_count"] == 0
+    assert catalog["count"] >= 50
+    assert catalog["verified_count"] == 3
     assert catalog["unverified_count"] >= 1
-    assert catalog["research_failed_count"] >= 2
+    assert catalog["research_failed_count"] >= 40
     assert {
         (item["record_type"], item["verification_status"])
         for item in catalog["items"]
-    } == {("profile", "unverified"), ("research_failed", "unverified")}
+    } == {
+        ("profile", "verified"),
+        ("profile", "unverified"),
+        ("research_failed", "unverified"),
+    }
 
 
 def test_interface_profile_freshness_structural_check_has_no_age_rejection(
@@ -540,6 +585,9 @@ def test_interface_profile_loader_rejects_verified_without_probe(
     tmp_path: Path,
 ) -> None:
     dishonest = json.loads(json.dumps(_record_by_app()["vllm/qwen3-coder-30b"]))
+    dishonest["provenance"] = [
+        item for item in dishonest["provenance"] if item.get("method") != "probe"
+    ]
     dishonest["verification"] = {
         "status": "verified",
         "verified": "2026-08-19",

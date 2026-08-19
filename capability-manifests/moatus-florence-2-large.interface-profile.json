@@ -1,0 +1,158 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "moatus/florence-2-large",
+  "mode": "single-shot",
+  "apiProfileId": "livepeer.florence-2.vision-analyze-json@v1",
+  "offeringId": "moatus/florence-2-large",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "image": {},
+        "images": {
+          "type": "array"
+        },
+        "input": {
+          "type": "object"
+        },
+        "model": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "max_new_tokens": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "image"
+          ]
+        },
+        {
+          "required": [
+            "images"
+          ]
+        },
+        {
+          "required": [
+            "input"
+          ]
+        }
+      ]
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "response": {},
+        "analysis": {},
+        "usage": {
+          "type": "object"
+        },
+        "x_livepeer": {
+          "type": "object"
+        }
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "image": "https://media.roboflow.com/dog.jpeg",
+        "prompt": "<CAPTION>",
+        "model": "florence-2-large"
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "status": "completed",
+        "capability": "florence-2",
+        "model": "florence-2-large",
+        "response": "a dog",
+        "usage": {
+          "images": 1,
+          "work_units": 1
+        }
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.florence-2.vision-analyze-json@v1",
+    "capabilityId": "florence-2",
+    "offeringId": "moatus/florence-2-large",
+    "interactionMode": "single-shot",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "resolved_at_request_time",
+    "constraints": {
+      "mode": "single-shot",
+      "requestContentType": "application/json"
+    },
+    "extra": {}
+  },
+  "tasks": [
+    "vision",
+    "image.analysis"
+  ],
+  "features": [
+    "vision",
+    "florence-2",
+    "json"
+  ],
+  "provenance": [
+    {
+      "method": "source",
+      "sourcePath": "../florence-2-runner/README.md",
+      "summary": "The workspace runner documents POST /v1/vision/analyze JSON and OpenAI-compatible vision chat routes."
+    },
+    {
+      "method": "source",
+      "sourcePath": "../florence-2-runner/RUNNERS.md",
+      "summary": "The runner reference lists accepted image reference fields, model/task options, and direct analysis response fields."
+    }
+  ],
+  "verification": {
+    "status": "unverified"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
+  }
+}

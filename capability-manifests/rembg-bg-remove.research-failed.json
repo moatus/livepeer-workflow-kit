@@ -7,39 +7,37 @@
   "attempts": [
     {
       "method": "convention",
-      "summary": "No established JSON request and response family was available from the app id alone."
+      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app rembg-bg-remove; no schema was inferred from the name alone."
     },
     {
       "method": "source",
-      "sourcePath": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json",
-      "summary": "The durable discovery fixture identifies advertisement only; it does not publish request or response schema."
-    },
-    {
-      "method": "source",
-      "sourcePath": "tests/fixtures/orchestrator-discovery-2026-08-19.json",
-      "summary": "The discovery document supplies app, mode, capacity, and price fields only."
-    },
-    {
-      "method": "source",
-      "sourcePath": "../discovery-service/README.md; ../discovery-service/openapi/openapi.yaml",
-      "summary": "Local source reading found discovery feed handling for advertised app ids but no rembg-bg-remove request or response interface contract; no name-implied runner source for this app is present in the workspace."
+      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
     },
     {
       "method": "probe",
-      "summary": "A live profile probe was not run because no spend budget was approved for this sweep."
+      "summary": "Read-only SDK discovery on 2026-08-19 did not expose a callable exact application route, or the app-specific live probe failed before payment; no successful verification was recorded."
     }
   ],
   "provenance": [
     {
+      "method": "convention",
+      "summary": "Family/name pass did not find an evidence-backed request and response contract for advertised app rembg-bg-remove; no schema was inferred from the name alone."
+    },
+    {
       "method": "source",
-      "sourcePath": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json",
-      "summary": "The fixture-backed discovery baseline advertised this app during the sweep."
+      "summary": "Workspace source reading found no app-specific runner contract for this app. Public/name-implied search did not yield an authoritative Livepeer app interface profile suitable for a kit manifest."
+    },
+    {
+      "method": "probe",
+      "summary": "Read-only SDK discovery on 2026-08-19 did not expose a callable exact application route, or the app-specific live probe failed before payment; no successful verification was recorded."
     }
   ],
-  "verification": {"status": "unverified"},
+  "verification": {
+    "status": "unverified"
+  },
   "sweep": {
     "date": "2026-08-19",
-    "source": "fixture-baseline, not a live-network sweep: tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
-    "networkUsed": false
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities, Foundation /v1/discovery/raw, ai-orch.transcode.ninja /discovery, apps.pon-eth.com /discovery",
+    "networkUsed": true
   }
 }

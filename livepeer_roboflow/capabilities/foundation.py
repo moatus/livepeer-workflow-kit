@@ -36,6 +36,13 @@ MAX_FOUNDATION_DISCOVERY_TIMEOUT_SECONDS = 30.0
 OPEN_CLEARINGHOUSE_API_KEY_ENV = "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
 OPEN_CLEARINGHOUSE_URL_ENV = "LIVEPEER_OPEN_CLEARINGHOUSE_URL"
 
+_DISCOVERY_SERVICE_TYPES = {
+    "legacy",
+    "registry",
+    "live-runner",
+    "live-video-to-video",
+}
+
 _AVAILABILITY_STATES = {
     "provider_confirmed",
     "recently_observed",
@@ -782,7 +789,7 @@ def _validate_discovery_capabilities_payload(raw: Any) -> Mapping[str, Any]:
             raise FoundationDiscoveryInvalidResponse(
                 "Foundation discovery capability entry requires capability"
             )
-        if service_type and service_type not in {"legacy", "registry"}:
+        if service_type and service_type not in _DISCOVERY_SERVICE_TYPES:
             raise FoundationDiscoveryInvalidResponse(
                 "Foundation discovery capability entry has invalid serviceType"
             )
