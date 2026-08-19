@@ -24,9 +24,14 @@ FOUNDATION_DISCOVERY_URL_ENV = "LIVEPEER_FOUNDATION_DISCOVERY_URL"
 FOUNDATION_DISCOVERY_TIMEOUT_ENV = (
     "LIVEPEER_FOUNDATION_DISCOVERY_TIMEOUT_SECONDS"
 )
+FOUNDATION_ORCHESTRATOR_TLS_VERIFY_ENV = (
+    "LIVEPEER_ORCHESTRATOR_DISCOVERY_TLS_VERIFY"
+)
 FOUNDATION_SEARCH_SCHEMA_VERSION = "livepeer.discovery.search.v1"
 FOUNDATION_RESOLVE_SCHEMA_VERSION = "livepeer.discovery.resolve.v1"
 DEFAULT_FOUNDATION_DISCOVERY_TIMEOUT_SECONDS = 5.0
+DEFAULT_ORCHESTRATOR_DISCOVERY_TIMEOUT_SECONDS = 1.5
+DEFAULT_ORCHESTRATOR_DISCOVERY_TLS_VERIFY = False
 MAX_FOUNDATION_DISCOVERY_TIMEOUT_SECONDS = 30.0
 OPEN_CLEARINGHOUSE_API_KEY_ENV = "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
 OPEN_CLEARINGHOUSE_URL_ENV = "LIVEPEER_OPEN_CLEARINGHOUSE_URL"
@@ -373,6 +378,19 @@ def _normalize_timeout(value: Any) -> float:
     return timeout
 
 
+def _env_bool(value: Any, *, default: bool) -> bool:
+    text = str(value or "").strip().lower()
+    if not text:
+        return default
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(
+        f"{FOUNDATION_ORCHESTRATOR_TLS_VERIFY_ENV} must be true or false"
+    )
+
+
 class FoundationDiscoveryClient:
     """Bounded client for public catalog search and provider resolution."""
 
@@ -381,10 +399,12 @@ class FoundationDiscoveryClient:
         *,
         base_url: str,
         timeout_seconds: float = DEFAULT_FOUNDATION_DISCOVERY_TIMEOUT_SECONDS,
+        orchestrator_tls_verify: bool = DEFAULT_ORCHESTRATOR_DISCOVERY_TLS_VERIFY,
         client: Optional[Any] = None,
     ) -> None:
         self.base_url = _normalize_base_url(base_url)
         self.timeout_seconds = _normalize_timeout(timeout_seconds)
+        self.orchestrator_tls_verify = bool(orchestrator_tls_verify)
         self._client = client
 
     @classmethod
@@ -413,6 +433,10 @@ class FoundationDiscoveryClient:
         return cls(
             base_url=configured_url,
             timeout_seconds=_normalize_timeout(configured_timeout),
+            orchestrator_tls_verify=_env_bool(
+                env.get(FOUNDATION_ORCHESTRATOR_TLS_VERIFY_ENV),
+                default=DEFAULT_ORCHESTRATOR_DISCOVERY_TLS_VERIFY,
+            ),
             client=client,
         )
 
@@ -433,13 +457,9 @@ class FoundationDiscoveryClient:
         capabilities_payload = self.discovery_capabilities(
             service_type=service_type
         )
+        del offering
         raw_filters = tuple(
-            value
-            for value in (
-                str(capability or "").strip(),
-                str(offering or "").strip(),
-            )
-            if value
+            value for value in (str(capability or "").strip(),) if value
         )
         raw_payload = self.discovery_raw(
             capabilities=raw_filters,
@@ -505,6 +525,11 @@ class FoundationDiscoveryClient:
                     url,
                     params=(),
                     failure_subject="orchestrator discovery",
+                    timeout_seconds=min(
+                        self.timeout_seconds,
+                        DEFAULT_ORCHESTRATOR_DISCOVERY_TIMEOUT_SECONDS,
+                    ),
+                    verify_tls=self.orchestrator_tls_verify,
                 )
                 documents.extend(_validate_orchestrator_discovery_document(raw))
             except FoundationDiscoveryError:
@@ -517,6 +542,11 @@ class FoundationDiscoveryClient:
             "documents": len(documents),
             "errors": errors,
             "truncated": len(addresses) > MAX_ORCHESTRATOR_DISCOVERY_DOCUMENTS,
+            "timeout_seconds": min(
+                self.timeout_seconds,
+                DEFAULT_ORCHESTRATOR_DISCOVERY_TIMEOUT_SECONDS,
+            ),
+            "tls_verify": self.orchestrator_tls_verify,
         }
         return tuple(documents), metadata
 
@@ -526,16 +556,19 @@ class FoundationDiscoveryClient:
         *,
         params: Sequence[tuple[str, str]],
         failure_subject: str,
+        timeout_seconds: Optional[float] = None,
+        verify_tls: bool = True,
     ) -> Any:
         owns_client = self._client is None
-        client = self._client or httpx.Client()
+        client = self._client or httpx.Client(verify=verify_tls)
+        request_timeout = self.timeout_seconds if timeout_seconds is None else timeout_seconds
         try:
             try:
                 response = client.get(
                     url,
                     params=list(params),
                     headers={"Accept": "application/json"},
-                    timeout=self.timeout_seconds,
+                    timeout=request_timeout,
                 )
             except Exception as exc:
                 raise FoundationDiscoveryUnavailable(
@@ -713,7 +746,9 @@ def _service_type_params(service_type: Optional[str]) -> list[tuple[str, str]]:
     if not service:
         return []
     if service not in {"legacy", "registry"}:
-        raise ValueError("Foundation discovery service_type must be legacy or registry")
+        raise FoundationDiscoveryInvalidResponse(
+            "Foundation discovery service_type must be legacy or registry"
+        )
     return [("serviceType", service)]
 
 
@@ -819,20 +854,14 @@ def _validate_orchestrator_discovery_document(
     documents: list[Mapping[str, Any]] = []
     for item in items:
         if not isinstance(item, Mapping):
-            raise FoundationDiscoveryInvalidResponse(
-                "orchestrator discovery entry must be an object"
-            )
+            continue
         runners = item.get("runners")
         if not isinstance(runners, list):
-            raise FoundationDiscoveryInvalidResponse(
-                "orchestrator discovery entry requires runners"
-            )
+            continue
         public_runners = []
         for runner in runners:
             if not isinstance(runner, Mapping):
-                raise FoundationDiscoveryInvalidResponse(
-                    "orchestrator discovery runner must be an object"
-                )
+                continue
             app = str(runner.get("app") or "").strip()
             url = str(runner.get("url") or "").strip()
             if not app or not url:
@@ -865,10 +894,27 @@ def _validate_orchestrator_discovery_document(
 def _raw_orchestrator_addresses(
     raw_payload: Sequence[Mapping[str, Any]],
 ) -> Tuple[str, ...]:
-    return _unique(
-        str(row.get("address") or "").strip()
-        for row in raw_payload
-        if isinstance(row, Mapping)
+    scores: dict[str, float] = {}
+    for row in raw_payload:
+        if not isinstance(row, Mapping):
+            continue
+        address = str(row.get("address") or "").strip()
+        if not address:
+            continue
+        try:
+            score = float(row.get("score"))
+        except (TypeError, ValueError):
+            score = float("-inf")
+        if score != score:
+            score = float("-inf")
+        if address not in scores or score > scores[address]:
+            scores[address] = score
+    return tuple(
+        address
+        for address, _score in sorted(
+            scores.items(),
+            key=lambda item: (-item[1], item[0]),
+        )
     )
 
 

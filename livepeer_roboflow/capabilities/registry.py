@@ -107,8 +107,29 @@ def _collect_strings(value: Any) -> Tuple[str, ...]:
     return _unique(strings)
 
 
+def _present_string(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _first_present_mapping_value(
+    mapping: Mapping[str, Any],
+    keys: Sequence[str],
+) -> str:
+    for key in keys:
+        if key not in mapping:
+            continue
+        value = _present_string(mapping.get(key))
+        if value:
+            return value
+    return ""
+
+
 def _transport_for_mode(mode: str) -> str:
     normalized = str(mode or "").lower()
+    if normalized in {"single-shot", "single_shot", "persistent"}:
+        return ""
     if normalized.startswith("ws-") or "websocket" in normalized:
         return "websocket"
     if "multipart" in normalized:
@@ -312,6 +333,12 @@ class CapabilityRegistry:
         right: CapabilityManifestEntry,
     ) -> CapabilityManifestEntry:
         conflicts: list[Mapping[str, Any]] = [*left.conflicts, *right.conflicts]
+        prefer_left_metadata_paths = (
+            frozenset({"metadata.price", "metadata.price_info"})
+            if ORCHESTRATOR_DISCOVERY_SOURCE in left.sources
+            and ORCHESTRATOR_DISCOVERY_SOURCE in right.sources
+            else frozenset()
+        )
         metadata = _merge_metadata(
             left.metadata,
             right.metadata,
@@ -319,6 +346,7 @@ class CapabilityRegistry:
             left_sources=left.sources,
             right_sources=right.sources,
             conflicts=conflicts,
+            prefer_left_paths=prefer_left_metadata_paths,
         )
         provider_availability = dict(left.provider_availability)
         for provider, available in right.provider_availability.items():
@@ -543,8 +571,8 @@ class CapabilityRegistry:
                             or item.get("work_unit")
                             or ""
                         ),
-                        price_per_work_unit_wei=str(
-                            offering_raw.get("price_per_work_unit_wei") or ""
+                        price_per_work_unit_wei=_present_string(
+                            offering_raw.get("price_per_work_unit_wei")
                         ),
                         configured=bool(
                             endpoint_configured
@@ -867,6 +895,7 @@ class CapabilityRegistry:
             capabilities = []
 
         seen_capabilities: set[str] = set()
+        capability_offering_ids: dict[str, Tuple[str, ...]] = {}
         for raw_entry in feed_entries:
             if not isinstance(raw_entry, Mapping):
                 continue
@@ -876,12 +905,16 @@ class CapabilityRegistry:
             seen_capabilities.add(capability)
             service_type = str(raw_entry.get("serviceType") or "").strip()
             offering_ids = _unique(raw_entry.get("offeringIds") or ())
+            capability_offering_ids[capability] = _unique(
+                (*capability_offering_ids.get(capability, ()), *offering_ids)
+            )
             offerings = offering_ids or (capability,)
             for offering in offerings:
                 entries.append(
                     _foundation_feed_entry(
                         capability=capability,
                         offering=offering,
+                        original_offering_ids=offering_ids,
                         service_type=service_type,
                         raw_rows=raw_index.get(capability, ()),
                         gateway_ready=gateway_ready,
@@ -895,6 +928,7 @@ class CapabilityRegistry:
                 _foundation_feed_entry(
                     capability=capability,
                     offering=capability,
+                    original_offering_ids=(),
                     service_type="",
                     raw_rows=raw_index.get(capability, ()),
                     gateway_ready=gateway_ready,
@@ -905,6 +939,7 @@ class CapabilityRegistry:
             _orchestrator_discovery_entries(
                 orchestrator_documents,
                 gateway_ready=gateway_ready,
+                capability_offering_ids=capability_offering_ids,
             )
         )
         return cls(entries)
@@ -989,6 +1024,7 @@ def _foundation_feed_entry(
     *,
     capability: str,
     offering: str,
+    original_offering_ids: Sequence[str],
     service_type: str,
     raw_rows: Sequence[Mapping[str, Any]],
     gateway_ready: bool,
@@ -1027,7 +1063,8 @@ def _foundation_feed_entry(
         metadata={
             "service_type": service_type,
             "advertised_app": capability,
-            "offering_ids": [offering] if offering != capability else [],
+            "offering_ids": list(_unique(original_offering_ids)),
+            "selected_offering_id": offering,
             "raw_route_count": len(raw_addresses),
             "raw_addresses": list(raw_addresses),
             "coverage_hint": "advertised_only",
@@ -1039,8 +1076,13 @@ def _orchestrator_discovery_entries(
     documents: Sequence[Mapping[str, Any]],
     *,
     gateway_ready: bool,
+    capability_offering_ids: Optional[Mapping[str, Sequence[str]]] = None,
 ) -> list[CapabilityManifestEntry]:
     entries: list[CapabilityManifestEntry] = []
+    offering_index = {
+        str(capability): _unique(offerings)
+        for capability, offerings in (capability_offering_ids or {}).items()
+    }
     for document in documents:
         for address, runner in _iter_orchestrator_runners(document):
             app = str(runner.get("app") or "").strip()
@@ -1059,57 +1101,64 @@ def _orchestrator_discovery_entries(
             price_per_work_unit_wei = (
                 price_value if price_currency == "wei" else ""
             )
-            entries.append(
-                CapabilityManifestEntry(
-                    capability=app,
-                    offering=app,
-                    tasks=_derive_tasks(
+            original_offering_ids = offering_index.get(app, ())
+            offerings = original_offering_ids or (app,)
+            for offering in offerings:
+                entries.append(
+                    CapabilityManifestEntry(
                         capability=app,
-                        offering=app,
-                        interaction_mode=mode,
-                        extra={
-                            "mode": mode,
+                        offering=offering,
+                        tasks=_derive_tasks(
+                            capability=app,
+                            offering=offering,
+                            interaction_mode=mode,
+                            extra={
+                                "mode": mode,
+                                "capacity": capacity,
+                                "price_info": price,
+                            },
+                        ),
+                        features=_unique(
+                            (
+                                app,
+                                offering,
+                                mode,
+                                *_collect_strings(capacity),
+                                *_collect_strings(price),
+                            )
+                        ),
+                        transports=_unique((_transport_for_mode(mode),)),
+                        providers=("gateway_sdk",),
+                        sources=(ORCHESTRATOR_DISCOVERY_SOURCE,),
+                        endpoint=url,
+                        runner_app=app,
+                        work_unit=price_unit,
+                        price_per_work_unit_wei=price_per_work_unit_wei,
+                        configured=gateway_ready,
+                        provider_availability={"gateway_sdk": gateway_ready},
+                        availability={
+                            "status": "observed",
+                            "source": ORCHESTRATOR_DISCOVERY_SOURCE,
+                            "route_count": 1,
+                        },
+                        metadata={
+                            "advertised_app": app,
+                            "offering_ids": list(original_offering_ids),
+                            "selected_offering_id": offering,
+                            "interaction_mode": mode,
+                            "execution_mode": mode,
                             "capacity": capacity,
                             "price_info": price,
+                            "price": {
+                                "value": price_value,
+                                "currency": price_currency,
+                                "unit": price_unit,
+                            },
+                            "runner_url": url,
+                            "orchestrator_url": address,
                         },
-                    ),
-                    features=_unique(
-                        (
-                            app,
-                            mode,
-                            *_collect_strings(capacity),
-                            *_collect_strings(price),
-                        )
-                    ),
-                    transports=_unique((_transport_for_mode(mode),)),
-                    providers=("gateway_sdk",),
-                    sources=(ORCHESTRATOR_DISCOVERY_SOURCE,),
-                    endpoint=url,
-                    runner_app=app,
-                    work_unit=price_unit,
-                    price_per_work_unit_wei=price_per_work_unit_wei,
-                    configured=gateway_ready,
-                    provider_availability={"gateway_sdk": gateway_ready},
-                    availability={
-                        "status": "observed",
-                        "source": ORCHESTRATOR_DISCOVERY_SOURCE,
-                        "route_count": 1,
-                    },
-                    metadata={
-                        "advertised_app": app,
-                        "interaction_mode": mode,
-                        "capacity": capacity,
-                        "price_info": price,
-                        "price": {
-                            "value": price_value,
-                            "currency": price_currency,
-                            "unit": price_unit,
-                        },
-                        "runner_url": url,
-                        "orchestrator_url": address,
-                    },
+                    )
                 )
-            )
     return entries
 
 
@@ -1138,18 +1187,15 @@ def _iter_orchestrator_runners(
 
 
 def _price_parts(price_info: Mapping[str, Any]) -> tuple[str, str, str]:
-    value = str(
-        price_info.get("price")
-        or price_info.get("value")
-        or price_info.get("price_per_unit_wei")
-        or price_info.get("pricePerUnitWei")
-        or ""
-    ).strip()
-    currency = str(price_info.get("currency") or "").strip()
-    unit = str(price_info.get("unit") or price_info.get("work_unit") or "").strip()
+    value = _first_present_mapping_value(
+        price_info,
+        ("price", "value", "price_per_unit_wei", "pricePerUnitWei"),
+    )
+    currency = _first_present_mapping_value(price_info, ("currency",))
+    unit = _first_present_mapping_value(price_info, ("unit", "work_unit"))
     if not currency and (
-        price_info.get("price_per_unit_wei")
-        or price_info.get("pricePerUnitWei")
+        "price_per_unit_wei" in price_info
+        or "pricePerUnitWei" in price_info
     ):
         currency = "wei"
     return value, currency, unit
@@ -1243,6 +1289,7 @@ def _merge_metadata(
     left_sources: Sequence[str],
     right_sources: Sequence[str],
     conflicts: list[Mapping[str, Any]],
+    prefer_left_paths: frozenset[str] = frozenset(),
 ) -> Dict[str, Any]:
     result = dict(left)
     for key in sorted(right):
@@ -1252,7 +1299,12 @@ def _merge_metadata(
             result[key] = right_value
             continue
         left_value = result[key]
-        if isinstance(left_value, Mapping) and isinstance(right_value, Mapping):
+        prefer_left = field_path in prefer_left_paths
+        if (
+            isinstance(left_value, Mapping)
+            and isinstance(right_value, Mapping)
+            and not prefer_left
+        ):
             result[key] = _merge_metadata(
                 left_value,
                 right_value,
@@ -1260,6 +1312,7 @@ def _merge_metadata(
                 left_sources=left_sources,
                 right_sources=right_sources,
                 conflicts=conflicts,
+                prefer_left_paths=prefer_left_paths,
             )
         elif left_value != right_value:
             conflicts.append(
@@ -1269,11 +1322,16 @@ def _merge_metadata(
                     right_value=right_value,
                     left_sources=left_sources,
                     right_sources=right_sources,
-                    policy="later_source_wins",
-                    chosen_sources=right_sources,
+                    policy=(
+                        "primary_source_wins"
+                        if prefer_left
+                        else "later_source_wins"
+                    ),
+                    chosen_sources=left_sources if prefer_left else right_sources,
                 )
             )
-            result[key] = right_value
+            if not prefer_left:
+                result[key] = right_value
     return result
 
 

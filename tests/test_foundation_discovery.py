@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Dict
+from urllib.parse import urlsplit
 
 import pytest
 
 from livepeer_roboflow import cli
 from livepeer_roboflow.capabilities import (
+    CapabilityManifestEntry,
     FOUNDATION_RESOLVE_SCHEMA_VERSION,
     FOUNDATION_SEARCH_SCHEMA_VERSION,
     OPEN_CLEARINGHOUSE_API_KEY_ENV,
@@ -333,6 +335,137 @@ def test_foundation_client_fetches_deployed_discovery_feed_shapes() -> None:
     assert http.calls[1]["params"] == [("caps", "rembg-bg-remove")]
 
 
+def test_foundation_feed_offering_filter_does_not_corrupt_raw_caps() -> None:
+    http = _RoutedHTTPClient()
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example/",
+        timeout_seconds=2.5,
+        client=http,
+    )
+
+    feeds = client.discovery_feeds(offering="vllm-qwen3-coder-30b-sdk-canary")
+
+    assert feeds.raw
+    assert http.calls[1]["url"] == "https://discover.livepeer.example/v1/discovery/raw"
+    assert http.calls[1]["params"] == []
+
+
+def test_orchestrator_discovery_probe_tls_policy_is_explicit_and_configurable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import livepeer_roboflow.capabilities.foundation as foundation_module
+
+    created: list[Any] = []
+
+    class CapturingClient:
+        def __init__(self, *, verify: bool = True) -> None:
+            self.verify = verify
+            self.calls: list[Dict[str, Any]] = []
+            created.append(self)
+
+        def get(self, url: str, **kwargs: Any) -> _Response:
+            self.calls.append({"url": url, **kwargs})
+            return _Response(
+                {
+                    "runners": [
+                        {
+                            "url": "https://runner.example/app",
+                            "app": "example/app",
+                            "mode": "single-shot",
+                        }
+                    ]
+                }
+            )
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(foundation_module.httpx, "Client", CapturingClient)
+    raw = (
+        {
+            "address": "https://orch.example:8935",
+            "score": 1,
+            "capabilities": ["example/app"],
+        },
+    )
+
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example/",
+        timeout_seconds=2.5,
+    )
+    documents, metadata = client.orchestrator_discovery_documents(raw)
+
+    assert documents[0]["runners"][0]["app"] == "example/app"
+    assert created[0].verify is False
+    assert created[0].calls[0]["timeout"] == 1.5
+    assert metadata["tls_verify"] is False
+    assert metadata["timeout_seconds"] == 1.5
+
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example/",
+        timeout_seconds=2.5,
+        orchestrator_tls_verify=True,
+    )
+    client.orchestrator_discovery_documents(raw)
+
+    assert created[1].verify is True
+
+
+def test_orchestrator_discovery_selection_is_score_sorted_and_truncated() -> None:
+    class DiscoveryHTTPClient:
+        def __init__(self) -> None:
+            self.calls: list[Dict[str, Any]] = []
+
+        def get(self, url: str, **kwargs: Any) -> _Response:
+            self.calls.append({"url": url, **kwargs})
+            app = urlsplit(url).hostname or "unknown"
+            return _Response(
+                {
+                    "runners": [
+                        {
+                            "url": f"https://runner.example/{app}",
+                            "app": "example/app",
+                            "mode": "single-shot",
+                        }
+                    ]
+                }
+            )
+
+    http = DiscoveryHTTPClient()
+    client = FoundationDiscoveryClient(
+        base_url="https://discover.livepeer.example/",
+        timeout_seconds=2.5,
+        client=http,
+    )
+    raw = tuple(
+        {
+            "address": f"https://orch-{name}.example:8935",
+            "score": score,
+            "capabilities": ["example/app"],
+        }
+        for name, score in (
+            ("low", 0.1),
+            ("top-b", 0.9),
+            ("middle", 0.5),
+            ("top-a", 0.9),
+            ("extra", 0.4),
+            ("sixth", 0.3),
+        )
+    )
+
+    _documents, metadata = client.orchestrator_discovery_documents(raw)
+
+    assert [call["url"] for call in http.calls] == [
+        "https://orch-top-a.example:8935/discovery",
+        "https://orch-top-b.example:8935/discovery",
+        "https://orch-middle.example:8935/discovery",
+        "https://orch-extra.example:8935/discovery",
+        "https://orch-sixth.example:8935/discovery",
+    ]
+    assert metadata["attempted"] == 5
+    assert metadata["truncated"] is True
+
+
 def test_registry_merges_foundation_feeds_and_orchestrator_mode_price(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -357,10 +490,11 @@ def test_registry_merges_foundation_feeds_and_orchestrator_mode_price(
     assert set(rembg.sources) == {"foundation", "orchestrator_discovery"}
     assert rembg.providers == ("gateway_sdk",)
     assert rembg.provider_availability == {"gateway_sdk": True}
-    assert rembg.transports == ("single-shot",)
+    assert rembg.transports == ()
     assert rembg.work_unit == "seconds"
     assert rembg.price_per_work_unit_wei == "123"
     assert rembg.metadata["interaction_mode"] == "single-shot"
+    assert rembg.metadata["execution_mode"] == "single-shot"
     assert rembg.metadata["capacity"] == {"available": 2, "total": 4}
     assert rembg.metadata["price_info"] == {
         "price": 123,
@@ -370,6 +504,149 @@ def test_registry_merges_foundation_feeds_and_orchestrator_mode_price(
     assert registry.discovery["source"] == "foundation"
     assert registry.discovery["fallback_used"] is False
     assert "recorded" not in manifest_json.lower()
+
+
+def test_feed_offering_ids_merge_with_orchestrator_docs_and_preserve_zero_price(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import livepeer_roboflow.capabilities.gateway_sdk as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module,
+        "gateway_sdk_configured",
+        lambda *args, **kwargs: True,
+    )
+    app = "vllm/qwen3-coder-30b"
+    offering = "vllm-qwen3-coder-30b-sdk-canary"
+    feeds = FoundationDiscoveryFeeds(
+        capabilities={
+            "capabilities": [app],
+            "entries": [
+                {
+                    "serviceType": "registry",
+                    "capability": app,
+                    "offeringIds": [offering],
+                }
+            ],
+        },
+        raw=(
+            {
+                "address": "https://orch.example:8935",
+                "score": 1,
+                "capabilities": [app],
+            },
+        ),
+        orchestrator_documents=(
+            {
+                "address": "https://orch.example:8935",
+                "runners": [
+                    {
+                        "url": "https://runner.example/qwen",
+                        "app": app,
+                        "mode": "single-shot",
+                        "capacity": {"available": 1},
+                        "price_info": {
+                            "price_per_unit_wei": 0,
+                            "unit": "seconds",
+                        },
+                    }
+                ],
+            },
+        ),
+    )
+
+    registry = registry_from_foundation_discovery_feeds(feeds, environ={})
+    entries = registry.search(capability=app)
+
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.offering == offering
+    assert set(entry.sources) == {"foundation", "orchestrator_discovery"}
+    assert entry.price_per_work_unit_wei == "0"
+    assert entry.work_unit == "seconds"
+    assert entry.transports == ()
+    assert entry.metadata["offering_ids"] == [offering]
+    assert entry.metadata["selected_offering_id"] == offering
+    assert entry.metadata["price"] == {
+        "value": "0",
+        "currency": "wei",
+        "unit": "seconds",
+    }
+
+
+def test_multi_orchestrator_price_metadata_matches_primary_flat_price(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import livepeer_roboflow.capabilities.gateway_sdk as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module,
+        "gateway_sdk_configured",
+        lambda *args, **kwargs: True,
+    )
+    app = "rembg-bg-remove"
+    feeds = FoundationDiscoveryFeeds(
+        capabilities={
+            "capabilities": [app],
+            "entries": [
+                {"serviceType": "registry", "capability": app, "offeringIds": []}
+            ],
+        },
+        raw=(
+            {
+                "address": "https://orch-a.example:8935",
+                "score": 1,
+                "capabilities": [app],
+            },
+        ),
+        orchestrator_documents=(
+            {
+                "address": "https://orch-a.example:8935",
+                "runners": [
+                    {
+                        "url": "https://runner-a.example/rembg",
+                        "app": app,
+                        "mode": "single-shot",
+                        "price_info": {
+                            "price": 100,
+                            "currency": "wei",
+                            "unit": "seconds",
+                        },
+                    }
+                ],
+            },
+            {
+                "address": "https://orch-b.example:8935",
+                "runners": [
+                    {
+                        "url": "https://runner-b.example/rembg",
+                        "app": app,
+                        "mode": "single-shot",
+                        "price_info": {
+                            "price": 200,
+                            "currency": "wei",
+                            "unit": "seconds",
+                        },
+                    }
+                ],
+            },
+        ),
+    )
+
+    entry = registry_from_foundation_discovery_feeds(feeds, environ={}).search(
+        capability=app
+    )[0]
+
+    assert entry.price_per_work_unit_wei == "100"
+    assert entry.metadata["price"] == {
+        "value": "100",
+        "currency": "wei",
+        "unit": "seconds",
+    }
+    assert any(
+        conflict["field"] in {"price_per_work_unit_wei", "metadata.price"}
+        for conflict in entry.conflicts
+    )
 
 
 def _resolve_payload(*, access_path: str = "endpoint") -> Dict[str, Any]:
@@ -633,8 +910,13 @@ def test_cli_capabilities_prefers_foundation_and_keeps_stable_envelope(
     assert output["command"] == "capabilities"
     assert output["manifest"]["discovery"]["source"] == "foundation"
     assert output["manifest"]["discovery"]["fallback_used"] is False
-    assert output["manifest"]["source_counts"]["foundation"] == 3
+    assert output["manifest"]["source_counts"]["foundation"] == 4
     assert output["manifest"]["source_counts"]["orchestrator_discovery"] == 2
+    assert output["manifest"]["discovery"]["reviewed_search"] == {
+        "attempted": True,
+        "available": True,
+        "result_count": 1,
+    }
     assert any(
         item["capability"] == "rembg-bg-remove"
         for item in output["manifest"]["items"]
@@ -705,6 +987,112 @@ def test_cli_search_lists_advertised_apps_without_block_or_profile_as_gaps(
     assert gap["capability"] == "rembg-bg-remove"
     assert set(gap["sources"]) == {"foundation", "orchestrator_discovery"}
     assert gap["price_per_work_unit_wei"] == "123"
+
+
+def test_catalog_access_uses_typed_bindings_and_respects_configuration() -> None:
+    audio = cli._capability_cli_item(
+        CapabilityManifestEntry(
+            capability="audio.transcription",
+            offering="livepeer-realtime-transcription",
+            tasks=("transcribe",),
+            transports=("websocket",),
+            providers=("gateway_sdk",),
+            sources=("local_manifest",),
+            configured=False,
+            provider_availability={"gateway_sdk": False},
+            api_profile_id="livepeer.realtime-transcription.websocket.v1",
+            metadata={
+                "gateway_sdk": {
+                    "expected_execution_mode": "persistent",
+                    "application_contract": {"request_media_type": "application/json"},
+                }
+            },
+        )
+    )
+    image = cli._capability_cli_item(
+        CapabilityManifestEntry(
+            capability="image.analysis",
+            offering="vision-general",
+            tasks=("analyze-image",),
+            providers=("gateway_sdk",),
+            sources=("foundation",),
+            configured=True,
+            provider_availability={"gateway_sdk": True},
+            api_profile_id="livepeer.image-analysis.http-json.v1",
+            metadata={
+                "gateway_sdk": {
+                    "expected_execution_mode": "single_shot",
+                    "application_contract": {"request_media_type": "application/json"},
+                }
+            },
+        )
+    )
+
+    assert audio["catalog_access"]["status"] == "typed_block"
+    assert audio["catalog_access"]["block_type"] == (
+        "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1"
+    )
+    assert audio["catalog_access"]["executable"] is False
+    assert audio["catalog_access"]["reason"] == "provider_not_configured"
+    assert image["catalog_access"]["status"] == "typed_block"
+    assert image["catalog_access"]["block_type"] == (
+        "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+    )
+    assert image["catalog_access"]["executable"] is False
+    assert image["catalog_access"]["reason"] == "gateway_image_payload_unsupported"
+
+
+def test_catalog_access_does_not_override_item_executable_false() -> None:
+    access = cli._catalog_access(
+        {
+            "capability": "text.completion",
+            "tasks": ["text.completion"],
+            "providers": ["gateway_sdk"],
+            "configured": True,
+            "provider_availability": {"gateway_sdk": True},
+            "api_profile_id": "openai.chat-completions@v1",
+            "block_type": "roboflow_livepeer_blocks/livepeer_text_completion@v1",
+            "executable": False,
+            "executable_reason": "live_discovery_required",
+            "sources": ["local_manifest"],
+        }
+    )
+
+    assert access["status"] == "typed_block"
+    assert access["executable"] is False
+    assert access["reason"] == "live_discovery_required"
+
+
+def test_persistent_profiles_are_not_generic_gateway_executable() -> None:
+    item = cli._capability_cli_item(
+        CapabilityManifestEntry(
+            capability="untyped.realtime",
+            offering="untyped-realtime",
+            tasks=("stream-transcribe",),
+            transports=("websocket",),
+            providers=("gateway_sdk",),
+            sources=("foundation",),
+            configured=True,
+            provider_availability={"gateway_sdk": True},
+            api_profile_id="livepeer.realtime.websocket.v1",
+            session_type="streaming",
+            metadata={
+                "gateway_sdk": {
+                    "expected_execution_mode": "persistent",
+                    "application_contract": {"request_media_type": "application/json"},
+                }
+            },
+        )
+    )
+
+    assert item["catalog_access"] == {
+        "status": "interface_profile",
+        "executable": False,
+        "block_type": "",
+        "profile_available": True,
+        "reason": "profile_not_supported_by_generic_gateway_call",
+    }
+    assert item["coverage_status"] == "interface_profile"
 
 
 def test_validate_remains_static_when_foundation_source_is_configured(

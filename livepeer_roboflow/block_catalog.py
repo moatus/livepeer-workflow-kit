@@ -144,6 +144,31 @@ def _is_static_runtime_discriminator(block_type: str) -> bool:
 
 
 @lru_cache(maxsize=1)
+def livepeer_capability_block_index() -> dict[str, dict[str, Any]]:
+    """Return installed typed Livepeer block coverage keyed by capability id."""
+
+    result: dict[str, dict[str, Any]] = {}
+    try:
+        blocks = list_installed_blocks()
+    except (FiniteWorkflowError, ImportError, ModuleNotFoundError):
+        return result
+    for block in blocks:
+        if block.get("origin") != LIVEPEER_ORIGIN:
+            continue
+        livepeer = block.get("livepeer")
+        if not isinstance(livepeer, Mapping):
+            continue
+        capability_id = str(livepeer.get("capability_id") or "").strip()
+        if not capability_id or not livepeer.get("driver_id"):
+            continue
+        result[capability_id] = {
+            "block_type": block["discriminator"],
+            "livepeer": deepcopy(dict(livepeer)),
+        }
+    return result
+
+
+@lru_cache(maxsize=1)
 def livepeer_discriminators() -> frozenset[str]:
     result: set[str] = set()
     try:
@@ -428,5 +453,6 @@ __all__ = [
     "is_livepeer_discriminator",
     "is_livepeer_runtime_discriminator",
     "list_installed_blocks",
+    "livepeer_capability_block_index",
     "livepeer_discriminators",
 ]

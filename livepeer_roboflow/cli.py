@@ -24,7 +24,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import SESSION_RUNTIME_VERSION, __version__
-from .block_catalog import catalog_document, describe_installed_block
+from .block_catalog import (
+    catalog_document,
+    describe_installed_block,
+    livepeer_capability_block_index,
+)
 from .capabilities import (
     ENDPOINT_PROVIDER,
     FOUNDATION_DISCOVERY_URL_ENV,
@@ -1904,15 +1908,56 @@ def _capability_registry(args: argparse.Namespace) -> Any:
     foundation_failure: Optional[FoundationDiscoveryError] = None
     if client is not None:
         try:
-            if (
-                not getattr(args, "resolve_access", False)
-                and hasattr(client, "discovery_feeds")
-            ):
+            if not getattr(args, "resolve_access", False):
                 feeds = client.discovery_feeds(
                     capability=getattr(args, "capability", None),
                     offering=getattr(args, "offering", None),
                 )
                 foundation = registry_from_foundation_discovery_feeds(feeds)
+                reviewed_failure: Optional[FoundationDiscoveryError] = None
+                try:
+                    reviewed_response = client.search(
+                        task=getattr(args, "task", None),
+                        features=(
+                            (getattr(args, "feature"),)
+                            if getattr(args, "feature", None)
+                            else ()
+                        ),
+                        transport=getattr(args, "transport", None),
+                        access_path=getattr(args, "provider", None),
+                        capability=getattr(args, "capability", None),
+                        offering=getattr(args, "offering", None),
+                    )
+                    reviewed = registry_from_foundation(
+                        reviewed_response,
+                        base_url=client.base_url,
+                    )
+                    foundation = CapabilityRegistry(
+                        (*foundation.entries, *reviewed.entries),
+                        discovery={
+                            **dict(foundation.discovery),
+                            "reviewed_search": {
+                                "attempted": True,
+                                "available": True,
+                                "result_count": len(reviewed.entries),
+                            },
+                        },
+                    )
+                except FoundationDiscoveryError as exc:
+                    reviewed_failure = exc
+                if reviewed_failure is not None:
+                    foundation = CapabilityRegistry(
+                        foundation.entries,
+                        discovery={
+                            **dict(foundation.discovery),
+                            "reviewed_search": {
+                                "attempted": True,
+                                "available": False,
+                                "fallback_used": True,
+                                "fallback_reason": reviewed_failure.reason,
+                            },
+                        },
+                    )
             else:
                 response = client.search(
                     task=getattr(args, "task", None),
@@ -2205,21 +2250,25 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
     ).strip()
     api_profile_id = str(item.get("api_profile_id") or "").strip()
     sources = {str(source) for source in item.get("sources", [])}
-    if block_type:
+    typed = _typed_block_coverage(item, block_type=block_type)
+    if typed is not None:
+        executable, reason = _typed_block_executability(item, typed)
         return {
             "status": "typed_block",
-            "executable": True,
-            "block_type": block_type,
+            "executable": executable,
+            "block_type": typed["block_type"],
             "profile_available": bool(api_profile_id),
-            "reason": "installed_typed_block",
+            "reason": reason,
+            "driver_id": typed["driver_id"],
         }
     if api_profile_id:
+        executable, block_type, reason = _generic_gateway_access(item)
         return {
             "status": "interface_profile",
-            "executable": bool(item.get("configured")),
-            "block_type": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+            "executable": executable,
+            "block_type": block_type,
             "profile_available": True,
-            "reason": "interface_profile_available_for_generic_gateway_call",
+            "reason": reason,
         }
     if sources.intersection({"foundation", "orchestrator_discovery"}):
         return {
@@ -2236,6 +2285,150 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
         "profile_available": False,
         "reason": "provider_catalog_entry_without_profile",
     }
+
+
+def _typed_block_coverage(
+    item: Mapping[str, Any],
+    *,
+    block_type: str,
+) -> Optional[Dict[str, Any]]:
+    index = livepeer_capability_block_index()
+    capability = str(item.get("capability") or "").strip()
+    candidates = [capability]
+    candidates.extend(str(task or "").strip() for task in item.get("tasks", []))
+    for candidate in candidates:
+        typed = index.get(candidate)
+        if typed is not None:
+            livepeer = typed.get("livepeer")
+            livepeer = livepeer if isinstance(livepeer, Mapping) else {}
+            return {
+                "block_type": str(typed.get("block_type") or block_type),
+                "driver_id": str(livepeer.get("driver_id") or ""),
+                "providers": tuple(str(item) for item in livepeer.get("providers", [])),
+                "executability": (
+                    livepeer.get("executability")
+                    if isinstance(livepeer.get("executability"), Mapping)
+                    else {}
+                ),
+            }
+    if not block_type:
+        return None
+    return {
+        "block_type": block_type,
+        "driver_id": "",
+        "providers": tuple(str(provider) for provider in item.get("providers", [])),
+        "executability": {},
+    }
+
+
+def _typed_block_executability(
+    item: Mapping[str, Any],
+    typed: Mapping[str, Any],
+) -> tuple[bool, str]:
+    item_executable = item.get("executable")
+    if item_executable is False:
+        return False, str(item.get("executable_reason") or "catalog_route_not_executable")
+    provider_availability = item.get("provider_availability")
+    provider_availability = (
+        provider_availability if isinstance(provider_availability, Mapping) else {}
+    )
+    item_providers = tuple(str(provider) for provider in item.get("providers", []))
+    typed_providers = tuple(str(provider) for provider in typed.get("providers", ()))
+    candidates = tuple(provider for provider in typed_providers if provider in item_providers)
+    if not candidates:
+        candidates = typed_providers or item_providers
+    executability = typed.get("executability")
+    executability = executability if isinstance(executability, Mapping) else {}
+    provider_supported = False
+    unsupported_reason = "no_provider_binding_for_catalog_entry"
+    for provider in candidates:
+        status = executability.get(provider)
+        status = status if isinstance(status, Mapping) else {}
+        if status.get("executable") is True:
+            provider_supported = True
+            break
+        if status.get("reason"):
+            unsupported_reason = str(status["reason"])
+    if not provider_supported and executability:
+        return False, unsupported_reason
+    if not bool(item.get("configured")):
+        return False, "provider_not_configured"
+    if provider_availability and not any(
+        bool(provider_availability.get(provider)) for provider in candidates
+    ):
+        return False, "provider_not_configured"
+    return True, "installed_typed_block"
+
+
+def _generic_gateway_access(item: Mapping[str, Any]) -> tuple[bool, str, str]:
+    if not _generic_gateway_profile_supported(item):
+        return False, "", "profile_not_supported_by_generic_gateway_call"
+    provider_availability = item.get("provider_availability")
+    provider_availability = (
+        provider_availability if isinstance(provider_availability, Mapping) else {}
+    )
+    if GATEWAY_SDK_PROVIDER not in {str(provider) for provider in item.get("providers", [])}:
+        return False, "", "gateway_sdk_access_not_advertised"
+    if not bool(item.get("configured")) or not bool(
+        provider_availability.get(GATEWAY_SDK_PROVIDER)
+    ):
+        return (
+            False,
+            "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+            "gateway_sdk_not_configured",
+        )
+    return (
+        True,
+        "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+        "interface_profile_available_for_generic_gateway_call",
+    )
+
+
+def _generic_gateway_profile_supported(item: Mapping[str, Any]) -> bool:
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    gateway = metadata.get("gateway_sdk")
+    gateway = gateway if isinstance(gateway, Mapping) else {}
+    capability_meta = metadata.get("capability")
+    capability_meta = capability_meta if isinstance(capability_meta, Mapping) else {}
+    operation = metadata.get("operation")
+    operation = operation if isinstance(operation, Mapping) else {}
+    contract = gateway.get("application_contract")
+    contract = contract if isinstance(contract, Mapping) else {}
+
+    mode_values = {
+        str(item.get("expected_execution_mode") or ""),
+        str(gateway.get("expected_execution_mode") or ""),
+        str(capability_meta.get("execution_mode") or ""),
+        str(metadata.get("interaction_mode") or ""),
+        str(item.get("session_type") or ""),
+    }
+    mode_tokens = {
+        value.strip().lower().replace("_", "-")
+        for value in mode_values
+        if value.strip()
+    }
+    if mode_tokens.intersection({"persistent", "streaming", "websocket"}):
+        return False
+    transports = {
+        str(transport).strip().lower()
+        for transport in item.get("transports", [])
+        if str(transport).strip()
+    }
+    if transports.intersection({"websocket", "sse", "trickle"}):
+        return False
+    content_types = {
+        str(operation.get("contentType") or operation.get("content_type") or ""),
+        str(contract.get("request_media_type") or ""),
+        str(item.get("content_type") or ""),
+    }
+    content_types = {value.lower() for value in content_types if value.strip()}
+    if content_types and not any("json" in value for value in content_types):
+        return False
+    return bool(
+        mode_tokens.intersection({"single-shot", "single-shot-json", "single-shot@v1"})
+        or transports.intersection({"http-json", "gateway-sdk-json"})
+    )
 
 
 def _public_capability_item(item: Mapping[str, Any]) -> Dict[str, Any]:
