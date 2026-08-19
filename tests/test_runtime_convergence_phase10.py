@@ -547,9 +547,7 @@ def test_gateway_text_runtime_routes_by_app_but_sends_served_model(
 
     assert result["status"] == "completed"
     assert sdk.selector_calls[0]["app"] == "vllm/qwen3-coder-30b"
-    assert sdk.call_runner_calls[0]["payload"]["model"] == (
-        "Qwen/Qwen3-Coder-30B-A3B-Instruct"
-    )
+    assert sdk.call_runner_calls[0]["payload"]["model"] == "qwen3-coder-30b"
     assert result["provider_metadata"]["cost"]["native"]["authorized_wei"] == "1"
 
 

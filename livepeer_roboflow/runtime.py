@@ -238,7 +238,7 @@ class OpenAITextCompletionDriver:
     ) -> Mapping[str, Any]:
         payload = prepared.inputs.application_payload(
             application=application.application,
-            model=getattr(application, "request_model", application.application),
+            model=application.request_model,
         )
         raw = await application.complete_chat(
             payload,
@@ -528,6 +528,7 @@ async def _close_retained_gateway_sessions(
 
 class _UnconfiguredEndpointTextClient:
     application = "endpoint/openai-compatible"
+    request_model = application
 
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float

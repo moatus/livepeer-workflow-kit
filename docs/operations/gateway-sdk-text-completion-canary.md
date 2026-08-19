@@ -40,7 +40,7 @@ The SDK sends one `POST` to the discovered candidate URL with:
 
 ```json
 {
-  "model": "vllm/qwen3-coder-30b",
+  "model": "qwen3-coder-30b",
   "messages": [{"role": "user", "content": "..."}],
   "max_tokens": 1,
   "temperature": 0,

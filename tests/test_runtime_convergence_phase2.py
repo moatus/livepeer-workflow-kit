@@ -47,6 +47,7 @@ def _chat_completion(payload: Mapping[str, Any], text: str) -> dict[str, Any]:
 
 class EchoTextClient:
     application = "test/openai-compatible"
+    request_model = application
 
     def __init__(self, *_args: Any, **_kwargs: Any) -> None:
         self.calls: list[Mapping[str, Any]] = []
@@ -250,6 +251,7 @@ def test_run_limits_authorization_is_concurrency_safe() -> None:
 
 class AuthorizingClient:
     application = "test/openai-compatible"
+    request_model = application
 
     def __init__(self, limits: RunLimits, amount: int) -> None:
         self.limits = limits
@@ -278,6 +280,7 @@ class AuthorizingClient:
 
 class PlainClient:
     application = "test/openai-compatible"
+    request_model = application
 
     def __init__(self, *, malformed: bool = False, delay_seconds: float = 0.0) -> None:
         self.malformed = malformed

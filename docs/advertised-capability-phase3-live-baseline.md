@@ -145,6 +145,13 @@ Research failed records:
   verification was recorded. No provider metadata envelope was emitted on the
   failed workflow; the call failed before payment authorization, so
   `authorized_wei=0`, `paid_wei=0`, and `usd=unknown`.
+- vLLM model-binding amendment probes: local LOC catalog evidence distinguishes
+  the OpenAI request model `qwen3-coder-30b` from backend_model
+  `Qwen/Qwen3-Coder-30B-A3B-Instruct`. A capped branch-SDK attempt using the
+  backend_model string failed closed with `native_budget_exceeded` before a
+  successful response. A separate installed-SDK capped retry failed before
+  provider work with `sdk_spend_controls_unavailable`, `authorized_wei=0`,
+  `paid_wei=0`, and `usd=unknown`. The profile remains unverified.
 
 ## Budget Accounting
 

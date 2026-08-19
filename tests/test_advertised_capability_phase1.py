@@ -417,7 +417,7 @@ def test_generic_gateway_call_request_path_targets_sdk_runner_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request_payload = {
-        "model": "vllm/qwen3-coder-30b",
+        "model": "qwen3-coder-30b",
         "messages": [{"role": "user", "content": "Return ok"}],
         "max_tokens": 2,
     }

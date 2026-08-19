@@ -46,7 +46,7 @@
       "request_profile": "openai.chat-completions@v1",
       "response_profile": "openai.chat-completion@v1",
       "model_binding": "served_model",
-      "served_model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+      "served_model": "qwen3-coder-30b",
       "streaming": false
     }
   },
@@ -60,7 +60,8 @@
   "provenance": {
     "application_identity": "M0 historical canary and read-only SDK discovery evidence",
     "request_contract": "in-kit reviewed request schema bound to the M0 canary producer; request_path remains /v1/chat/completions",
-    "served_model_identity": "local LOC catalog evidence records backend_model Qwen/Qwen3-Coder-30B-A3B-Instruct separately from the Livepeer app id; the public Hugging Face model page confirms the model repository exists",
+    "served_model_identity": "local LOC catalog evidence records served_model_name/openai.model as qwen3-coder-30b, separate from backend_model Qwen/Qwen3-Coder-30B-A3B-Instruct and the Livepeer app id",
+    "backend_model_provenance": "local LOC catalog backend_model and the public Hugging Face model page identify the backend/model family only; they are not the OpenAI request model",
     "model_name_guessing": false,
     "live_refresh_required_before_execution": true,
     "live_gateway_verification": "unverified; no successful capped Gateway response has been observed for this served-model binding"

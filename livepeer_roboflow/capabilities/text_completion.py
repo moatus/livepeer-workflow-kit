@@ -86,6 +86,10 @@ _CONTRACT_FIELDS = {
     "streaming",
     "task",
 }
+_CONTRACT_CONFLICT_FIELDS = {
+    "metadata.gateway_sdk.application_contract.model_binding",
+    "metadata.gateway_sdk.application_contract.served_model",
+}
 _CONTROL_KEYS = {
     "budgetpreflight",
     "cleanup",
@@ -293,6 +297,13 @@ class TextCompletionApplicationContract:
 
     @classmethod
     def from_entry(cls, entry: Any) -> "TextCompletionApplicationContract":
+        for conflict in getattr(entry, "conflicts", ()) or ():
+            field = str(conflict.get("field") or "")
+            if field in _CONTRACT_CONFLICT_FIELDS:
+                raise TextCompletionProfileError(
+                    "sdk_application_contract_mismatch",
+                    "duplicated SDK text-completion contract declarations diverge",
+                )
         metadata = getattr(entry, "metadata", {})
         gateway = metadata.get("gateway_sdk") if isinstance(metadata, Mapping) else None
         contract = (
@@ -334,8 +345,13 @@ class TextCompletionApplicationContract:
                     "sdk_application_contract_incompatible",
                     f"SDK application contract field {key} is incompatible",
                 )
-        model_binding = contract.get("model_binding", "application")
+        model_binding = contract.get("model_binding")
         if model_binding == "application":
+            if str(contract.get("served_model") or "").strip():
+                raise TextCompletionProfileError(
+                    "sdk_application_contract_incompatible",
+                    "SDK application contract field served_model is incompatible with application model_binding",
+                )
             served_model = ""
         elif model_binding == "served_model":
             served_model = str(contract.get("served_model") or "").strip()

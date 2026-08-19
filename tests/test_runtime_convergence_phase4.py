@@ -69,6 +69,7 @@ class ParityTextClient:
         self._limits = limits
         self._provider_kind = provider_kind
         self.application = f"test/{provider_kind}-openai-compatible"
+        self.request_model = self.application
 
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float
@@ -582,6 +583,7 @@ def test_phase4_route_and_gateway_fail_closed_debt_is_recorded() -> None:
 
 class MissingCredentialTextClient:
     application = "test/openai-compatible"
+    request_model = application
 
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float
@@ -595,6 +597,7 @@ class MissingCredentialTextClient:
 
 class MalformedTextClient:
     application = "test/openai-compatible"
+    request_model = application
 
     async def complete_chat(
         self, payload: Mapping[str, Any], *, timeout_seconds: float

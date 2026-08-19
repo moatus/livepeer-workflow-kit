@@ -57,6 +57,7 @@ STOCK_EXPRESSION = "roboflow_core/expression@v1"
 
 class _Phase8TextClient:
     application = "test/phase8-openai-compatible"
+    request_model = application
 
     def __init__(self) -> None:
         self.calls: list[Mapping[str, Any]] = []

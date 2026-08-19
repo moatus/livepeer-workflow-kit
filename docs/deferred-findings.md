@@ -35,13 +35,16 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   was marked verified; keep the real priced single-shot evidence deferred
   until an advertised app/profile pair returns a successful capped response.
 - [Advertised capability vLLM model-binding amendment, 2026-08-19] Deferred
-  live criterion — local LOC catalog evidence and the public Hugging Face
-  model page now bind the OpenAI request `model` field to
-  `Qwen/Qwen3-Coder-30B-A3B-Instruct` while Gateway routing still uses
-  `vllm/qwen3-coder-30b` / `vllm-qwen3-coder-30b-sdk-canary`. The one capped
-  attempt with this served model failed closed with `native_budget_exceeded`
-  before a successful response; an installed-SDK capped probe in this
-  amendment also failed before provider work with
+  live criterion — local LOC catalog evidence distinguishes the OpenAI request
+  `model` field (`served_model_name` / `openai.model`:
+  `qwen3-coder-30b`) from the backend/model-family id
+  `Qwen/Qwen3-Coder-30B-A3B-Instruct`; Gateway routing still uses
+  `vllm/qwen3-coder-30b` / `vllm-qwen3-coder-30b-sdk-canary`. The capped
+  branch-SDK request-path attempt with the app id as model reached the runner
+  and failed with `provider_transport_failed` / HTTP 404 model rejection. A
+  later capped branch-SDK attempt with the backend_model string failed closed
+  with `native_budget_exceeded` before a successful response. An installed-SDK
+  capped retry with the backend_model string failed before provider work with
   `sdk_spend_controls_unavailable`, authorized_wei=0, paid_wei=0, and
   usd=unknown. The interface profile remains `unverified`.
 - [Runtime convergence Phase 12 conditional review, 2026-08-19] Record —

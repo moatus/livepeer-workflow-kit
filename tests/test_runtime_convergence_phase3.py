@@ -51,6 +51,7 @@ def _chat_completion(payload: Mapping[str, Any], text: str) -> dict[str, Any]:
 
 class AuthorizingTextClient:
     application = "test/openai-compatible"
+    request_model = application
 
     def __init__(self, limits: RunLimits) -> None:
         self.limits = limits
