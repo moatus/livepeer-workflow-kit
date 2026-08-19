@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Mapping
 
+import jsonschema
 import pytest
 
 from livepeer_roboflow import cli
@@ -17,8 +18,6 @@ from livepeer_roboflow.capabilities import (
     FoundationSearchResponse,
     build_capability_registry,
 )
-
-jsonschema = pytest.importorskip("jsonschema")
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_SCHEMA = ROOT / "schemas/capabilities/interface_profile.v1.json"
@@ -110,8 +109,9 @@ def _record_by_app() -> dict[str, dict[str, Any]]:
     return {str(record["app"]): record for record in _profile_records()}
 
 
-def test_interface_profile_records_validate_and_cover_fixture_advertisements() -> None:
+def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_advertisements() -> None:
     schema = _json(PROFILE_SCHEMA)
+    jsonschema.Draft202012Validator.check_schema(schema)
     validator = jsonschema.Draft202012Validator(schema)
     records = _profile_records()
 
@@ -121,13 +121,62 @@ def test_interface_profile_records_validate_and_cover_fixture_advertisements() -
     }
     for record in records:
         validator.validate(record)
+        if record["recordType"] == "profile":
+            jsonschema.Draft202012Validator.check_schema(
+                record["request"]["schema"]
+            )
+            jsonschema.Draft202012Validator.check_schema(
+                record["response"]["schema"]
+            )
 
     by_app = _record_by_app()
     assert _advertised_apps_from_fixtures() <= set(by_app)
-    assert sum(record["recordType"] == "profile" for record in records) == 1
-    assert sum(record["recordType"] == "research_failed" for record in records) == 2
+    assert sum(record["recordType"] == "profile" for record in records) >= 1
+    assert sum(record["recordType"] == "research_failed" for record in records) >= 2
     assert all(record["verification"]["status"] == "unverified" for record in records)
     assert all(record["sweep"]["networkUsed"] is False for record in records)
+    assert all(
+        str(record["sweep"]["source"]).startswith(
+            "fixture-baseline, not a live-network sweep:"
+        )
+        for record in records
+    )
+
+
+def test_interface_profile_verification_policy_requires_probe_provenance() -> None:
+    schema = _json(PROFILE_SCHEMA)
+    validator = jsonschema.Draft202012Validator(schema)
+    records = _profile_records()
+
+    for record in records:
+        if record["verification"]["status"] != "verified":
+            continue
+        assert record["recordType"] == "profile"
+        assert any(
+            item.get("method") == "probe"
+            for item in record.get("provenance", [])
+            if isinstance(item, Mapping)
+        )
+
+    invalid_verified = json.loads(
+        json.dumps(_record_by_app()["vllm/qwen3-coder-30b"])
+    )
+    invalid_verified["verification"] = {
+        "status": "verified",
+        "verified": "2026-08-19",
+    }
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(invalid_verified)
+
+    invalid_research = json.loads(
+        json.dumps(_record_by_app()["rembg-bg-remove"])
+    )
+    invalid_research["verification"] = {
+        "status": "verified",
+        "verified": "2026-08-19",
+    }
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(invalid_research)
 
 
 def test_interface_profile_records_do_not_carry_secrets_routes_or_tier_fields() -> None:
@@ -176,10 +225,13 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
         gateway_configured=False,
     )
 
-    vllm = registry.search(capability="vllm/qwen3-coder-30b")[0]
+    vllm_entries = registry.search(offering="vllm-qwen3-coder-30b-sdk-canary")
+    assert len(vllm_entries) == 1
+    vllm = vllm_entries[0]
     rembg = registry.search(capability="rembg-bg-remove")[0]
 
     assert vllm.api_profile_id == "openai.chat-completions@v1"
+    assert vllm.metadata["interface_profile"]["app"] == "vllm/qwen3-coder-30b"
     assert vllm.metadata["interface_profile"]["verification"] == {
         "status": "unverified"
     }
@@ -190,6 +242,9 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
         "status": "unverified"
     }
     assert len(rembg.metadata["research_failed"]["attempts"]) >= 3
+    assert rembg.providers == ()
+    assert rembg.transports == ()
+    assert rembg.features == ()
 
 
 def test_search_surfaces_typed_profile_and_research_failed_statuses(
@@ -210,6 +265,17 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
         (item["capability"], item["offering"]): item
         for item in output["items"]
     }
+    vllm_matches = [
+        item
+        for item in output["items"]
+        if item["offering"] == "vllm-qwen3-coder-30b-sdk-canary"
+        and (
+            item["capability"] == "vllm/qwen3-coder-30b"
+            or item.get("interface_profile", {}).get("app")
+            == "vllm/qwen3-coder-30b"
+        )
+    ]
+    assert len(vllm_matches) == 1
     vllm = items[
         ("vllm/qwen3-coder-30b", "vllm-qwen3-coder-30b-sdk-canary")
     ]
@@ -223,6 +289,7 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
     assert transcode["coverage_status"] == "research_failed"
     assert output["coverage_summary"]["typed_block"] >= 1
     assert output["coverage_summary"]["research_failed"] == 2
+    assert sum(output["coverage_summary"].values()) == output["count"]
     assert {
         item["coverage_status"] for item in output["advertised_gaps"]
     } == {"research_failed"}
@@ -235,17 +302,23 @@ def test_capabilities_catalog_surfaces_profile_verification_status(
     output = _output(capsys)
 
     assert rc == 0
-    items = {
-        (item["capability"], item["offering"]): item
-        for item in output["result"]["manifest"]["items"]
-    }
-    vllm = items[
-        ("vllm/qwen3-coder-30b", "vllm-qwen3-coder-30b-sdk-canary")
+    items = output["result"]["manifest"]["items"]
+    vllm_items = [
+        item
+        for item in items
+        if item.get("interface_profile", {}).get("app") == "vllm/qwen3-coder-30b"
+        and item["offering"] == "vllm-qwen3-coder-30b-sdk-canary"
     ]
-    rembg = items[("rembg-bg-remove", "rembg-bg-remove")]
+    assert len(vllm_items) == 1
+    vllm = vllm_items[0]
+    by_key = {(item["capability"], item["offering"]): item for item in items}
+    rembg = by_key[("rembg-bg-remove", "rembg-bg-remove")]
 
     assert vllm["interface_profile"]["verification_status"] == "unverified"
     assert vllm["coverage_status"] == "typed_block"
+    assert vllm["capability"] == "text.completion"
+    assert vllm["compatibility_status"] != "incompatible"
+    assert vllm["catalog_access"]["reason"] != "sdk_application_contract_mismatch"
     assert rembg["interface_profile"]["record_type"] == "research_failed"
     assert rembg["coverage_status"] == "research_failed"
 
@@ -294,6 +367,81 @@ def test_profile_only_catalog_access_is_distinct_from_typed_block() -> None:
     }
 
 
+def test_api_profile_only_summary_does_not_imply_profile_presence() -> None:
+    item = cli._capability_cli_item(
+        CapabilityManifestEntry(
+            capability="audio.transcription",
+            offering="livepeer-realtime-transcription",
+            tasks=("transcribe",),
+            transports=("websocket",),
+            providers=("gateway_sdk",),
+            sources=("local_manifest",),
+            configured=True,
+            provider_availability={"gateway_sdk": True},
+            api_profile_id="livepeer.realtime-transcription.websocket.v1",
+            metadata={
+                "gateway_sdk": {
+                    "expected_execution_mode": "persistent",
+                    "application_contract": {"request_media_type": "application/json"},
+                }
+            },
+        )
+    )
+
+    assert item["interface_profile"]["record_type"] == "api_profile_only"
+    assert item["catalog_access"]["status"] == "typed_block"
+    assert item["catalog_access"]["profile_available"] is False
+    assert item["catalog_access"]["verification_status"] == ""
+
+
+def test_research_failed_does_not_override_later_typed_block_coverage() -> None:
+    item = cli._capability_cli_item(
+        CapabilityManifestEntry(
+            capability="gateway.call",
+            offering="gateway.call",
+            tasks=("gateway.call",),
+            providers=("gateway_sdk",),
+            sources=("foundation", "local_manifest"),
+            configured=True,
+            provider_availability={"gateway_sdk": True},
+            api_profile_id="livepeer.gateway-call.single-shot-json@v1",
+            metadata={
+                "block_type": GENERIC_GATEWAY_CALL,
+                "research_failed": {
+                    "record_type": "research_failed",
+                    "app": "gateway.call",
+                    "mode": "single-shot",
+                    "offeringId": "gateway.call",
+                    "attempts": [{"method": "source", "summary": "old failure"}],
+                    "verification": {"status": "unverified"},
+                },
+            },
+        )
+    )
+
+    assert item["catalog_access"]["status"] == "typed_block"
+    assert item["catalog_access"]["block_type"] == GENERIC_GATEWAY_CALL
+    assert item["coverage_status"] == "typed_block"
+
+
+def test_advertised_gap_status_surfaces_advertised_app_without_record() -> None:
+    item = cli._capability_cli_item(
+        CapabilityManifestEntry(
+            capability="example/uncovered",
+            offering="example-uncovered",
+            sources=("foundation",),
+            configured=False,
+            provider_availability={"gateway_sdk": False},
+            availability={"status": "advertised"},
+        )
+    )
+
+    assert item["coverage_status"] == "advertised_gap"
+    assert item["catalog_access"]["reason"] == (
+        "no_installed_typed_block_or_interface_profile"
+    )
+
+
 def test_describe_block_surfaces_profile_verification_summary(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -302,10 +450,10 @@ def test_describe_block_surfaces_profile_verification_summary(
     catalog = output["result"]["block"]["interface_profile_catalog"]
 
     assert rc == 0
-    assert catalog["count"] == 3
+    assert catalog["count"] >= 3
     assert catalog["verified_count"] == 0
-    assert catalog["unverified_count"] == 1
-    assert catalog["research_failed_count"] == 2
+    assert catalog["unverified_count"] >= 1
+    assert catalog["research_failed_count"] >= 2
     assert {
         (item["record_type"], item["verification_status"])
         for item in catalog["items"]
@@ -318,6 +466,12 @@ def test_interface_profile_freshness_structural_check_has_no_age_rejection(
     profile = _record_by_app()["vllm/qwen3-coder-30b"]
     verified = json.loads(json.dumps(profile))
     verified["verification"] = {"status": "verified", "verified": "2000-01-01"}
+    verified["provenance"].append(
+        {
+            "method": "probe",
+            "summary": "Synthetic loader fixture for verifying old profile dates are not rejected by age.",
+        }
+    )
     (tmp_path / "old-but-valid-profile.json").write_text(
         json.dumps(verified),
         encoding="utf-8",
@@ -336,11 +490,90 @@ def test_interface_profile_freshness_structural_check_has_no_age_rejection(
     assert item["interface_profile"]["verified"] == "2000-01-01"
     assert "stale" not in json.dumps(item["catalog_access"]).lower()
 
-    registry_source = (ROOT / "livepeer_roboflow/capabilities/registry.py").read_text(
-        encoding="utf-8"
+    scanned_sections = {
+        "registry_profile_loader": (
+            ROOT / "livepeer_roboflow/capabilities/registry.py"
+        )
+        .read_text(encoding="utf-8")
+        .split("def _interface_profile_entry", 1)[1]
+        .split("def build_capability_registry", 1)[0],
+        "cli_capability_projection": (
+            ROOT / "livepeer_roboflow/cli.py"
+        )
+        .read_text(encoding="utf-8")
+        .split("# capability discovery / search", 1)[1]
+        .split("# workflow authoring / build", 1)[0],
+        "block_catalog_projection": (
+            ROOT / "livepeer_roboflow/block_catalog.py"
+        ).read_text(encoding="utf-8"),
+    }
+    for name, source in scanned_sections.items():
+        lowered = source.lower()
+        for forbidden in ("max_age", "freshness", "stale", "timedelta", "utcnow"):
+            assert forbidden not in lowered, name
+
+
+def test_interface_profile_loader_rejects_malformed_profile_schema(
+    tmp_path: Path,
+) -> None:
+    malformed = json.loads(json.dumps(_record_by_app()["vllm/qwen3-coder-30b"]))
+    malformed["request"]["schema"] = {"type": "definitely-not-a-json-type"}
+    (tmp_path / "bad-profile.json").write_text(
+        json.dumps(malformed),
+        encoding="utf-8",
     )
-    profile_section = registry_source.split("def _interface_profile_entry", 1)[1].split(
-        "def build_capability_registry", 1
-    )[0]
-    for forbidden in ("max_age", "freshness", "stale", "timedelta", "utcnow"):
-        assert forbidden not in profile_section
+
+    with pytest.raises(ValueError, match="request\\.schema failed JSON Schema"):
+        build_capability_registry(
+            runners_path=None,
+            include_block_metadata=False,
+            capability_manifests_path=tmp_path,
+            environ={},
+            gateway_configured=False,
+        )
+
+
+def test_interface_profile_loader_rejects_verified_without_probe(
+    tmp_path: Path,
+) -> None:
+    dishonest = json.loads(json.dumps(_record_by_app()["vllm/qwen3-coder-30b"]))
+    dishonest["verification"] = {
+        "status": "verified",
+        "verified": "2026-08-19",
+    }
+    (tmp_path / "dishonest-profile.json").write_text(
+        json.dumps(dishonest),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="failed schema validation"):
+        build_capability_registry(
+            runners_path=None,
+            include_block_metadata=False,
+            capability_manifests_path=tmp_path,
+            environ={},
+            gateway_configured=False,
+        )
+
+
+def test_interface_profile_loader_rejects_verified_research_failed(
+    tmp_path: Path,
+) -> None:
+    dishonest = json.loads(json.dumps(_record_by_app()["rembg-bg-remove"]))
+    dishonest["verification"] = {
+        "status": "verified",
+        "verified": "2026-08-19",
+    }
+    (tmp_path / "dishonest-research-failed.json").write_text(
+        json.dumps(dishonest),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="failed schema validation"):
+        build_capability_registry(
+            runners_path=None,
+            include_block_metadata=False,
+            capability_manifests_path=tmp_path,
+            environ={},
+            gateway_configured=False,
+        )

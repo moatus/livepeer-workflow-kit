@@ -144,6 +144,34 @@
     "profileRecord": {
       "type": "object",
       "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verification": {
+                "properties": {
+                  "status": {"const": "verified"}
+                },
+                "required": ["status"]
+              }
+            },
+            "required": ["verification"]
+          },
+          "then": {
+            "properties": {
+              "provenance": {
+                "contains": {
+                  "type": "object",
+                  "properties": {
+                    "method": {"const": "probe"}
+                  },
+                  "required": ["method"]
+                }
+              }
+            }
+          }
+        }
+      ],
       "required": [
         "schemaVersion",
         "recordType",
@@ -209,7 +237,14 @@
           "items": {"$ref": "#/$defs/attempt"}
         },
         "provenance": {"$ref": "#/$defs/provenance"},
-        "verification": {"$ref": "#/$defs/verification"},
+        "verification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": {"const": "unverified"}
+          }
+        },
         "sweep": {"$ref": "#/$defs/sweep"}
       }
     }

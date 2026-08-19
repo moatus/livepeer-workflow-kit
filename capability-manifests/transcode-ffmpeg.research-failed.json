@@ -25,6 +25,11 @@
       "summary": "The local reviewed transcode guide describes a different persistent gateway-ingest profile, not this advertised single-shot app."
     },
     {
+      "method": "source",
+      "sourcePath": "../discovery-service/README.md; ../discovery-service/openapi/openapi.yaml",
+      "summary": "Local source reading found transcode/ffmpeg as a materialized live-runner app id for raw discovery, but not a single-shot request or response interface contract."
+    },
+    {
       "method": "probe",
       "summary": "A live profile probe was not run because no spend budget was approved for this sweep."
     }
@@ -39,7 +44,7 @@
   "verification": {"status": "unverified"},
   "sweep": {
     "date": "2026-08-19",
-    "source": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
+    "source": "fixture-baseline, not a live-network sweep: tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
     "networkUsed": false
   }
 }

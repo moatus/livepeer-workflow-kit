@@ -2297,12 +2297,12 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
     api_profile_id = str(item.get("api_profile_id") or "").strip()
     if api_profile_id:
         return {
-            "record_type": "profile",
+            "record_type": "api_profile_only",
             "app": str(item.get("capability") or ""),
             "mode": _profile_mode_from_item(item),
             "apiProfileId": api_profile_id,
             "offeringId": str(item.get("offering") or ""),
-            "verification_status": "unverified",
+            "verification_status": "",
             "request_content_type": _item_request_content_type(item),
             "response_content_type": "",
             "manifest": "",
@@ -2364,19 +2364,10 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
     api_profile_id = str(item.get("api_profile_id") or "").strip()
     sources = {str(source) for source in item.get("sources", [])}
     profile = _interface_profile_summary(item)
+    profile_record_type = str(profile.get("record_type") or "") if profile else ""
     verification_status = str(
-        profile.get("verification_status") if profile else "unverified"
+        profile.get("verification_status") if profile_record_type == "profile" else ""
     )
-    if profile and profile.get("record_type") == "research_failed":
-        return {
-            "status": "research_failed",
-            "executable": False,
-            "block_type": "",
-            "profile_available": False,
-            "verification_status": verification_status,
-            "reason": "interface_profile_research_failed",
-            "attempts": int(profile.get("attempts_count") or 0),
-        }
     typed = _typed_block_coverage(item, block_type=block_type)
     if typed is not None:
         executable, reason = _typed_block_executability(item, typed)
@@ -2384,12 +2375,23 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
             "status": "typed_block",
             "executable": executable,
             "block_type": typed["block_type"],
-            "profile_available": bool(api_profile_id),
-            "verification_status": verification_status if api_profile_id else "",
+            "profile_available": profile_record_type == "profile",
+            "verification_status": verification_status,
             "reason": reason,
             "driver_id": typed["driver_id"],
         }
-    if api_profile_id:
+    if profile and profile_record_type == "research_failed":
+        failure_verification = str(profile.get("verification_status") or "unverified")
+        return {
+            "status": "research_failed",
+            "executable": False,
+            "block_type": "",
+            "profile_available": False,
+            "verification_status": failure_verification,
+            "reason": "interface_profile_research_failed",
+            "attempts": int(profile.get("attempts_count") or 0),
+        }
+    if profile_record_type == "profile":
         executable, block_type, reason = _generic_gateway_access(item)
         return {
             "status": "profile_only",
@@ -2398,6 +2400,16 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
             "profile_available": True,
             "verification_status": verification_status,
             "reason": reason,
+        }
+    if api_profile_id:
+        return {
+            "status": "api_profile_only",
+            "executable": False,
+            "block_type": "",
+            "profile_available": False,
+            "verification_status": "",
+            "reason": "api_profile_record_not_packaged",
+            "api_profile_id": api_profile_id,
         }
     if sources.intersection({"foundation", "orchestrator_discovery"}):
         return {

@@ -1092,14 +1092,15 @@ def test_persistent_profiles_are_not_generic_gateway_executable() -> None:
     )
 
     assert item["catalog_access"] == {
-        "status": "profile_only",
+        "status": "api_profile_only",
         "executable": False,
         "block_type": "",
-        "profile_available": True,
-        "verification_status": "unverified",
-        "reason": "profile_not_supported_by_generic_gateway_call",
+        "profile_available": False,
+        "verification_status": "",
+        "reason": "api_profile_record_not_packaged",
+        "api_profile_id": "livepeer.realtime.websocket.v1",
     }
-    assert item["coverage_status"] == "profile_only"
+    assert item["coverage_status"] == "api_profile_only"
 
 
 def test_validate_remains_static_when_foundation_source_is_configured(

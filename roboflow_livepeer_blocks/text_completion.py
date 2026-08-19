@@ -74,6 +74,7 @@ class LivepeerTextCompletionManifest(WorkflowBlockManifest):
             "capability": {
                 "task": "text.completion",
                 "offering": "vllm-qwen3-coder-30b-sdk-canary",
+                "application": "vllm/qwen3-coder-30b",
                 "api_profile": "openai.chat-completions@v1",
                 "transport": "http-json",
                 "execution_mode": "single_shot",

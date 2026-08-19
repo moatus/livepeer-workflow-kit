@@ -12,17 +12,31 @@ import json
 import os
 import re
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple, Union
 
+try:  # pragma: no cover - exercised when dependency packaging is broken
+    import jsonschema
+except ModuleNotFoundError:  # pragma: no cover
+    jsonschema = None  # type: ignore[assignment]
+
 from ..resources import asset_path
 from .discovery import DEFAULT_RUNNERS_TOML, CapabilityBroker
-from .text_completion import TEXT_COMPLETION_TASK, text_completion_discovery_view
+from .text_completion import (
+    TEXT_COMPLETION_REQUEST_PROFILE,
+    TEXT_COMPLETION_RESPONSE_PROFILE,
+    TEXT_COMPLETION_TASK,
+    text_completion_discovery_view,
+)
 
 CAPABILITY_MANIFEST_SCHEMA_VERSION = "livepeer.capability_manifest.v1"
 INTERFACE_PROFILE_SCHEMA_VERSION = "livepeer.interface_profile.v1"
 CAPABILITY_MERGE_POLICY = {
-    "identity": ["capability", "offering", "api_profile_id"],
+    "identity": [
+        "gateway_sdk.application/offering for local interface profiles, local Gateway metadata, installed block metadata, and advertised feed rows",
+        "capability/offering/api_profile_id otherwise",
+    ],
     "sets": [
         "tasks",
         "features",
@@ -684,6 +698,7 @@ class CapabilityRegistry:
                 raw.get("schema_version") or raw.get("schemaVersion") or ""
             )
             if schema_version == INTERFACE_PROFILE_SCHEMA_VERSION:
+                _validate_interface_profile_document(raw, path=path)
                 entries.append(
                     _interface_profile_entry(
                         raw,
@@ -867,6 +882,7 @@ class CapabilityRegistry:
                     features=_unique(extra.get("search_keywords") or ()),
                     transports=_unique((capability_meta.get("transport"),)),
                     sources=("roboflow_blocks",),
+                    runner_app=str(capability_meta.get("application") or ""),
                     version=str(extra.get("version") or ""),
                     configured=not bool(capability_meta.get("catalog_only")),
                     api_profile_id=profile,
@@ -962,18 +978,103 @@ class CapabilityRegistry:
 def _registry_identity_key(
     entry: CapabilityManifestEntry,
 ) -> tuple[str, str, str]:
-    if _is_local_interface_profile_entry(entry):
-        return (entry.capability, entry.offering, "")
+    application = _entry_gateway_application(entry)
+    if application and _merges_by_advertised_application(entry):
+        return (f"gateway_sdk.application:{application}", entry.offering, "")
     return (entry.capability, entry.offering, entry.api_profile_id)
 
 
-def _is_local_interface_profile_entry(entry: CapabilityManifestEntry) -> bool:
-    if LOCAL_MANIFEST_SOURCE not in entry.sources:
-        return False
-    metadata = entry.metadata
-    return isinstance(metadata.get("interface_profile"), Mapping) or isinstance(
-        metadata.get("research_failed"), Mapping
+def _merges_by_advertised_application(entry: CapabilityManifestEntry) -> bool:
+    sources = {str(source) for source in entry.sources}
+    if LOCAL_MANIFEST_SOURCE in sources or "roboflow_blocks" in sources:
+        return bool(_entry_gateway_application(entry))
+    if not entry.api_profile_id and sources.intersection(
+        {FOUNDATION_FEED_SOURCE, ORCHESTRATOR_DISCOVERY_SOURCE}
+    ):
+        return bool(_entry_gateway_application(entry))
+    return False
+
+
+def _entry_gateway_application(entry: CapabilityManifestEntry) -> str:
+    if entry.runner_app:
+        return entry.runner_app
+    metadata = entry.metadata if isinstance(entry.metadata, Mapping) else {}
+    gateway = metadata.get("gateway_sdk")
+    if isinstance(gateway, Mapping):
+        application = str(gateway.get("application") or "").strip()
+        if application:
+            return application
+    capability = metadata.get("capability")
+    if isinstance(capability, Mapping):
+        application = str(capability.get("application") or "").strip()
+        if application:
+            return application
+    profile = metadata.get("interface_profile")
+    if isinstance(profile, Mapping):
+        app = str(profile.get("app") or "").strip()
+        if app:
+            return app
+    failure = metadata.get("research_failed")
+    if isinstance(failure, Mapping):
+        app = str(failure.get("app") or "").strip()
+        if app:
+            return app
+    advertised = metadata.get("advertised_app")
+    return str(advertised or "").strip()
+
+
+@lru_cache(maxsize=1)
+def _interface_profile_schema() -> Mapping[str, Any]:
+    path = asset_path(
+        "schemas/capabilities/interface_profile.v1.json",
+        required=True,
     )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _validate_interface_profile_document(
+    raw: Mapping[str, Any],
+    *,
+    path: Path,
+) -> None:
+    if jsonschema is None:
+        raise ValueError(
+            "jsonschema is required to validate interface profile manifests"
+        )
+    try:
+        schema = _interface_profile_schema()
+        jsonschema.Draft202012Validator.check_schema(schema)
+        jsonschema.Draft202012Validator(schema).validate(raw)
+        if raw.get("recordType") == "profile":
+            _check_embedded_json_schema(raw, path=path, field="request")
+            _check_embedded_json_schema(raw, path=path, field="response")
+    except jsonschema.SchemaError as exc:
+        raise ValueError(
+            "packaged interface profile schema failed meta-validation"
+        ) from exc
+    except jsonschema.ValidationError as exc:
+        raise ValueError(
+            f"interface profile {path} failed schema validation: {exc.message}"
+        ) from exc
+
+
+def _check_embedded_json_schema(
+    raw: Mapping[str, Any],
+    *,
+    path: Path,
+    field: str,
+) -> None:
+    body = raw.get(field)
+    body = body if isinstance(body, Mapping) else {}
+    schema = body.get("schema")
+    if not isinstance(schema, Mapping):
+        return
+    try:
+        jsonschema.Draft202012Validator.check_schema(schema)
+    except jsonschema.SchemaError as exc:
+        raise ValueError(
+            f"interface profile {path} {field}.schema failed JSON Schema meta-validation"
+        ) from exc
 
 
 def _interface_profile_entry(
@@ -1059,6 +1160,14 @@ def _profile_manifest_entry(
     }
     request_content_type = str(request.get("contentType") or "").strip()
     response_content_type = str(response.get("contentType") or "").strip()
+    application_contract = _gateway_application_contract_for_profile(
+        app=app,
+        api_profile_id=api_profile_id,
+        tasks=tasks,
+        mode=mode,
+        request_content_type=request_content_type,
+        response_content_type=response_content_type,
+    )
     return CapabilityManifestEntry(
         capability=capability,
         offering=offering,
@@ -1084,15 +1193,43 @@ def _profile_manifest_entry(
                 "application": app,
                 "expected_execution_mode": _gateway_execution_mode(mode),
                 "expected_price_unit": str(work_unit.get("name") or ""),
-                "application_contract": {
-                    "request_media_type": request_content_type,
-                    "response_media_type": response_content_type,
-                    "request_profile": api_profile_id,
-                    "streaming": mode == "persistent",
-                },
+                "application_contract": application_contract,
             },
         },
     )
+
+
+def _gateway_application_contract_for_profile(
+    *,
+    app: str,
+    api_profile_id: str,
+    tasks: Sequence[str],
+    mode: str,
+    request_content_type: str,
+    response_content_type: str,
+) -> Mapping[str, Any]:
+    contract: Dict[str, Any] = {
+        "request_media_type": request_content_type,
+        "response_media_type": response_content_type,
+        "request_profile": api_profile_id,
+        "streaming": mode == "persistent",
+    }
+    if (
+        api_profile_id == TEXT_COMPLETION_REQUEST_PROFILE
+        and TEXT_COMPLETION_TASK in set(tasks)
+        and mode == "single-shot"
+    ):
+        contract.update(
+            {
+                "task": TEXT_COMPLETION_TASK,
+                "application": app,
+                "method": "POST",
+                "path_binding": "discovery_runner_url",
+                "response_profile": TEXT_COMPLETION_RESPONSE_PROFILE,
+                "model_binding": "application",
+            }
+        )
+    return contract
 
 
 def _research_failed_manifest_entry(
@@ -1104,6 +1241,7 @@ def _research_failed_manifest_entry(
     offering: str,
     gateway_configured: bool,
 ) -> CapabilityManifestEntry:
+    del gateway_configured
     attempts = _list_of_mappings(raw.get("attempts"))
     if not attempts:
         raise ValueError(f"research_failed profile {path} requires attempts")
@@ -1121,19 +1259,14 @@ def _research_failed_manifest_entry(
     return CapabilityManifestEntry(
         capability=app,
         offering=offering,
-        tasks=_derive_tasks(
-            capability=app,
-            offering=offering,
-            interaction_mode=mode,
-            extra={},
-        ),
-        features=_unique((app, offering, mode)),
-        transports=_unique((_transport_for_profile(mode, ""),)),
-        providers=("gateway_sdk",),
+        tasks=(),
+        features=(),
+        transports=(),
+        providers=(),
         sources=(LOCAL_MANIFEST_SOURCE,),
         runner_app=app,
-        configured=gateway_configured,
-        provider_availability={"gateway_sdk": gateway_configured},
+        configured=False,
+        provider_availability={},
         metadata={"research_failed": failure},
     )
 

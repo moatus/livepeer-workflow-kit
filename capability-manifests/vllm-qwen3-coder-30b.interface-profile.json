@@ -9,26 +9,67 @@
     "contentType": "application/json",
     "schema": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["model", "messages", "max_tokens", "temperature", "stream"],
+      "additionalProperties": true,
+      "required": ["model", "messages"],
       "properties": {
-        "model": {"const": "vllm/qwen3-coder-30b"},
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "default": "vllm/qwen3-coder-30b"
+        },
         "messages": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "object",
-            "additionalProperties": false,
+            "additionalProperties": true,
             "required": ["role", "content"],
             "properties": {
-              "role": {"type": "string", "enum": ["system", "user", "assistant"]},
-              "content": {"type": "string", "maxUtf8Bytes": 256}
+              "role": {
+                "type": "string",
+                "enum": ["system", "user", "assistant", "tool"]
+              },
+              "content": {
+                "oneOf": [
+                  {"type": "string"},
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                ]
+              },
+              "name": {"type": "string"},
+              "tool_call_id": {"type": "string"}
             }
           }
         },
-        "max_tokens": {"type": "integer", "minimum": 1, "maximum": 16, "default": 1},
+        "max_tokens": {"type": "integer", "minimum": 1},
+        "max_completion_tokens": {"type": "integer", "minimum": 1},
         "temperature": {"type": "number", "minimum": 0, "maximum": 2, "default": 0},
-        "stream": {"const": false}
+        "top_p": {"type": "number", "minimum": 0, "maximum": 1},
+        "stream": {"type": "boolean", "default": false},
+        "stop": {
+          "oneOf": [
+            {"type": "string"},
+            {"type": "array", "items": {"type": "string"}}
+          ]
+        },
+        "presence_penalty": {"type": "number", "minimum": -2, "maximum": 2},
+        "frequency_penalty": {"type": "number", "minimum": -2, "maximum": 2},
+        "tools": {
+          "type": "array",
+          "items": {"type": "object", "additionalProperties": true}
+        },
+        "tool_choice": {
+          "oneOf": [
+            {"type": "string"},
+            {"type": "object", "additionalProperties": true}
+          ]
+        },
+        "response_format": {"type": "object", "additionalProperties": true}
       }
     }
   },
@@ -36,6 +77,7 @@
     "contentType": "application/json",
     "schema": {
       "type": "object",
+      "additionalProperties": true,
       "required": ["choices"],
       "properties": {
         "id": {"type": "string"},
@@ -46,11 +88,13 @@
           "type": "array",
           "items": {
             "type": "object",
+            "additionalProperties": true,
             "required": ["message"],
             "properties": {
               "index": {"type": "integer"},
               "message": {
                 "type": "object",
+                "additionalProperties": true,
                 "required": ["role", "content"],
                 "properties": {
                   "role": {"type": "string"},
@@ -105,7 +149,7 @@
       "usageField": "usage.seconds"
     },
     "pricingStatus": "resolved_at_request_time",
-    "constraints": {"stream": false},
+    "constraints": {"mode": "single-shot"},
     "extra": {}
   },
   "tasks": ["text.completion", "chat"],
@@ -113,7 +157,7 @@
   "provenance": [
     {
       "method": "convention",
-      "summary": "The app matches the OpenAI-compatible chat completion request and response family already used by the kit text completion driver."
+      "summary": "The app matches the OpenAI-compatible chat completions request and response family."
     },
     {
       "method": "source",
@@ -129,7 +173,7 @@
   "verification": {"status": "unverified"},
   "sweep": {
     "date": "2026-08-19",
-    "source": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
+    "source": "fixture-baseline, not a live-network sweep: tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
     "networkUsed": false
   }
 }

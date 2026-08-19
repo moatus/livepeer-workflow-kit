@@ -21,8 +21,8 @@
     },
     {
       "method": "source",
-      "sourcePath": "../discovery-service",
-      "summary": "Source reading found discovery feed handling but no rembg-bg-remove interface contract."
+      "sourcePath": "../discovery-service/README.md; ../discovery-service/openapi/openapi.yaml",
+      "summary": "Local source reading found discovery feed handling for advertised app ids but no rembg-bg-remove request or response interface contract; no name-implied runner source for this app is present in the workspace."
     },
     {
       "method": "probe",
@@ -39,7 +39,7 @@
   "verification": {"status": "unverified"},
   "sweep": {
     "date": "2026-08-19",
-    "source": "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
+    "source": "fixture-baseline, not a live-network sweep: tests/fixtures/foundation-discovery-capabilities-2026-08-19.json; tests/fixtures/foundation-discovery-raw-2026-08-19.json; tests/fixtures/orchestrator-discovery-2026-08-19.json",
     "networkUsed": false
   }
 }
