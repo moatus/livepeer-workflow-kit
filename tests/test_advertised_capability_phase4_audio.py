@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import base64
+import hashlib
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Mapping
@@ -101,6 +104,8 @@ class FakeGatewaySDK:
         )
         response = self.responses[str(runner.app)]
         body = response(dict(payload), str(runner.app)) if callable(response) else response
+        if isinstance(body, SimpleNamespace):
+            return body
         return SimpleNamespace(data=body, content=None, content_type="application/json")
 
     async def reserve_session(self, **_kwargs: Any) -> Any:
@@ -124,6 +129,10 @@ def _audio_file(tmp_path: Path) -> Path:
     path = tmp_path / "input.wav"
     path.write_bytes(b"offline-audio-fixture")
     return path
+
+
+def _b64(value: bytes) -> str:
+    return base64.b64encode(value).decode("ascii")
 
 
 def _success_case(name: str, tmp_path: Path) -> tuple[Any, dict[str, Any], str, str]:
@@ -226,6 +235,152 @@ def test_audio_promotion_drivers_succeed_through_fake_gateway_sdk(
             "drums": "https://example.invalid/drums.wav",
             "vocals": "https://example.invalid/vocals.wav",
         }
+
+
+def test_audio_tts_accepts_byte_audio_response_and_hashes_raw_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    audio = b"RIFF\x00\x00offline-wav-bytes"
+    sdk = FakeGatewaySDK(
+        {
+            AUDIO_TTS_APPLICATION: SimpleNamespace(
+                data={},
+                content=audio,
+                content_type="audio/wav",
+            )
+        }
+    )
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(
+            runtime.execute(
+                TextToSpeechDriver(),
+                {"text": "hello audio", "output_format": "wav"},
+            )
+        )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert result["data"]["audio_base64"] == _b64(audio)
+    assert result["data"]["content_type"] == "audio/wav"
+    assert result["provider_metadata"]["response_sha256"] == (
+        hashlib.sha256(audio).hexdigest()
+    )
+    assert result["provider_metadata"]["content_encoding"] == "base64"
+
+
+def test_audio_tts_media_type_uses_audio_default_not_json_transport_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = FakeGatewaySDK(
+        {
+            AUDIO_TTS_APPLICATION: SimpleNamespace(
+                data={"audio_base64": _b64(b"wav")},
+                content=None,
+                content_type="application/json",
+            )
+        }
+    )
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(
+            runtime.execute(
+                TextToSpeechDriver(),
+                {"text": "hello audio", "output_format": "wav"},
+            )
+        )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert result["data"]["content_type"] == "audio/wav"
+    assert result["provider_metadata"]["response_content_type"] == "audio/wav"
+
+
+@pytest.mark.parametrize(
+    ("name", "bad_response", "expected_code"),
+    [
+        (
+            "asr",
+            {"text": "hello", "duration_seconds": math.inf},
+            "audio_asr_response_malformed",
+        ),
+        (
+            "tts",
+            {
+                "audio_url": "https://example.invalid/tts.wav",
+                "duration_seconds": math.nan,
+            },
+            "audio_tts_response_malformed",
+        ),
+        (
+            "stem",
+            {
+                "stems": {"vocals": {"url": "https://example.invalid/vocals.wav"}},
+                "duration_seconds": -math.inf,
+            },
+            "audio_stem_response_malformed",
+        ),
+    ],
+)
+def test_audio_promotion_drivers_fail_closed_on_non_finite_response_numbers(
+    name: str,
+    bad_response: Mapping[str, Any],
+    expected_code: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver, inputs, app, _profile = _success_case(name, tmp_path)
+    sdk = FakeGatewaySDK({app: bad_response})
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        with pytest.raises(FiniteWorkflowError) as exc_info:
+            runtime_module.run_async_sync(runtime.execute(driver, inputs))
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert exc_info.value.code == expected_code
+
+
+def test_audio_stem_rejects_junk_string_outputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver, inputs, app, _profile = _success_case("stem", tmp_path)
+    sdk = FakeGatewaySDK({app: {"stems": {"vocals": "not base64 and not a URL"}}})
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        with pytest.raises(FiniteWorkflowError) as exc_info:
+            runtime_module.run_async_sync(runtime.execute(driver, inputs))
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert exc_info.value.code == "audio_stem_response_malformed"
+
+
+def test_audio_asr_accepts_line_wrapped_inline_base64(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    encoded = _b64(b"offline-audio-fixture")
+    wrapped = f"{encoded[:8]}\n{encoded[8:]}"
+    sdk = FakeGatewaySDK({AUDIO_ASR_APPLICATION: _success_response(AUDIO_ASR_APPLICATION)})
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(
+            runtime.execute(
+                SingleShotASRDriver(),
+                {"audio_base64": wrapped, "media_type": "audio/wav"},
+            )
+        )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert result["data"]["text"] == "hello world"
+    assert sdk.call_runner_calls[0]["payload"]["audio"]["base64"] == encoded
 
 
 @pytest.mark.parametrize(

@@ -90,7 +90,7 @@ class LivepeerAudioASRManifest(WorkflowBlockManifest):
     )
     audio_base64: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
-        description="Optional base64 audio content. Exactly one audio source is required.",
+        description="Optional base64 audio content up to 10 MB decoded. Exactly one audio source is required.",
     )
     media_type: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
@@ -256,7 +256,7 @@ class LivepeerAudioStemSeparationManifest(WorkflowBlockManifest):
     )
     audio_base64: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
-        description="Optional base64 audio content. Exactly one audio source is required.",
+        description="Optional base64 audio content up to 10 MB decoded. Exactly one audio source is required.",
     )
     media_type: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,

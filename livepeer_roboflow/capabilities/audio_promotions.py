@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import json
 import math
@@ -11,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import time
 from typing import Any, Mapping, Protocol, Sequence
+from urllib.parse import urlsplit
 
 
 AUDIO_ASR_CAPABILITY = "audio.asr"
@@ -155,6 +157,7 @@ class SingleShotASRDriver:
         segments = _transcript_segments(body)
         language = _first_string(body, ("language", "detected_language"))
         duration = _optional_number_from(body, ("duration", "duration_seconds"))
+        chunks = [dict(segment) for segment in segments]
         return _completed_result(
             driver_id=self.driver_id,
             app=prepared.app,
@@ -164,10 +167,11 @@ class SingleShotASRDriver:
             data={
                 "text": text,
                 "segments": segments,
-                "chunks": segments,
+                "chunks": chunks,
                 "language": language,
                 "duration_seconds": duration,
             },
+            malformed_code="audio_asr_response_malformed",
         )
 
 
@@ -281,13 +285,23 @@ class TextToSpeechDriver:
             if _looks_like_url(content) and not audio_url:
                 audio_url = content
             else:
-                audio_base64 = audio_base64 or content
+                audio_base64 = audio_base64 or _validated_base64_output(
+                    content,
+                    code="audio_tts_response_malformed",
+                    summary="TTS audio content base64 must be valid",
+                )
         if not audio_url and not audio_base64:
             raise AudioPromotionProtocolError(
                 "audio_tts_response_malformed",
                 "TTS application returned no audio URL or base64 content",
             )
-        content_type = _response_content_type(
+        if audio_base64:
+            audio_base64 = _validated_base64_output(
+                audio_base64,
+                code="audio_tts_response_malformed",
+                summary="TTS audio content base64 must be valid",
+            )
+        content_type = _response_media_type(
             raw,
             body,
             default=f"audio/{prepared.payload['format']}",
@@ -308,6 +322,7 @@ class TextToSpeechDriver:
                 ),
             },
             response_content_type=content_type,
+            malformed_code="audio_tts_response_malformed",
         )
 
 
@@ -404,7 +419,7 @@ class StemSeparationDriver:
             for name, value in stems.items()
             if isinstance(value.get("url"), str) and value.get("url")
         }
-        content_type = _response_content_type(
+        content_type = _response_media_type(
             raw,
             body,
             default=f"audio/{prepared.payload['format']}",
@@ -422,6 +437,7 @@ class StemSeparationDriver:
                 "content_type": content_type,
             },
             response_content_type=content_type,
+            malformed_code="audio_stem_response_malformed",
         )
 
 
@@ -445,7 +461,7 @@ def _audio_source_payload(
             code=f"{code_prefix}_audio_url_invalid",
             max_length=2048,
         ),
-        "base64": _optional_string(
+        "base64": _optional_base64_string(
             inputs.get("audio_base64"),
             field="audio_base64",
             code=f"{code_prefix}_audio_base64_invalid",
@@ -475,8 +491,8 @@ def _audio_source_payload(
         )
     if candidates["base64"]:
         try:
-            decoded = base64.b64decode(candidates["base64"], validate=True)
-        except (ValueError, TypeError) as exc:
+            decoded = _decode_base64(candidates["base64"])
+        except (ValueError, TypeError, binascii.Error) as exc:
             raise AudioPromotionProtocolError(
                 f"{code_prefix}_audio_base64_invalid",
                 "audio_base64 must be valid base64",
@@ -556,7 +572,16 @@ def _stem_list(value: Any) -> list[str]:
 
 def _stem_payload(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
-        return {"url": value} if _looks_like_url(value) else {"audio_base64": value}
+        stripped = value.strip()
+        if _looks_like_url(stripped):
+            return {"url": stripped}
+        return {
+            "audio_base64": _validated_base64_output(
+                stripped,
+                code="audio_stem_response_malformed",
+                summary="stem output base64 must be valid",
+            )
+        }
     if not isinstance(value, Mapping):
         raise AudioPromotionProtocolError(
             "audio_stem_response_malformed",
@@ -571,9 +596,18 @@ def _stem_payload(value: Any) -> dict[str, Any]:
         )
     result: dict[str, Any] = {}
     if url:
+        if not _looks_like_url(url):
+            raise AudioPromotionProtocolError(
+                "audio_stem_response_malformed",
+                "stem output URL must be http(s), ipfs, or ar",
+            )
         result["url"] = url
     if audio_base64:
-        result["audio_base64"] = audio_base64
+        result["audio_base64"] = _validated_base64_output(
+            audio_base64,
+            code="audio_stem_response_malformed",
+            summary="stem output base64 must be valid",
+        )
     content_type = _first_string(value, ("content_type", "mime_type"))
     if content_type:
         result["content_type"] = content_type
@@ -625,21 +659,29 @@ def _completed_result(
     request_bounds: Mapping[str, Any],
     data: Mapping[str, Any],
     response_content_type: str = JSON_CONTENT_TYPE,
+    malformed_code: str,
 ) -> Mapping[str, Any]:
+    response_bytes, content_encoding = _response_hash_bytes(
+        raw,
+        code=malformed_code,
+    )
+    provider_metadata: dict[str, Any] = {
+        "driver_id": driver_id,
+        "application": app,
+        "protocol": protocol,
+        "request_bounds": dict(request_bounds),
+        "response_content_type": response_content_type,
+        "response_sha256": hashlib.sha256(response_bytes).hexdigest(),
+        "operation_count": 1,
+    }
+    if content_encoding is not None:
+        provider_metadata["content_encoding"] = content_encoding
     return {
         "status": "completed",
         "data": dict(data),
         "usage": {},
         "events": [],
-        "provider_metadata": {
-            "driver_id": driver_id,
-            "application": app,
-            "protocol": protocol,
-            "request_bounds": dict(request_bounds),
-            "response_content_type": response_content_type,
-            "response_sha256": hashlib.sha256(_canonical_json_bytes(raw)).hexdigest(),
-            "operation_count": 1,
-        },
+        "provider_metadata": provider_metadata,
     }
 
 
@@ -648,10 +690,6 @@ def _transcript_segments(body: Mapping[str, Any]) -> list[dict[str, Any]]:
     if raw_segments is None:
         raw_segments = body.get("chunks")
     if raw_segments is None:
-        duration = _optional_number_from(body, ("duration", "duration_seconds"))
-        text = _first_string(body, ("text", "transcript"))
-        if duration is not None and duration > 0 and text:
-            return [{"text": text, "start": 0.0, "end": duration}]
         return []
     if not isinstance(raw_segments, list):
         raise AudioPromotionProtocolError(
@@ -709,6 +747,23 @@ def _optional_string(
     return _non_empty_string(value, field=field, code=code, max_length=max_length)
 
 
+def _optional_base64_string(
+    value: Any,
+    *,
+    field: str,
+    code: str,
+    max_length: int,
+) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise AudioPromotionProtocolError(code, f"{field} must be a base64 string")
+    compact = _compact_base64(value)
+    if not compact or len(compact) > max_length:
+        raise AudioPromotionProtocolError(code, f"{field} must be a base64 string")
+    return compact
+
+
 def _non_empty_string(
     value: Any,
     *,
@@ -764,31 +819,93 @@ def _timeout_seconds(value: Any, deadline: float, *, code: str) -> float:
     return max(0.001, min(parsed, remaining))
 
 
-def _response_content_type(
+def _response_media_type(
     raw: Mapping[str, Any],
     body: Mapping[str, Any],
     *,
     default: str,
 ) -> str:
-    for source in (body, raw):
-        value = source.get("content_type")
+    for key in ("content_type", "mime_type"):
+        value = body.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
+    raw_content_type = raw.get("content_type")
+    if isinstance(raw_content_type, str) and raw_content_type.strip():
+        parsed = raw_content_type.strip()
+        if parsed.lower().split(";", 1)[0] != JSON_CONTENT_TYPE:
+            return parsed
     return default
 
 
 def _canonical_json_bytes(value: Mapping[str, Any]) -> bytes:
-    return json.dumps(
-        value,
-        sort_keys=True,
-        ensure_ascii=False,
-        allow_nan=False,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    try:
+        return json.dumps(
+            value,
+            sort_keys=True,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise AudioPromotionProtocolError(
+            "audio_response_malformed",
+            "audio application returned a non-JSON-encodable response",
+        ) from exc
+
+
+def _response_hash_bytes(
+    raw: Mapping[str, Any],
+    *,
+    code: str,
+) -> tuple[bytes, str | None]:
+    content = raw.get("content")
+    if isinstance(content, bytes):
+        return content, "base64"
+    if isinstance(content, str):
+        return content.encode("utf-8"), "utf-8"
+    data = raw.get("data")
+    value = data if isinstance(data, Mapping) else raw
+    try:
+        return _canonical_json_bytes(value), None
+    except AudioPromotionProtocolError as exc:
+        raise AudioPromotionProtocolError(
+            code,
+            "audio application returned a non-JSON-encodable response",
+        ) from exc
 
 
 def _looks_like_url(value: str) -> bool:
-    return value.startswith(("http://", "https://", "ipfs://", "ar://"))
+    parsed = urlsplit(value)
+    if parsed.scheme in {"http", "https"}:
+        return bool(parsed.netloc)
+    if parsed.scheme in {"ipfs", "ar"}:
+        return bool(parsed.path or parsed.netloc)
+    return False
+
+
+def _compact_base64(value: str) -> str:
+    return "".join(value.split())
+
+
+def _decode_base64(value: str) -> bytes:
+    return base64.b64decode(_compact_base64(value), validate=True)
+
+
+def _validated_base64_output(value: str, *, code: str, summary: str) -> str:
+    compact = _compact_base64(value)
+    try:
+        decoded = _decode_base64(compact)
+    except (ValueError, TypeError, binascii.Error) as exc:
+        raise AudioPromotionProtocolError(
+            code,
+            summary,
+        ) from exc
+    if not decoded:
+        raise AudioPromotionProtocolError(
+            code,
+            summary,
+        )
+    return compact
 
 
 __all__ = [
