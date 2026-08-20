@@ -2612,9 +2612,6 @@ def _typed_block_executability(
     item_executable = item.get("executable")
     if item_executable is False:
         return False, str(item.get("executable_reason") or "catalog_route_not_executable")
-    profile_blocker = _unverified_profile_executability_reason(item)
-    if profile_blocker:
-        return False, profile_blocker
     provider_availability = item.get("provider_availability")
     provider_availability = (
         provider_availability if isinstance(provider_availability, Mapping) else {}
@@ -2638,6 +2635,9 @@ def _typed_block_executability(
             unsupported_reason = str(status["reason"])
     if not provider_supported and executability:
         return False, unsupported_reason
+    profile_blocker = _unverified_profile_executability_reason(item)
+    if profile_blocker:
+        return False, profile_blocker
     if not bool(item.get("configured")):
         return False, "provider_not_configured"
     if provider_availability and not any(

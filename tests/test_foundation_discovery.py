@@ -1087,6 +1087,27 @@ def test_catalog_access_uses_typed_bindings_and_respects_configuration() -> None
     assert image["catalog_access"]["reason"] == "gateway_image_payload_unsupported"
 
 
+def test_catalog_access_preserves_real_image_payload_blocker(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(["capabilities", "--offline", "--json"])
+    output = json.loads(capsys.readouterr().out)
+    by_offering = {
+        item.get("offering"): item
+        for item in output["result"]["manifest"]["items"]
+        if item.get("offering") in {"florence-2", "moatus/florence-2-large"}
+    }
+
+    assert rc == 0
+    assert set(by_offering) == {"florence-2", "moatus/florence-2-large"}
+    for item in by_offering.values():
+        assert item["catalog_access"]["status"] == "typed_block"
+        assert item["catalog_access"]["executable"] is False
+        assert (
+            item["catalog_access"]["reason"]
+            == "gateway_image_payload_unsupported"
+        )
+
 def test_catalog_access_does_not_override_item_executable_false() -> None:
     access = cli._catalog_access(
         {

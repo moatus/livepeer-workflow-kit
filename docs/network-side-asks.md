@@ -4,8 +4,9 @@ Date: 2026-08-20
 
 ## 1. Signer-Origin Discovery Routing
 
-Ask: make these publicly advertised apps routable through signer-origin
-discovery for the configured token, or confirm the intended app names.
+Ask: make these supplemental-orchestrator-advertised apps routable through
+signer-origin discovery for the configured token, or confirm the intended app
+names.
 
 Observed data:
 

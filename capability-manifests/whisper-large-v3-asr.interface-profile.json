@@ -166,9 +166,9 @@
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
       "probeStatus": "route_contract_unresolved",
       "cost": {
-        "authorizedWei": "0",
-        "paidWei": "0",
-        "usd": "0"
+        "authorizedWei": "unknown",
+        "paidWei": "unknown",
+        "usd": "unknown"
       },
       "priorPaidAttempt": {
         "date": "2026-08-20",
