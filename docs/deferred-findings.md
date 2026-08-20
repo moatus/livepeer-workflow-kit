@@ -10,6 +10,14 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
 
 ## Open
 
+- [Advertised capability Phase 7 blind validation, 2026-08-20] Product debt —
+  the verified `vllm/qwen3-coder-30b` profile remains usable through
+  `livepeer_gateway_call@v1`, but the typed
+  `livepeer_text_completion@v1` block fails closed on the same live response
+  shape with `text_completion_response_malformed` because the observed
+  OpenAI-compatible response has `message.content: null` and a short
+  `message.reasoning` string. Phase 7 keeps the honest failure UX and does not
+  reinterpret reasoning as completion text or flip catalog/profile state.
 - [Advertised capability Phase 5 image lane, 2026-08-20] Phase 5 LIVE debt —
   `rembg-bg-remove` has a typed block, driver-owned URL/base64 media payload
   encoding, and an unverified interface profile, but remains unverified.
