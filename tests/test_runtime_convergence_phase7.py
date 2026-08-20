@@ -64,6 +64,31 @@ def _json_keys(document: Any) -> set[str]:
     return keys
 
 
+def _contains_structured_runner_provider(document: Any) -> bool:
+    """Detect retired provider values without rejecting ordinary prose."""
+    if isinstance(document, Mapping):
+        for key, value in document.items():
+            key_text = str(key)
+            if key_text in {"provider", "execution_provider"} and str(value) == "runner":
+                return True
+            if key_text in {"providers", "provider_availability", "executability"}:
+                if _provider_surface_contains_runner(value):
+                    return True
+            if _contains_structured_runner_provider(value):
+                return True
+    elif isinstance(document, list):
+        return any(_contains_structured_runner_provider(value) for value in document)
+    return False
+
+
+def _provider_surface_contains_runner(value: Any) -> bool:
+    if isinstance(value, Mapping):
+        return any(str(key) == "runner" for key in value)
+    if isinstance(value, list):
+        return any(str(item) == "runner" for item in value)
+    return str(value) == "runner"
+
+
 def test_default_load_blocks_registers_task_capability_and_local_blocks() -> None:
     assert tuple(load_blocks()) == (
         LivepeerAudioASRV1,
@@ -300,8 +325,7 @@ def test_public_cli_outputs_do_not_expose_retired_test_fields(tmp_path: Path) ->
         )
         payload = json.loads(completed.stdout)
         assert _json_keys(payload).isdisjoint(PUBLIC_FORBIDDEN_KEYS)
-        if args[0] == "capabilities":
-            assert "runner" not in completed.stdout.lower()
+        assert not _contains_structured_runner_provider(payload)
 
 
 def test_image_runtime_rejects_legacy_source_session_fields() -> None:

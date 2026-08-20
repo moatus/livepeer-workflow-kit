@@ -605,37 +605,43 @@ def test_generic_gateway_describe_cross_links_audio_profiles(
 def test_audio_profile_records_keep_live_smoke_unverified_until_success() -> None:
     expected = {
         ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json": {
-            "probeStatus": "failed_provider_transport",
+            "probeStatus": "route_contract_unresolved",
             "authorizedWei": "unknown",
-            "outcome": "provider_transport_failed/LivepeerHTTPError",
+            "pricingStatus": "supplemental_route_price_observed_unverified",
         },
         ROOT / "capability-manifests/livepeer-parler-tts-mini.interface-profile.json": {
-            "probeStatus": "not_capped_probeable",
+            "probeStatus": "price_metadata_missing",
             "authorizedWei": "0",
-            "outcome": "price_metadata_missing_before_capped_probe",
+            "pricingStatus": "price_metadata_missing",
         },
         ROOT / "capability-manifests/demucs-stem-split.interface-profile.json": {
-            "probeStatus": "failed_provider_transport",
+            "probeStatus": "route_contract_unresolved",
             "authorizedWei": "0",
-            "outcome": "provider_transport_failed/LivepeerHTTPError",
+            "pricingStatus": "supplemental_route_price_observed_unverified",
         },
+    }
+    allowed_probe_statuses = {
+        "verified_capped_branch_sdk",
+        "successful_persistent_session_bootstrap_not_generic_single_shot_verification",
+        "route_contract_unresolved",
+        "price_metadata_missing",
+        "not_routable_by_sdk",
+        "failed_provider_transport",
     }
     for path, probe in expected.items():
         record = json.loads(path.read_text(encoding="utf-8"))
         assert record["verification"] == {"status": "unverified"}
         assert record["sweep"]["networkUsed"] is True
         assert "live sweep 2026-08-19T18:15Z" in record["sweep"]["source"]
+        assert record["networkBinding"]["pricingStatus"] == probe["pricingStatus"]
         extra = record["networkBinding"]["extra"]
         assert extra["probeStatus"] == probe["probeStatus"]
-        assert extra["latestProbe"]["date"] == "2026-08-20"
-        assert extra["latestProbe"]["sdk"] == (
-            "livepeer-python-gateway feat/caller-spend-ceilings 859eeed"
-        )
-        assert extra["latestProbe"]["configuredDiscoveryStatus"] == (
-            "not_routable_by_sdk"
-        )
-        assert extra["latestProbe"]["authorizedWei"] == probe["authorizedWei"]
-        assert extra["latestProbe"]["outcome"] == probe["outcome"]
+        assert extra["probeStatus"] in allowed_probe_statuses
+        latest_probe = extra["latestProbe"]
+        assert latest_probe["date"] == "2026-08-20"
+        assert latest_probe["configuredDiscoveryStatus"] == "not_routable_by_sdk"
+        cost = extra.get("cost", latest_probe)
+        assert cost["authorizedWei"] == probe["authorizedWei"]
         assert any(
             item["method"] == "probe" and "Phase 4 branch-SDK" in item["summary"]
             for item in record["provenance"]

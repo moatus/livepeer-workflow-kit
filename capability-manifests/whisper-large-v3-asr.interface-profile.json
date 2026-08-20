@@ -155,8 +155,8 @@
       "description": "Execution time reported by the Gateway route.",
       "usageField": "usage.seconds"
     },
-    "pricePerUnitWei": "6643239945",
-    "pricingStatus": "observed",
+    "pricePerUnitWei": "6138554438",
+    "pricingStatus": "supplemental_route_price_observed_unverified",
     "constraints": {
       "mode": "single-shot",
       "requestContentType": "application/json"
@@ -164,18 +164,30 @@
     "extra": {
       "typedBlock": "roboflow_livepeer_blocks/livepeer_audio_asr@v1",
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "probeStatus": "failed_provider_transport",
+      "probeStatus": "route_contract_unresolved",
+      "cost": {
+        "authorizedWei": "unknown",
+        "paidWei": "unknown",
+        "usd": "unknown"
+      },
       "latestProbe": {
         "date": "2026-08-20",
-        "sdk": "livepeer-python-gateway feat/caller-spend-ceilings 859eeed",
+        "probeType": "unpaid_route_discovery",
         "routeSource": "supplemental orchestrator discovery",
         "configuredDiscoveryStatus": "not_routable_by_sdk",
-        "requestPath": "/",
-        "maxPriceWei": "100000000000000",
+        "observedPricePerUnitWei": "6138554438",
+        "workUnit": "seconds",
+        "candidateUrlSha256": "f3cf4261cd871af92d49eb3b0d5de3d6798bb373add789ddfcd8a7f5d54b0506",
+        "candidateUrlScope": "supplemental_provenance_only",
+        "getOpenAPIStatus": 404,
+        "getHealthzStatus": 404,
+        "getHealthStatus": 200,
+        "getAudioTranscriptionsStatus": 404,
+        "requestPath": "unresolved",
         "authorizedWei": "unknown",
         "paidWei": "unknown",
         "usd": "unknown",
-        "outcome": "provider_transport_failed/LivepeerHTTPError"
+        "outcome": "no_published_work_endpoint_or_request_contract"
       }
     }
   },
@@ -202,7 +214,7 @@
     },
     {
       "method": "probe",
-      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for whisper-large-v3-asr. Supplemental apps.pon-eth.com discovery exposed a single-shot /app runner at 6169462517 wei/seconds; a 1 wei call-path cap preflight raised PriceCeilingExceeded before authorization. One tiny capped generic JSON probe with max_price_wei=100000000000000 failed with provider_transport_failed/LivepeerHTTPError and did not return a schema-valid response, so the profile remains unverified."
+      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for whisper-large-v3-asr. Supplemental apps.pon-eth.com discovery exposed a single-shot /app candidate at 6138554438 wei/seconds. A later unpaid route refresh found GET /health returned 200 on the candidate app URL, but GET /openapi.json, /healthz, /v1/audio/transcriptions, and / returned 404, so no real work endpoint or request contract was identified. The earlier d2ab414 tiny capped JSON probe targeted the runner root and failed with provider_transport_failed/LivepeerHTTPError; status_code, URL, body excerpt, and authorized_wei were not captured in that record. No paid refresh POST was run, and the profile remains unverified."
     }
   ],
   "verification": {

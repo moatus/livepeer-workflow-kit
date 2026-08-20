@@ -14,25 +14,36 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   `whisper-large-v3-asr` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental
   `apps.pon-eth.com` route discovery exposed a priced single-shot `/app`
-  runner and branch-SDK cap enforcement was proven with a 1 wei
-  `PriceCeilingExceeded` preflight, but the one tiny capped workload probe
-  failed with `provider_transport_failed` / `LivepeerHTTPError` and no
-  schema-valid response.
+  candidate, but unpaid route discovery found only app health and no
+  `/openapi.json` or concrete work endpoint. The d2ab414 tiny capped JSON
+  workload targeted the runner root and failed with
+  `provider_transport_failed` / `LivepeerHTTPError`; status_code, URL, body
+  excerpt, and `authorized_wei` were not captured, so spend is recorded as
+  unknown and bounded by that run's `max_price_wei=100000000000000`.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   `demucs-stem-split` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental
   `apps.pon-eth.com` route discovery exposed a priced single-shot `/app`
-  runner and branch-SDK cap enforcement was proven with a 1 wei
-  `PriceCeilingExceeded` preflight, but the one tiny capped workload probe
-  failed with `provider_transport_failed` / `LivepeerHTTPError` and captured
-  `authorized_wei=0`, `paid_wei=0`.
+  candidate, but unpaid route discovery found only app health and no
+  `/openapi.json` or concrete work endpoint. The d2ab414 tiny capped JSON
+  workload targeted the runner root and failed with
+  `provider_transport_failed` / `LivepeerHTTPError`; status_code, URL, and
+  body excerpt were not captured, while `authorized_wei=0`, `paid_wei=0` were
+  captured.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   `livepeer/parler-tts-mini` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental
   `ai-orch.transcode.ninja` route discovery exposed a single-shot `/app`
-  runner, but its empty `price_info` made a capped workload probe
+  candidate with real OpenAPI routes (`POST /v1/audio/speech` and
+  `POST /v1/tts`), but its empty `price_info` made a capped workload probe
   unenforceable (`Numeric max_price requires runner price metadata or
   payment_unit`) before authorization.
+- [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
+  cumulative advertised-capability Phase 1-4 known authorized spend is
+  `85630754792 wei`; the conservative bound including the one uncaptured
+  d2ab414 ASR attempt is `100085630754792 wei`. Exact paid wei and USD remain
+  unknown for successful branch-SDK calls, and no paid POST was run in the
+  post-review refresh.
 - [Advertised capability live safety, 2026-08-20] Safety rule — do not run
   no-ceiling paid workload calls through installed SDKs that lack spend-control
   hooks. If a ceiling is requested and the installed SDK cannot enforce it,

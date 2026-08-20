@@ -110,7 +110,7 @@
       "description": "Execution time reported by the Gateway route.",
       "usageField": "usage.seconds"
     },
-    "pricingStatus": "resolved_at_request_time",
+    "pricingStatus": "price_metadata_missing",
     "constraints": {
       "mode": "single-shot",
       "requestContentType": "application/json"
@@ -118,7 +118,7 @@
     "extra": {
       "typedBlock": "roboflow_livepeer_blocks/livepeer_text_to_speech@v1",
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "probeStatus": "not_capped_probeable",
+      "probeStatus": "price_metadata_missing",
       "cost": {
         "authorizedWei": "0",
         "paidWei": "0",
@@ -126,14 +126,23 @@
       },
       "latestProbe": {
         "date": "2026-08-20",
-        "sdk": "livepeer-python-gateway feat/caller-spend-ceilings 859eeed",
+        "probeType": "unpaid_route_discovery",
         "routeSource": "supplemental orchestrator discovery",
         "configuredDiscoveryStatus": "not_routable_by_sdk",
-        "requestPath": "/",
+        "candidateUrlSha256": "51f8e65c28457e74e58672cc08c720140804c6bbae909215600a7e196aab7ab3",
+        "candidateUrlScope": "supplemental_provenance_only",
+        "getOpenAPIStatus": 200,
+        "getHealthzStatus": 200,
+        "requestPaths": [
+          "/v1/audio/speech",
+          "/v1/tts"
+        ],
+        "requestContentType": "application/json",
+        "priceInfo": "missing",
         "authorizedWei": "0",
         "paidWei": "0",
         "usd": "unknown",
-        "outcome": "price_metadata_missing_before_capped_probe"
+        "outcome": "work_routes_discovered_but_price_metadata_missing_before_capped_probe"
       }
     }
   },
@@ -158,7 +167,7 @@
     },
     {
       "method": "probe",
-      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for livepeer/parler-tts-mini. Supplemental ai-orch.transcode.ninja discovery exposed a single-shot /app runner, but its price_info was empty; a 1 wei capped call-path check failed before authorization with Numeric max_price requires runner price metadata or payment_unit. No provider workload probe was run because spend control was not provable for that runner."
+      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for livepeer/parler-tts-mini. Supplemental ai-orch.transcode.ninja discovery exposed a single-shot /app candidate with no price_info. A later unpaid route refresh found GET /openapi.json and /healthz returned 200 on the candidate app URL, and OpenAPI advertised POST /v1/audio/speech and POST /v1/tts with application/json request bodies. The earlier 1 wei capped call-path check failed before authorization with Numeric max_price requires runner price metadata or payment_unit. No provider workload probe was run because spend control was not provable for that runner, and the profile remains unverified."
     }
   ],
   "verification": {
