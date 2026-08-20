@@ -67,3 +67,105 @@ Workflow outputs should point to declared block outputs:
 
 After `run`, read `result.outputs`; do not infer success from a partial log or
 from a provider-specific nested field alone.
+
+## External Profile Plugin
+
+Use this pattern when a catalog profile should become a reusable typed block
+without changing the installed Livepeer package. The example wraps the
+cataloged `vllm/qwen3-coder-30b` OpenAI-compatible profile.
+
+```python
+# qwen_profile_plugin/__init__.py
+from typing import Any, List, Literal, Type
+
+from pydantic import ConfigDict, Field
+from inference.core.workflows.execution_engine.entities.base import OutputDefinition
+from inference.core.workflows.execution_engine.entities.types import (
+    DICTIONARY_KIND,
+    STRING_KIND,
+)
+from inference.core.workflows.prototypes.block import (
+    BlockResult,
+    WorkflowBlock,
+    WorkflowBlockManifest,
+)
+
+
+class QwenProfileCompletionManifest(WorkflowBlockManifest):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "name": "Qwen Profile Completion",
+            "version": "v1",
+            "short_description": "Typed wrapper for the cataloged Qwen profile.",
+            "block_type": "model",
+            "capability": {
+                "task": "text.completion",
+                "application": "vllm/qwen3-coder-30b",
+                "api_profile": "openai.chat-completions@v1",
+                "transport": "gateway-sdk-json",
+                "execution_mode": "single_shot",
+            },
+        }
+    )
+
+    type: Literal["qwen_profile_plugin/qwen_profile_completion@v1"]
+    prompt: str = Field(description="Prompt for the Qwen chat profile.")
+    max_tokens: int = Field(default=2, ge=1, le=16)
+
+    @classmethod
+    def describe_outputs(cls) -> List[OutputDefinition]:
+        return [
+            OutputDefinition(name="text", kind=[STRING_KIND]),
+            OutputDefinition(name="data", kind=[DICTIONARY_KIND]),
+            OutputDefinition(name="provider_metadata", kind=[DICTIONARY_KIND]),
+        ]
+
+
+class QwenProfileCompletionV1(WorkflowBlock):
+    def __init__(self, livepeer_runtime: Any = None) -> None:
+        self._runtime = livepeer_runtime
+
+    @classmethod
+    def get_init_parameters(cls) -> List[str]:
+        return ["livepeer_runtime"]
+
+    @classmethod
+    def get_manifest(cls) -> Type[WorkflowBlockManifest]:
+        return QwenProfileCompletionManifest
+
+    def run(self, prompt: str, max_tokens: int = 2) -> BlockResult:
+        if self._runtime is None:
+            raise RuntimeError("LivepeerRuntime is required")
+        from livepeer_roboflow.capabilities.gateway_call import (
+            GenericGatewayCallDriver,
+        )
+        from livepeer_roboflow.runtime import run_async_sync
+
+        result = run_async_sync(
+            self._runtime.execute(
+                GenericGatewayCallDriver(),
+                {
+                    "app": "vllm/qwen3-coder-30b",
+                    "request_path": "/v1/chat/completions",
+                    "payload": {
+                        "model": "qwen3-coder-30b",
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": max_tokens,
+                        "temperature": 0,
+                    },
+                },
+            )
+        )
+        data = result.get("data", {}).get("data", {})
+        choices = data.get("choices") if isinstance(data, dict) else []
+        message = choices[0].get("message", {}) if choices else {}
+        return {
+            "text": str(message.get("content") or ""),
+            "data": data if isinstance(data, dict) else {},
+            "provider_metadata": result.get("provider_metadata") or {},
+        }
+
+
+def load_blocks() -> list[type[WorkflowBlock]]:
+    return [QwenProfileCompletionV1]
+```

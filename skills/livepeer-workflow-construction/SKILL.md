@@ -67,8 +67,8 @@ inspect a source checkout to finish a user task.
 
 For Livepeer blocks, run with `--provider endpoint` when endpoint API access
 is configured; run with `--provider gateway_sdk` when Gateway SDK access is
-configured, optionally adding `--max-price-wei POSITIVE_INTEGER` to hard-cap
-spend. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
+configured, adding `--max-price-wei POSITIVE_INTEGER` when the call can spend
+funds. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
 
 ## Authoring Notes
 
@@ -94,6 +94,82 @@ Read:
 - `references/output-files.md` only when a command result includes
   separate output files to retrieve.
 - `references/recovery.md` when a JSON command fails.
+
+## Availability Loop
+
+Use this order when the user asks for a Livepeer capability that may or may
+not have a typed block.
+
+1. Discover the catalog and gap list:
+
+   ```bash
+   livepeer-roboflow search --offline --json
+   livepeer-roboflow search --offline --capability livepeer-example/hello-world --json
+   ```
+
+   Read `result.coverage_summary`, `result.advertised_gaps` when populated,
+   and each item's `coverage_status`, `interface_profile`, and
+   `catalog_access`.
+
+2. Prefer a typed block when one exists:
+
+   ```bash
+   livepeer-roboflow blocks --origin livepeer --search text-completion --json
+   livepeer-roboflow describe-block roboflow_livepeer_blocks/livepeer_text_completion@v1 --json
+   livepeer-roboflow build text-completion-single-block --output workflow.json --json
+   livepeer-roboflow validate workflow.json --json
+   ```
+
+   Use the exact input and output names from `describe-block`.
+
+3. If no typed block fits but a supported profile exists, use the generic
+   Gateway call block with catalog values. Example step for the verified
+   `vllm/qwen3-coder-30b` profile:
+
+   ```bash
+   livepeer-roboflow search --offline --offering vllm-qwen3-coder-30b-sdk-canary --json
+   livepeer-roboflow describe-block roboflow_livepeer_blocks/livepeer_gateway_call@v1 --json
+   livepeer-roboflow validate qwen-generic.workflow.json --json
+   livepeer-roboflow run --workflow qwen-generic.workflow.json --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --timeout-seconds 10 --json
+   ```
+
+   ```json
+   {
+     "type": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+     "name": "qwen_raw",
+     "app": "vllm/qwen3-coder-30b",
+     "request_path": "/v1/chat/completions",
+     "payload": {
+       "model": "qwen3-coder-30b",
+       "messages": [
+         {
+           "role": "user",
+           "content": "Reply with OK."
+         }
+       ],
+       "max_tokens": 2,
+       "temperature": 0
+     }
+   }
+   ```
+
+   Run live only when `catalog_access.executable` is true for the selected
+   provider; otherwise return the reason.
+
+4. If the profile should become a reusable typed block, author it in an
+   external `WORKFLOWS_PLUGINS` package. Minimal profile-backed example:
+
+   Create `qwen_profile_plugin/__init__.py` from
+   `references/authoring-cookbook.md#external-profile-plugin`, using the
+   `vllm/qwen3-coder-30b` app, `/v1/chat/completions` request path, and
+   `openai.chat-completions@v1` profile from catalog output.
+
+   ```bash
+   export PYTHONPATH="$PWD:${PYTHONPATH:-}"
+   export WORKFLOWS_PLUGINS=qwen_profile_plugin
+   livepeer-roboflow blocks --search qwen-profile --json
+   livepeer-roboflow describe-block qwen_profile_plugin/qwen_profile_completion@v1 --json
+   ```
 
 ## Handoff
 
