@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import time
 from typing import Any, Mapping, Protocol, Sequence
+import unicodedata
 from urllib.parse import urlsplit
 
 
@@ -274,6 +275,13 @@ class TextToSpeechDriver:
             body,
             ("audio_url", "url", "output_url", "file_url"),
         )
+        if audio_url:
+            audio_url = _validated_url_output(
+                audio_url,
+                allowed_schemes={"http", "https"},
+                code="audio_tts_response_malformed",
+                summary="TTS audio URL must be an http(s) URL",
+            )
         audio_base64 = _first_string(
             body,
             ("audio_base64", "b64_json", "base64", "audio"),
@@ -283,7 +291,12 @@ class TextToSpeechDriver:
             audio_base64 = audio_base64 or base64.b64encode(content).decode("ascii")
         elif isinstance(content, str) and content:
             if _looks_like_url(content) and not audio_url:
-                audio_url = content
+                audio_url = _validated_url_output(
+                    content,
+                    allowed_schemes={"http", "https"},
+                    code="audio_tts_response_malformed",
+                    summary="TTS audio URL must be an http(s) URL",
+                )
             else:
                 audio_base64 = audio_base64 or _validated_base64_output(
                     content,
@@ -481,8 +494,14 @@ def _audio_source_payload(
             "exactly one of audio_url, audio_base64, or audio_path is required",
         )
     if candidates["url"]:
+        url = _validated_url_output(
+            candidates["url"],
+            allowed_schemes={"http", "https"},
+            code=f"{code_prefix}_audio_url_invalid",
+            summary="audio_url must be an http(s) URL",
+        )
         return (
-            {"url": candidates["url"]},
+            {"url": url},
             {
                 "source_type": "url",
                 "media_type": "",
@@ -572,9 +591,16 @@ def _stem_list(value: Any) -> list[str]:
 
 def _stem_payload(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
-        stripped = value.strip()
+        stripped = _strip_url_string(value)
         if _looks_like_url(stripped):
-            return {"url": stripped}
+            return {
+                "url": _validated_url_output(
+                    stripped,
+                    allowed_schemes={"http", "https", "ipfs", "ar"},
+                    code="audio_stem_response_malformed",
+                    summary="stem output URL must be http(s), ipfs, or ar",
+                )
+            }
         return {
             "audio_base64": _validated_base64_output(
                 stripped,
@@ -596,12 +622,12 @@ def _stem_payload(value: Any) -> dict[str, Any]:
         )
     result: dict[str, Any] = {}
     if url:
-        if not _looks_like_url(url):
-            raise AudioPromotionProtocolError(
-                "audio_stem_response_malformed",
-                "stem output URL must be http(s), ipfs, or ar",
-            )
-        result["url"] = url
+        result["url"] = _validated_url_output(
+            url,
+            allowed_schemes={"http", "https", "ipfs", "ar"},
+            code="audio_stem_response_malformed",
+            summary="stem output URL must be http(s), ipfs, or ar",
+        )
     if audio_base64:
         result["audio_base64"] = _validated_base64_output(
             audio_base64,
@@ -832,7 +858,7 @@ def _response_media_type(
     raw_content_type = raw.get("content_type")
     if isinstance(raw_content_type, str) and raw_content_type.strip():
         parsed = raw_content_type.strip()
-        if parsed.lower().split(";", 1)[0] != JSON_CONTENT_TYPE:
+        if parsed.lower().split(";", 1)[0].strip() != JSON_CONTENT_TYPE:
             return parsed
     return default
 
@@ -859,11 +885,12 @@ def _response_hash_bytes(
     code: str,
 ) -> tuple[bytes, str | None]:
     content = raw.get("content")
+    data = raw.get("data")
     if isinstance(content, bytes):
         return content, "base64"
     if isinstance(content, str):
-        return content.encode("utf-8"), "utf-8"
-    data = raw.get("data")
+        if content or not isinstance(data, Mapping):
+            return content.encode("utf-8"), "utf-8"
     value = data if isinstance(data, Mapping) else raw
     try:
         return _canonical_json_bytes(value), None
@@ -875,12 +902,48 @@ def _response_hash_bytes(
 
 
 def _looks_like_url(value: str) -> bool:
-    parsed = urlsplit(value)
-    if parsed.scheme in {"http", "https"}:
-        return bool(parsed.netloc)
-    if parsed.scheme in {"ipfs", "ar"}:
-        return bool(parsed.path or parsed.netloc)
-    return False
+    return bool(
+        _normalized_url(value, allowed_schemes={"http", "https", "ipfs", "ar"})
+    )
+
+
+def _strip_url_string(value: str) -> str:
+    return value.strip()
+
+
+def _validated_url_output(
+    value: str,
+    *,
+    allowed_schemes: set[str],
+    code: str,
+    summary: str,
+) -> str:
+    normalized = _normalized_url(value, allowed_schemes=allowed_schemes)
+    if normalized:
+        return normalized
+    raise AudioPromotionProtocolError(code, summary)
+
+
+def _normalized_url(value: str, *, allowed_schemes: set[str]) -> str:
+    normalized = _strip_url_string(value)
+    if not normalized or _contains_control_character(normalized):
+        return ""
+    try:
+        parsed = urlsplit(normalized)
+    except ValueError:
+        return ""
+    scheme = parsed.scheme.lower()
+    if scheme not in allowed_schemes:
+        return ""
+    if scheme in {"http", "https"}:
+        return normalized if parsed.netloc else ""
+    if scheme in {"ipfs", "ar"}:
+        return normalized if parsed.path or parsed.netloc else ""
+    return ""
+
+
+def _contains_control_character(value: str) -> bool:
+    return any(unicodedata.category(character) == "Cc" for character in value)
 
 
 def _compact_base64(value: str) -> str:

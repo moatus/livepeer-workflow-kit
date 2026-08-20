@@ -24,6 +24,7 @@ from livepeer_roboflow.capabilities.audio_promotions import (
     AUDIO_TTS_APPLICATION,
     AUDIO_TTS_CAPABILITY,
     AUDIO_TTS_PROFILE,
+    PreparedAudioJSONCall,
     SingleShotASRDriver,
     StemSeparationDriver,
     TextToSpeechDriver,
@@ -278,7 +279,7 @@ def test_audio_tts_media_type_uses_audio_default_not_json_transport_envelope(
             AUDIO_TTS_APPLICATION: SimpleNamespace(
                 data={"audio_base64": _b64(b"wav")},
                 content=None,
-                content_type="application/json",
+                content_type=" application/json ; charset=utf-8 ",
             )
         }
     )
@@ -296,6 +297,69 @@ def test_audio_tts_media_type_uses_audio_default_not_json_transport_envelope(
 
     assert result["data"]["content_type"] == "audio/wav"
     assert result["provider_metadata"]["response_content_type"] == "audio/wav"
+
+
+def test_audio_tts_prefers_response_data_hash_over_empty_content() -> None:
+    body = {"audio_base64": _b64(b"wav")}
+    result = TextToSpeechDriver().normalize(
+        {
+            "raw": {
+                "data": body,
+                "content": "",
+                "content_type": "application/json",
+            },
+            "request": PreparedAudioJSONCall(
+                app=AUDIO_TTS_APPLICATION,
+                payload={"text": "hello audio", "format": "wav"},
+                timeout_seconds=1.0,
+                request_bounds={},
+            ),
+        }
+    )
+
+    expected = json.dumps(
+        body,
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    metadata = result["provider_metadata"]
+    assert metadata["response_sha256"] == hashlib.sha256(expected).hexdigest()
+    assert "content_encoding" not in metadata
+
+
+@pytest.mark.parametrize(
+    "bad_response",
+    [
+        {"audio_url": "not a url"},
+        {"audio_url": "/tmp/tts.wav"},
+        {"audio_url": "file:///tmp/tts.wav"},
+        {"audio_url": "ipfs://bafybeifake"},
+        {"audio_url": "http://[::1"},
+        {"audio_url": "https://example.invalid/tts.wav\x00"},
+        SimpleNamespace(data={}, content="http://[::1", content_type="text/plain"),
+    ],
+)
+def test_audio_tts_rejects_non_http_audio_urls(
+    bad_response: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = FakeGatewaySDK({AUDIO_TTS_APPLICATION: bad_response})
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        with pytest.raises(FiniteWorkflowError) as exc_info:
+            runtime_module.run_async_sync(
+                runtime.execute(
+                    TextToSpeechDriver(),
+                    {"text": "hello audio", "output_format": "wav"},
+                )
+            )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert exc_info.value.code == "audio_tts_response_malformed"
 
 
 @pytest.mark.parametrize(
@@ -381,6 +445,32 @@ def test_audio_asr_accepts_line_wrapped_inline_base64(
 
     assert result["data"]["text"] == "hello world"
     assert sdk.call_runner_calls[0]["payload"]["audio"]["base64"] == encoded
+
+
+def test_audio_asr_duration_only_response_keeps_empty_segments(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver, inputs, app, _profile = _success_case("asr", tmp_path)
+    sdk = FakeGatewaySDK(
+        {
+            app: {
+                "text": "duration only transcript",
+                "duration_seconds": 2.5,
+            }
+        }
+    )
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(runtime.execute(driver, inputs))
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert result["data"]["text"] == "duration only transcript"
+    assert result["data"]["duration_seconds"] == 2.5
+    assert result["data"]["segments"] == []
+    assert result["data"]["chunks"] == []
 
 
 @pytest.mark.parametrize(
