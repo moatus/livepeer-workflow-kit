@@ -155,7 +155,7 @@
       "description": "Execution time reported by the Gateway route.",
       "usageField": "usage.seconds"
     },
-    "pricePerUnitWei": "6138554438",
+    "pricePerUnitWei": "6132365891",
     "pricingStatus": "supplemental_route_price_observed_unverified",
     "constraints": {
       "mode": "single-shot",
@@ -166,9 +166,9 @@
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
       "probeStatus": "route_contract_unresolved",
       "cost": {
-        "authorizedWei": "unknown",
-        "paidWei": "unknown",
-        "usd": "unknown"
+        "authorizedWei": "0",
+        "paidWei": "0",
+        "usd": "0"
       },
       "priorPaidAttempt": {
         "date": "2026-08-20",
@@ -184,6 +184,28 @@
         "paidWei": "unknown",
         "usd": "unknown",
         "outcome": "provider_transport_failed_livepeer_http_error"
+      },
+      "latestCappedWorkloadProbe": {
+        "date": "2026-08-20",
+        "sdkBranch": "feat/caller-spend-ceilings",
+        "sdkCommit": "859eeed",
+        "probeType": "capped_provider_workload",
+        "routeSource": "supplemental orchestrator discovery",
+        "configuredDiscoveryStatus": "not_routable_by_sdk",
+        "requestPath": "/",
+        "requestUrlSha256": "f3cf4261cd871af92d49eb3b0d5de3d6798bb373add789ddfcd8a7f5d54b0506",
+        "requestUrlScope": "supplemental_provenance_only",
+        "maxPriceWei": "10000000000",
+        "maxPriceSemantics": "SDK per-unit advertised-price ceiling; local authorizer capped cumulative probe authorization at 60000000000 wei",
+        "advertisedPricePerUnitWei": "6132365891",
+        "workUnit": "seconds",
+        "timeoutSeconds": 12,
+        "httpStatus": 404,
+        "responseBodyExcerpt": "404: Not Found",
+        "authorizedWei": "0",
+        "paidWei": "0",
+        "usd": "0",
+        "outcome": "http_404_from_advertised_app_url_before_payment_challenge"
       },
       "latestProbe": {
         "date": "2026-08-20",
@@ -229,7 +251,7 @@
     },
     {
       "method": "probe",
-      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for whisper-large-v3-asr. Supplemental apps.pon-eth.com discovery exposed a single-shot /app candidate; the d2ab414 preflight recorded 6169462517 wei/seconds, while the later unpaid route refresh observed 6138554438 wei/seconds. That refresh found GET /health returned 200 on the candidate app URL, but GET /openapi.json, /healthz, /v1/audio/transcriptions, and / returned 404, so no real work endpoint or request contract was identified. The earlier d2ab414 tiny capped JSON probe targeted the runner root and failed with provider_transport_failed/LivepeerHTTPError; status_code, URL, body excerpt, and authorized_wei were not captured in that paid attempt. The unpaid refresh used no authorization and recorded authorized_wei=0. No paid refresh POST was run, and the profile remains unverified."
+      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for whisper-large-v3-asr. Supplemental apps.pon-eth.com discovery exposed a single-shot /app candidate; the d2ab414 preflight recorded 6169462517 wei/seconds, the unpaid route refresh observed 6138554438 wei/seconds, and the final capped workload diagnostic observed 6132365891 wei/seconds. The route refresh found GET /health returned 200 on the candidate app URL, but GET /openapi.json, /healthz, /v1/audio/transcriptions, and / returned 404, so no real work endpoint or request contract was identified. The earlier d2ab414 tiny capped JSON probe targeted the runner root and failed with provider_transport_failed/LivepeerHTTPError; status_code, URL, body excerpt, and authorized_wei were not captured in that paid attempt. The final capped branch-SDK workload probe used max_price=10000000000 wei/seconds, targeted the same app URL root, and raised LivepeerHTTPError status 404 with body excerpt 404: Not Found before any payment challenge or authorization callback; authorized_wei=0, paid_wei=0, usd=0. The profile remains unverified."
     }
   ],
   "verification": {

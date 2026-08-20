@@ -15,22 +15,28 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
   discovery returned `NoRunnerAvailableError`; supplemental
   `apps.pon-eth.com` route discovery exposed a priced single-shot `/app`
   candidate, but unpaid route discovery found only app health and no
-  `/openapi.json` or concrete work endpoint. The d2ab414 tiny capped JSON
-  workload targeted the runner root and failed with
-  `provider_transport_failed` / `LivepeerHTTPError`; status_code, URL, body
-  excerpt, and `authorized_wei` were not captured, so spend is recorded as
-  unknown. That run's `max_price_wei=100000000000000` was an SDK
-  advertised-price ceiling, not a strict total-spend cap.
+  `/openapi.json` or concrete work endpoint. The final capped branch-SDK JSON
+  workload used `max_price=10000000000 wei/seconds` against the supplemental
+  app URL root and raised direct `LivepeerHTTPError` status 404 with body
+  excerpt `404: Not Found` before any payment challenge or authorization
+  callback; `authorized_wei=0`, `paid_wei=0`, `usd=0`. The catalog execution
+  reason is `discovery_unroutable` until signer-origin discovery exposes a
+  verified executable route. The earlier d2ab414 ASR workload still lacks a
+  captured authorization counter; that run's `max_price_wei=100000000000000`
+  was an SDK advertised-price ceiling, not a strict total-spend cap.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   `demucs-stem-split` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental
   `apps.pon-eth.com` route discovery exposed a priced single-shot `/app`
   candidate, but unpaid route discovery found only app health and no
-  `/openapi.json` or concrete work endpoint. The d2ab414 tiny capped JSON
-  workload targeted the runner root and failed with
-  `provider_transport_failed` / `LivepeerHTTPError`; status_code, URL, and
-  body excerpt were not captured, while `authorized_wei=0`, `paid_wei=0` were
-  captured.
+  `/openapi.json` or concrete work endpoint. The final capped branch-SDK JSON
+  workload used `max_price=10000000000 wei/seconds` against the supplemental
+  app URL root and raised direct `LivepeerHTTPError` status 404 with body
+  excerpt `404: Not Found` before any payment challenge or authorization
+  callback; `authorized_wei=0`, `paid_wei=0`, `usd=0`. The catalog execution
+  reason is `discovery_unroutable` until signer-origin discovery exposes a
+  verified executable route. The earlier d2ab414 workload captured
+  `authorized_wei=0`, `paid_wei=0` but not status code, URL, or body excerpt.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   `livepeer/parler-tts-mini` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental
@@ -40,17 +46,19 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
   typed-driver request shape. The profile records `/v1/tts` as the likely
   unverified request path, but empty `price_info` made a capped workload probe
   unenforceable (`Numeric max_price requires runner price metadata or
-  payment_unit`) before authorization.
+  payment_unit`) before authorization. The catalog execution reason is
+  `missing_price_info` until price metadata makes capped verification
+  enforceable.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   cumulative advertised-capability Phase 1-4 known authorized spend is
-  `85630754792 wei`; the post-review refresh added `0` known authorized wei.
-  Phase 3 no-ceiling session-bootstrap calls are unbounded in authorization
-  policy and unknown in emitted paid/total-spend metadata. The d2ab414 ASR
-  attempt's `max_price_wei=100000000000000` was an SDK advertised-price ceiling,
-  not a strict total-spend cap; the bounded diagnostic estimate from observed
-  price times timeout is `123389250340 wei`, not an actual paid-wei record.
-  Exact paid wei and USD remain unknown for successful branch-SDK calls, and no
-  paid POST was run in the post-review refresh.
+  `85630754792 wei`; the post-review route refresh and final capped audio
+  diagnostics added `0` known authorized wei. Phase 3 no-ceiling
+  session-bootstrap calls are unbounded in authorization policy and unknown in
+  emitted paid/total-spend metadata. The d2ab414 ASR attempt's
+  `max_price_wei=100000000000000` was an SDK advertised-price ceiling, not a
+  strict total-spend cap; the bounded diagnostic estimate from observed price
+  times timeout is `123389250340 wei`, not an actual paid-wei record. Exact paid
+  wei and USD remain unknown for successful branch-SDK calls.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Follow-up —
   `runtime._provider_error` flattens `LivepeerHTTPError` into
   `provider_transport_failed` without preserving status code, URL, or body

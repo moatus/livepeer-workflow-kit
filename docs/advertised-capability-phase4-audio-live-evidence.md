@@ -43,12 +43,42 @@ PY
 
 Cap-path preflights used direct branch-SDK `runner_selector(...)` followed by
 `call_runner(runner=<candidate>, max_price=1, payment_authorizer=<refuse>)`.
-The recorded paid workload attempts below were the d2ab414 attempts. The
-post-review refresh after f93961a7 used only unsigned GET requests with an
-8-second client timeout against public discovery, OpenAPI, health, and route
-metadata URLs; it did not load credentials, signer settings, or payment hooks.
-For the self-signed supplemental HTTPS route reproduction, TLS certificate
-verification was disabled for those unsigned GET requests.
+The recorded paid workload attempts below include the d2ab414 attempts and the
+final capped branch-SDK diagnostics in this lane. The post-review refresh after
+f93961a7 used only unsigned GET requests with an 8-second client timeout
+against public discovery, OpenAPI, health, and route metadata URLs; it did not
+load credentials, signer settings, or payment hooks. For the self-signed
+supplemental HTTPS route reproduction, TLS certificate verification was
+disabled for those unsigned GET requests.
+
+The final capped diagnostics used this command shape, with credentials expanded
+only in process memory and never printed:
+
+```text
+PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src:${PYTHONPATH:-} python3 - <<'PY'
+load_dotenv(".env")
+parsed = livepeer_gateway.parse_token(os.environ["LIVEPEER_GATEWAY_TOKEN"])
+cursor = await livepeer_gateway.runner_selector(
+  orchestrators=["https://apps.pon-eth.com:8935"],
+  app="<whisper-large-v3-asr|demucs-stem-split>",
+  signer_url=parsed["signer"],
+  signer_headers=parsed["signer_headers"],
+  max_price=10000000000,
+  payment_authorizer=<record-and-cap-at-60000000000-wei>,
+  timeout=8.0,
+)
+await livepeer_gateway.call_runner(
+  runner=cursor.candidates[0],
+  payload=<tiny-inline-wav-json>,
+  method="POST",
+  signer_url=parsed["signer"],
+  signer_headers=parsed["signer_headers"],
+  max_price=10000000000,
+  payment_authorizer=<same-authorizer>,
+  timeout=<12|15>,
+)
+PY
+```
 
 ## Route Discovery
 
@@ -72,11 +102,13 @@ routing:
 - `https://apps.pon-eth.com:8935/discovery`: `whisper-large-v3-asr`,
   single-shot `/app`. The d2ab414 preflight recorded
   `6169462517 wei/seconds`; the later unpaid route refresh observed
-  `6138554438 wei/seconds`.
+  `6138554438 wei/seconds`; the final capped workload diagnostic observed
+  `6132365891 wei/seconds`.
 - `https://apps.pon-eth.com:8935/discovery`: `demucs-stem-split`,
   single-shot `/app`. The d2ab414 preflight recorded
   `6169462517 wei/seconds`; the later unpaid route refresh observed
-  `6138554438 wei/seconds`.
+  `6138554438 wei/seconds`; the final capped workload diagnostic observed
+  `6132365891 wei/seconds`.
 - `https://ai-orch.transcode.ninja:48936/discovery`:
   `livepeer/parler-tts-mini`, single-shot `/app`, no `price_info`.
 
@@ -139,18 +171,23 @@ provable for that route.
 - Shape: generic Gateway JSON call, app `whisper-large-v3-asr`, tiny inline
   WAV payload, `response_format=verbose_json`, `language=en`.
 - Route source: supplemental `apps.pon-eth.com` orchestrator discovery.
-- SDK advertised-price ceiling: `max_price_wei=100000000000000`, timeout
-  20 seconds. This SDK value is not a strict total-spend cap.
-- Outcome: `provider_transport_failed / LivepeerHTTPError`.
+- SDK advertised-price ceiling: d2ab414 used
+  `max_price_wei=100000000000000`, timeout 20 seconds. The final direct
+  branch-SDK diagnostic used `max_price=10000000000 wei/seconds`, timeout 12
+  seconds, and a local authorizer that would refuse cumulative probe
+  authorization above `60000000000 wei`.
+- Final diagnostic request URL:
+  `https://apps.pon-eth.com:8935/apps/runner_kdnwtjmu/app`.
+- Outcome: direct SDK `LivepeerHTTPError`, HTTP status 404, body excerpt
+  `404: Not Found`.
 - Post-review diagnosis: this attempt targeted the runner root (`/`), but the
   refreshed unpaid route discovery did not find a published OpenAPI document
   or app-relative work endpoint for the current supplemental candidate.
-- Cost metadata: no successful provider metadata envelope was emitted; the
-  d2ab414 paid root-path script did not capture the runtime authorization
-  counter. The record also did not capture `LivepeerHTTPError.status_code`,
-  URL, or body excerpt, so the blocker diagnosis is not based on those
-  flattened details. The later unsigned GET route refresh used no credentials
-  or payment hooks and recorded `authorized_wei=0`.
+- Cost metadata: no successful provider metadata envelope was emitted. The
+  final direct branch-SDK diagnostic reached HTTP 404 before any payment
+  challenge or authorization callback, so it recorded `authorized_wei=0`,
+  `paid_wei=0`, `usd=0`. The older d2ab414 paid root-path script still did not
+  capture the runtime authorization counter.
 - Profile status: remains unverified; no schema or worked example was updated.
 
 `demucs-stem-split`:
@@ -158,17 +195,24 @@ provable for that route.
 - Shape: generic Gateway JSON call, app `demucs-stem-split`, tiny inline WAV
   payload, `stems=["vocals"]`, `format=wav`.
 - Route source: supplemental `apps.pon-eth.com` orchestrator discovery.
-- SDK advertised-price ceiling: `max_price_wei=100000000000000`, timeout
-  30 seconds. This SDK value is not a strict total-spend cap.
-- Outcome: `provider_transport_failed / LivepeerHTTPError`.
+- SDK advertised-price ceiling: d2ab414 used
+  `max_price_wei=100000000000000`, timeout 30 seconds. The final direct
+  branch-SDK diagnostic used `max_price=10000000000 wei/seconds`, timeout 15
+  seconds, and a local authorizer that would refuse cumulative probe
+  authorization above `60000000000 wei`.
+- Final diagnostic request URL:
+  `https://apps.pon-eth.com:8935/apps/runner_4uskiy3l/app`.
+- Outcome: direct SDK `LivepeerHTTPError`, HTTP status 404, body excerpt
+  `404: Not Found`.
 - Post-review diagnosis: this attempt targeted the runner root (`/`), but the
   refreshed unpaid route discovery did not find a published OpenAPI document
   or app-relative work endpoint for the current supplemental candidate.
 - Cost metadata: the d2ab414 paid root-path script captured
   `authorized_wei=0`, `paid_wei=0`, `usd=unknown`. The record did not capture
-  `LivepeerHTTPError.status_code`, URL, or body excerpt. The later unsigned
-  GET route refresh also used no credentials or payment hooks and recorded
-  `authorized_wei=0`.
+  `LivepeerHTTPError.status_code`, URL, or body excerpt. The final direct
+  branch-SDK diagnostic reached HTTP 404 before any payment challenge or
+  authorization callback, so it recorded `authorized_wei=0`, `paid_wei=0`,
+  `usd=0`.
 - Profile status: remains unverified; no schema or worked example was updated.
 
 ## Deferred LIVE Criteria Status
@@ -177,12 +221,12 @@ Phase 4 audio [LIVE] remains unmet for all three promoted apps:
 
 - `whisper-large-v3-asr`: unverified; configured SDK route absent, supplemental
   candidate has price metadata and health but no discovered work endpoint or
-  request contract; the prior root-path JSON failure is not a valid schema
-  diagnosis.
+  request contract; the final capped root-path JSON workload returned HTTP 404
+  before payment.
 - `demucs-stem-split`: unverified; configured SDK route absent, supplemental
   candidate has price metadata and health but no discovered work endpoint or
-  request contract; the prior root-path JSON failure is not a valid schema
-  diagnosis.
+  request contract; the final capped root-path JSON workload returned HTTP 404
+  before payment.
 - `livepeer/parler-tts-mini`: unverified; configured SDK route absent,
   supplemental route exposes real JSON work endpoints but omits price metadata,
   and the OpenAPI request fields do not match the shipped profile/typed-driver
@@ -191,7 +235,9 @@ Phase 4 audio [LIVE] remains unmet for all three promoted apps:
 Known additional authorized wei from captured Phase 4 metadata: `0`.
 The failed d2ab414 ASR paid attempt did not emit a known authorization counter,
 so it is not included in that known total. The post-review route refresh added
-`0` known authorized wei because it used only unsigned GET requests.
+`0` known authorized wei because it used only unsigned GET requests. The final
+capped workload diagnostics added `0` known authorized wei because both HTTP
+404 responses arrived before any payment challenge or authorization callback.
 
 Cumulative advertised-capability Phase 1-4 known authorized total from durable
 records: `85630754792 wei` (`43174981534 + 42455773258` from the Phase 3/vLLM
@@ -204,5 +250,5 @@ total-spend cap. If a bounded diagnostic estimate is needed for that one
 attempt, the d2ab414 advertised price multiplied by timeout gives
 `6169462517 wei/seconds * 20 seconds = 123389250340 wei`; this is an estimate,
 not proof of a total spend cap or actual paid wei. Exact paid wei and USD
-remain unknown for successful branch-SDK calls; no additional paid POST was run
-in this refresh, preserving the remaining approved $10 budget.
+remain unknown for successful branch-SDK calls; the final capped POSTs did not
+authorize or pay because both failed at HTTP 404 before payment.

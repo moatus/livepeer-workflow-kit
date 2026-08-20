@@ -2612,6 +2612,9 @@ def _typed_block_executability(
     item_executable = item.get("executable")
     if item_executable is False:
         return False, str(item.get("executable_reason") or "catalog_route_not_executable")
+    profile_blocker = _unverified_profile_executability_reason(item)
+    if profile_blocker:
+        return False, profile_blocker
     provider_availability = item.get("provider_availability")
     provider_availability = (
         provider_availability if isinstance(provider_availability, Mapping) else {}
@@ -2642,6 +2645,41 @@ def _typed_block_executability(
     ):
         return False, "provider_not_configured"
     return True, "installed_typed_block"
+
+
+def _unverified_profile_executability_reason(item: Mapping[str, Any]) -> str:
+    metadata = item.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    profile = metadata.get("interface_profile")
+    if not isinstance(profile, Mapping):
+        return ""
+    verification = profile.get("verification")
+    verification = verification if isinstance(verification, Mapping) else {}
+    if str(verification.get("status") or "").strip() == "verified":
+        return ""
+
+    network_binding = profile.get("networkBinding")
+    network_binding = network_binding if isinstance(network_binding, Mapping) else {}
+    extra = network_binding.get("extra")
+    extra = extra if isinstance(extra, Mapping) else {}
+    latest = extra.get("latestProbe")
+    latest = latest if isinstance(latest, Mapping) else {}
+    values = {
+        str(network_binding.get("pricingStatus") or "").strip(),
+        str(extra.get("probeStatus") or "").strip(),
+        str(latest.get("outcome") or "").strip(),
+        str(latest.get("priceInfo") or "").strip(),
+    }
+    if values.intersection({"price_metadata_missing", "missing"}):
+        return "missing_price_info"
+    configured_status = str(latest.get("configuredDiscoveryStatus") or "").strip()
+    if configured_status == "not_routable_by_sdk":
+        return "discovery_unroutable"
+    if "route_contract_unresolved" in values:
+        return "route_contract_unresolved"
+    if "failed_provider_transport" in values:
+        return "provider_transport_failed"
+    return "unverified_profile"
 
 
 def _generic_gateway_access(item: Mapping[str, Any]) -> tuple[bool, str, str]:

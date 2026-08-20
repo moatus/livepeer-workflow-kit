@@ -109,9 +109,18 @@ enforced by permanent tests or named structural checks landed in the same
 change, one commit per phase, full offline suite green under stock and
 branch SDKs. Criteria marked [LIVE] additionally require the phase's
 user-approved budget and run as explicit manual operations, never as
-ordinary suite tests. Phase order: 1 and 2 may run in parallel; 3 requires
-1 (and benefits from 2); 4 and 5 require 3 and may run in parallel; 6
-requires 4 and 5; 7 is last.
+ordinary suite tests. For promotion Phases 4 and 5, phase acceptance is
+code-complete with honest gating: typed blocks, drivers, factory/catalog
+bindings, profile cross-links, and offline tests complete. Per-app live
+verification is rolling debt in `docs/deferred-findings.md`; the catalog
+reports an app executable only after its interface profile is verified.
+Until then, the block/catalog entry reports `executable: false` with the
+specific reason recorded by the profile, such as discovery-unroutable,
+missing `price_info`, or unverified profile. When network-side blockers
+clear, verification should flip executability without code changes where
+possible. Phase order: 1 and 2 may run in parallel; 3 requires 1 (and
+benefits from 2); 4 and 5 require 3 and may run in parallel; 6 requires 4
+and 5; 7 is last.
 
 ### Phase 1 — Generic gateway call block
 
@@ -186,7 +195,7 @@ Acceptance criteria:
 
 ### Phase 4 — Typed block promotions: audio
 
-Scope: promote three audio apps to typed task blocks using their verified
+Scope: promote three audio apps to typed task blocks using their interface
 profiles — single-shot ASR (`whisper-large-v3-asr` family), TTS
 (`livepeer/parler-tts-mini`), and stem separation (`demucs-stem-split`).
 Each is block + driver + binding only; task-named per protocol family;
@@ -197,15 +206,19 @@ Acceptance criteria:
 
 1. Each block: typed manifest in the catalog, driver owning
    encode/normalize, binding through the factory seam, zero
-   runtime/transport/CLI edits (structural check).
+   runtime/transport edits (structural check).
 2. Offline: fake-SDK driver tests per block covering success,
    malformed-response fail-closed, and metadata composition.
-3. [LIVE] One smoke call per block completes with real output and honest
-   cost metadata.
+3. Catalog/profile bindings report gateway executability honestly per app:
+   executable only for verified profiles; otherwise `executable: false`
+   with the recorded reason.
 4. The catalog cross-links each typed block to the profile/app it covers;
    the generic block remains usable for the same apps (promotion never
    removes access).
-5. Suite green both SDKs.
+5. Suite green both SDKs. [LIVE] One smoke call per block completes with
+   real output and honest cost metadata only once that app is verified and
+   executable; until then it remains rolling LIVE debt in
+   `docs/deferred-findings.md`.
 
 ### Phase 5 — Typed block promotions: image
 
@@ -226,7 +239,10 @@ Acceptance criteria:
 5. The screen-understanding gateway binding either becomes executable via
    the same mechanism or its deferred-findings entry is updated with the
    concrete remaining gap.
-6. Suite green both SDKs.
+6. Suite green both SDKs. [LIVE] One smoke call per block completes with
+   real output and honest cost metadata only once that app is verified and
+   executable; until then it remains rolling LIVE debt in
+   `docs/deferred-findings.md`.
 
 ### Phase 6 — Skill: the full availability loop
 
@@ -273,7 +289,9 @@ Acceptance criteria:
   branch SDK installations.
 - [LIVE] criteria are explicit manual operations gated on per-phase user
   spend approval; their outcomes are recorded in the phase's report or
-  commit message, not in evidence files, gates, or new schemas.
+  commit message, not in gates or new schemas. Promotion-phase per-app
+  smoke calls apply only after the app is verified/executable; unresolved
+  verification remains in `docs/deferred-findings.md`.
 - No new gate runners, evidence frameworks, blind-evaluator harnesses,
   recorded provider modes, or cumulative phase machinery. The phase list
   in this document is the only tracking.

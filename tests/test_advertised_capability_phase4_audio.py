@@ -605,6 +605,48 @@ def test_generic_gateway_describe_cross_links_audio_profiles(
     assert profiles[AUDIO_TTS_APPLICATION]["request_path"] == "/v1/tts"
 
 
+def test_audio_catalog_access_is_false_until_profiles_verify(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(["capabilities", "--offline", "--json"])
+    output = json.loads(capsys.readouterr().out)
+    by_app = {
+        item["interface_profile"]["app"]: item
+        for item in output["result"]["manifest"]["items"]
+        if item.get("interface_profile", {}).get("app")
+        in {
+            AUDIO_ASR_APPLICATION,
+            AUDIO_TTS_APPLICATION,
+            AUDIO_STEM_SEPARATION_APPLICATION,
+        }
+    }
+
+    assert rc == 0
+    assert set(by_app) == {
+        AUDIO_ASR_APPLICATION,
+        AUDIO_TTS_APPLICATION,
+        AUDIO_STEM_SEPARATION_APPLICATION,
+    }
+    assert by_app[AUDIO_ASR_APPLICATION]["catalog_access"]["executable"] is False
+    assert by_app[AUDIO_ASR_APPLICATION]["catalog_access"]["reason"] == (
+        "discovery_unroutable"
+    )
+    assert by_app[AUDIO_STEM_SEPARATION_APPLICATION]["catalog_access"][
+        "executable"
+    ] is False
+    assert by_app[AUDIO_STEM_SEPARATION_APPLICATION]["catalog_access"]["reason"] == (
+        "discovery_unroutable"
+    )
+    assert by_app[AUDIO_TTS_APPLICATION]["catalog_access"]["executable"] is False
+    assert by_app[AUDIO_TTS_APPLICATION]["catalog_access"]["reason"] == (
+        "missing_price_info"
+    )
+    assert all(
+        item["catalog_access"]["verification_status"] == "unverified"
+        for item in by_app.values()
+    )
+
+
 def test_audio_profile_records_keep_live_smoke_unverified_until_success() -> None:
     paths = (
         ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json",
@@ -651,6 +693,7 @@ def test_audio_profiles_split_paid_attempts_from_unpaid_route_refresh() -> None:
     for record in (whisper, demucs):
         extra = record["networkBinding"]["extra"]
         paid = extra["priorPaidAttempt"]
+        capped = extra["latestCappedWorkloadProbe"]
         latest = extra["latestProbe"]
         assert paid["probeType"] == "capped_provider_workload"
         assert paid["requestPath"] == "/"
@@ -662,6 +705,13 @@ def test_audio_profiles_split_paid_attempts_from_unpaid_route_refresh() -> None:
         assert latest["authorizedWei"] == "0"
         assert latest["paidWei"] == "0"
         assert "maxPriceWei" not in latest
+        assert capped["probeType"] == "capped_provider_workload"
+        assert capped["maxPriceWei"] == "10000000000"
+        assert capped["httpStatus"] == 404
+        assert capped["responseBodyExcerpt"] == "404: Not Found"
+        assert capped["authorizedWei"] == "0"
+        assert capped["paidWei"] == "0"
+        assert capped["usd"] == "0"
 
 
 def test_parler_profile_records_unverified_openapi_route_mismatch() -> None:
