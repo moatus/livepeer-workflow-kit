@@ -19,6 +19,8 @@ DISCRIMINATOR_CONVENTION = (
 )
 LIVEPEER_BLOCK_SOURCE = "roboflow_livepeer_blocks"
 LIVEPEER_ORIGIN = "livepeer"
+LIVEPEER_RUNTIME_INIT_PARAMETER = "roboflow_livepeer_blocks.livepeer_runtime"
+LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER = "livepeer_runtime"
 
 _LIVEPEER_PROVIDERS = (ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER)
 _CONVERGED_BLOCK_CAPABILITIES = {
@@ -144,9 +146,71 @@ def is_livepeer_runtime_discriminator(block_type: str) -> bool:
     return _is_static_runtime_discriminator(requested)
 
 
+def block_requests_livepeer_runtime(block_type: str) -> bool:
+    """Return true when a registered block explicitly requests Livepeer runtime."""
+
+    requested = str(block_type or "").strip()
+    if not requested:
+        return False
+    if is_livepeer_runtime_discriminator(requested):
+        return True
+    try:
+        blocks = _describe_installed_blocks(dynamic_blocks=())
+    except (FiniteWorkflowError, ImportError, ModuleNotFoundError):
+        return False
+    for block in blocks:
+        discriminators = {
+            str(getattr(block, "manifest_type_identifier", "") or ""),
+            *(
+                str(alias)
+                for alias in getattr(block, "manifest_type_identifier_aliases", ())
+            ),
+        }
+        if requested not in discriminators:
+            continue
+        return LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER in _block_init_parameters(block)
+    return False
+
+
+def workflow_needs_livepeer_runtime(workflow: Mapping[str, Any]) -> bool:
+    """Return true only when at least one workflow step needs Livepeer runtime."""
+
+    steps = workflow.get("steps", [])
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
+        return False
+    return any(
+        isinstance(step, Mapping)
+        and block_requests_livepeer_runtime(str(step.get("type") or ""))
+        for step in steps
+    )
+
+
+def livepeer_runtime_init_parameters(runtime: Any) -> dict[str, Any]:
+    """Return the intentionally supported runtime init-parameter aliases."""
+
+    return {
+        LIVEPEER_RUNTIME_INIT_PARAMETER: runtime,
+        LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER: runtime,
+    }
+
+
 def _is_static_runtime_discriminator(block_type: str) -> bool:
     requested = str(block_type or "").strip()
     return requested in _STATIC_RUNTIME_DISCRIMINATORS or requested in _STATIC_RUNTIME_ALIASES
+
+
+def _block_init_parameters(block: Any) -> frozenset[str]:
+    block_class = getattr(block, "block_class", None)
+    getter = getattr(block_class, "get_init_parameters", None)
+    if not callable(getter):
+        return frozenset()
+    try:
+        parameters = getter()
+    except Exception:
+        return frozenset()
+    if not isinstance(parameters, Sequence) or isinstance(parameters, (str, bytes)):
+        return frozenset()
+    return frozenset(str(parameter) for parameter in parameters)
 
 
 @lru_cache(maxsize=1)

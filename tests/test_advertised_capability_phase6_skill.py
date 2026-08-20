@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any, get_args
 
 import pytest
 
 from livepeer_roboflow import cli
+import livepeer_roboflow.runtime as runtime_module
+from livepeer_roboflow import workflow_executor
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +48,7 @@ def _output(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 def _availability_section() -> str:
     skill = SKILL.read_text(encoding="utf-8")
     _, _, after_heading = skill.partition("## Availability Loop")
-    section, _, _ = after_heading.partition("## Authoring Notes")
+    section, _, _ = after_heading.partition("## Handoff")
     assert section.strip()
     return section
 
@@ -57,16 +62,91 @@ def _external_profile_plugin_source() -> str:
     return source.replace("# qwen_profile_plugin/__init__.py\n", "", 1)
 
 
+def _write_external_profile_plugin(tmp_path: Path) -> Path:
+    package = tmp_path / "qwen_profile_plugin"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        _external_profile_plugin_source(),
+        encoding="utf-8",
+    )
+    return package
+
+
+def _qwen_profile_workflow() -> dict[str, Any]:
+    return {
+        "version": "1.0",
+        "inputs": [
+            {
+                "type": "WorkflowParameter",
+                "name": "prompt",
+                "default_value": "Reply with OK.",
+            }
+        ],
+        "steps": [
+            {
+                "type": QWEN_PLUGIN_BLOCK,
+                "name": "qwen",
+                "prompt": "$inputs.prompt",
+                "max_tokens": 2,
+            }
+        ],
+        "outputs": [
+            {
+                "type": "JsonField",
+                "name": "text",
+                "selector": "$steps.qwen.text",
+            },
+            {
+                "type": "JsonField",
+                "name": "provider",
+                "selector": "$steps.qwen.provider_metadata",
+            },
+        ],
+    }
+
+
+def _run_cli_subprocess(
+    args: list[str],
+    *,
+    tmp_path: Path,
+    workflow_path: Path | None = None,
+) -> dict[str, Any]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(tmp_path), str(ROOT), env.get("PYTHONPATH", "")]
+    )
+    env["WORKFLOWS_PLUGINS"] = "qwen_profile_plugin"
+    completed = subprocess.run(
+        [sys.executable, "-m", "livepeer_roboflow", *args],
+        cwd=str(tmp_path),
+        env=env,
+        check=False,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    payload = json.loads(completed.stdout)
+    if workflow_path is not None:
+        assert str(workflow_path) in completed.stdout
+    return payload
+
+
 def test_phase6_skill_teaches_ordered_availability_loop_without_static_catalogs() -> None:
     skill = SKILL.read_text(encoding="utf-8")
     packaged = PLUGIN_SKILL.read_text(encoding="utf-8")
     section = _availability_section()
 
     assert packaged == skill
+    for reference in sorted((SKILL.parent / "references").glob("*.md")):
+        packaged_reference = PLUGIN_SKILL.parent / "references" / reference.name
+        assert packaged_reference.read_text(encoding="utf-8") == reference.read_text(
+            encoding="utf-8"
+        )
     ordered_needles = [
         "Discover the catalog and gap list",
         "Prefer a typed block when one exists",
-        "If no typed block fits but a supported profile exists",
+        "When a generic profile escape hatch is the right fit",
         "author it in an\n   external `WORKFLOWS_PLUGINS` package",
     ]
     positions = [section.index(needle) for needle in ordered_needles]
@@ -78,10 +158,25 @@ def test_phase6_skill_teaches_ordered_availability_loop_without_static_catalogs(
         f"livepeer-roboflow search --offline --offering {QWEN_OFFERING} --json",
         f"livepeer-roboflow describe-block {GATEWAY_CALL} --json",
         f"livepeer-roboflow describe-block {QWEN_PLUGIN_BLOCK} --json",
+        "livepeer-roboflow validate qwen-profile.workflow.json --json",
     ):
         assert command in section
+    assert (
+        "livepeer-roboflow run --workflow qwen-generic.workflow.json "
+        "--provider gateway_sdk --timeout-seconds 10 --json"
+    ) in section
     for forbidden in ("ledger", "tier", "milestone", "decision"):
-        assert re.search(rf"\b{re.escape(forbidden)}\b", skill.lower()) is None
+        for path in [
+            SKILL,
+            *sorted((SKILL.parent / "references").glob("*.md")),
+        ]:
+            assert (
+                re.search(
+                    rf"\b{re.escape(forbidden)}\b",
+                    path.read_text(encoding="utf-8").lower(),
+                )
+                is None
+            ), str(path)
 
     from roboflow_livepeer_blocks import load_blocks
 
@@ -159,12 +254,7 @@ def test_external_profile_plugin_example_registers_block_via_workflows_plugins(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    package = tmp_path / "qwen_profile_plugin"
-    package.mkdir()
-    (package / "__init__.py").write_text(
-        _external_profile_plugin_source(),
-        encoding="utf-8",
-    )
+    _write_external_profile_plugin(tmp_path)
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setenv("WORKFLOWS_PLUGINS", "qwen_profile_plugin")
 
@@ -197,3 +287,106 @@ def test_external_profile_plugin_example_registers_block_via_workflows_plugins(
         ]
     finally:
         blocks_loader.clear_caches()
+
+
+def test_external_profile_plugin_example_validates_via_documented_subprocess_path(
+    tmp_path: Path,
+) -> None:
+    _write_external_profile_plugin(tmp_path)
+    workflow_path = tmp_path / "qwen-profile.workflow.json"
+    workflow_path.write_text(json.dumps(_qwen_profile_workflow()), encoding="utf-8")
+
+    blocks = _run_cli_subprocess(
+        ["blocks", "--search", "qwen-profile", "--json"],
+        tmp_path=tmp_path,
+    )
+    [block] = [
+        item
+        for item in blocks["result"]["blocks"]
+        if item["discriminator"] == QWEN_PLUGIN_BLOCK
+    ]
+    assert block["source"] == "qwen_profile_plugin"
+
+    described = _run_cli_subprocess(
+        ["describe-block", QWEN_PLUGIN_BLOCK, "--json"],
+        tmp_path=tmp_path,
+    )
+    assert described["result"]["block"]["input_schema"]["required"] == ["prompt"]
+
+    validated = _run_cli_subprocess(
+        ["validate", str(workflow_path), "--json"],
+        tmp_path=tmp_path,
+        workflow_path=workflow_path,
+    )
+    assert validated["ok"] is True
+    assert validated["result"]["target_kind"] == "workflow"
+
+
+def test_external_profile_plugin_example_runs_with_offline_injected_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_external_profile_plugin(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("WORKFLOWS_PLUGINS", "qwen_profile_plugin")
+
+    from inference.core.workflows.execution_engine.introspection import blocks_loader
+
+    class OfflineRuntime:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+            self.closed = False
+
+        async def execute(self, _driver: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+            self.calls.append(dict(inputs))
+            return {
+                "status": "completed",
+                "data": {
+                    "data": {
+                        "choices": [
+                            {"message": {"content": "offline-qwen-ok"}}
+                        ]
+                    },
+                    "content": "{}",
+                    "content_type": "application/json",
+                },
+                "provider_metadata": {"provider": "offline"},
+                "usage": {},
+                "events": [],
+            }
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    runtime = OfflineRuntime()
+    monkeypatch.setattr(
+        runtime_module,
+        "create_livepeer_runtime",
+        lambda **_kwargs: runtime,
+    )
+    blocks_loader.clear_caches()
+    try:
+        result = workflow_executor.run_workflow(
+            _qwen_profile_workflow(),
+            provider="endpoint",
+        )
+    finally:
+        blocks_loader.clear_caches()
+
+    assert result.contains_livepeer_blocks is True
+    assert list(result.outputs) == [
+        {"text": "offline-qwen-ok", "provider": {"provider": "offline"}}
+    ]
+    assert runtime.calls == [
+        {
+            "app": "vllm/qwen3-coder-30b",
+            "request_path": "/v1/chat/completions",
+            "payload": {
+                "model": "qwen3-coder-30b",
+                "messages": [{"role": "user", "content": "Reply with OK."}],
+                "max_tokens": 2,
+                "temperature": 0,
+            },
+        }
+    ]
+    assert runtime.closed is True

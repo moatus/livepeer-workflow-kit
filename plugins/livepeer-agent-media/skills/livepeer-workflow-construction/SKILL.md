@@ -67,8 +67,8 @@ inspect a source checkout to finish a user task.
 
 For Livepeer blocks, run with `--provider endpoint` when endpoint API access
 is configured; run with `--provider gateway_sdk` when Gateway SDK access is
-configured, adding `--max-price-wei POSITIVE_INTEGER` when the call can spend
-funds. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
+configured; add optional `--max-price-wei POSITIVE_INTEGER` when the user
+wants to hard-cap Gateway SDK spend. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
 
 ## Authoring Notes
 
@@ -122,15 +122,15 @@ not have a typed block.
 
    Use the exact input and output names from `describe-block`.
 
-3. If no typed block fits but a supported profile exists, use the generic
-   Gateway call block with catalog values. Example step for the verified
+3. When a generic profile escape hatch is the right fit, use the Gateway call
+   block with catalog values. Example step for the verified
    `vllm/qwen3-coder-30b` profile:
 
    ```bash
    livepeer-roboflow search --offline --offering vllm-qwen3-coder-30b-sdk-canary --json
    livepeer-roboflow describe-block roboflow_livepeer_blocks/livepeer_gateway_call@v1 --json
    livepeer-roboflow validate qwen-generic.workflow.json --json
-   livepeer-roboflow run --workflow qwen-generic.workflow.json --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --timeout-seconds 10 --json
+   livepeer-roboflow run --workflow qwen-generic.workflow.json --provider gateway_sdk --timeout-seconds 10 --json
    ```
 
    ```json
@@ -169,6 +169,8 @@ not have a typed block.
    export WORKFLOWS_PLUGINS=qwen_profile_plugin
    livepeer-roboflow blocks --search qwen-profile --json
    livepeer-roboflow describe-block qwen_profile_plugin/qwen_profile_completion@v1 --json
+   livepeer-roboflow validate qwen-profile.workflow.json --json
+   livepeer-roboflow run --workflow qwen-profile.workflow.json --provider gateway_sdk --timeout-seconds 10 --json
    ```
 
 ## Handoff

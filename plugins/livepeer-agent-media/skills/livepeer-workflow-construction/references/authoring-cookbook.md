@@ -72,17 +72,20 @@ from a provider-specific nested field alone.
 
 Use this pattern when a catalog profile should become a reusable typed block
 without changing the installed Livepeer package. The example wraps the
-cataloged `vllm/qwen3-coder-30b` OpenAI-compatible profile.
+cataloged `vllm/qwen3-coder-30b` OpenAI-compatible profile. External manifest
+capability metadata is documentation-only today, so the executable contract is
+the explicit `livepeer_runtime` init parameter.
 
 ```python
 # qwen_profile_plugin/__init__.py
-from typing import Any, List, Literal, Type
+from typing import Any, List, Literal, Type, Union
 
 from pydantic import ConfigDict, Field
 from inference.core.workflows.execution_engine.entities.base import OutputDefinition
 from inference.core.workflows.execution_engine.entities.types import (
     DICTIONARY_KIND,
     STRING_KIND,
+    Selector,
 )
 from inference.core.workflows.prototypes.block import (
     BlockResult,
@@ -98,18 +101,13 @@ class QwenProfileCompletionManifest(WorkflowBlockManifest):
             "version": "v1",
             "short_description": "Typed wrapper for the cataloged Qwen profile.",
             "block_type": "model",
-            "capability": {
-                "task": "text.completion",
-                "application": "vllm/qwen3-coder-30b",
-                "api_profile": "openai.chat-completions@v1",
-                "transport": "gateway-sdk-json",
-                "execution_mode": "single_shot",
-            },
         }
     )
 
     type: Literal["qwen_profile_plugin/qwen_profile_completion@v1"]
-    prompt: str = Field(description="Prompt for the Qwen chat profile.")
+    prompt: Union[Selector(kind=[STRING_KIND]), str] = Field(
+        description="Prompt for the Qwen chat profile."
+    )
     max_tokens: int = Field(default=2, ge=1, le=16)
 
     @classmethod
@@ -135,14 +133,27 @@ class QwenProfileCompletionV1(WorkflowBlock):
 
     def run(self, prompt: str, max_tokens: int = 2) -> BlockResult:
         if self._runtime is None:
-            raise RuntimeError("LivepeerRuntime is required")
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Qwen profile completion requires an injected LivepeerRuntime",
+            )
+        execute = getattr(self._runtime, "execute", None)
+        if not callable(execute):
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            raise FiniteWorkflowError(
+                "livepeer_runtime_missing",
+                "Qwen profile completion requires an injected LivepeerRuntime",
+            )
         from livepeer_roboflow.capabilities.gateway_call import (
             GenericGatewayCallDriver,
         )
         from livepeer_roboflow.runtime import run_async_sync
 
         result = run_async_sync(
-            self._runtime.execute(
+            execute(
                 GenericGatewayCallDriver(),
                 {
                     "app": "vllm/qwen3-coder-30b",
@@ -156,6 +167,18 @@ class QwenProfileCompletionV1(WorkflowBlock):
                 },
             )
         )
+        if result.get("status") != "completed":
+            from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+
+            result_data = result.get("data")
+            code = result_data.get("code") if isinstance(result_data, dict) else None
+            summary = (
+                result_data.get("error") if isinstance(result_data, dict) else None
+            )
+            raise FiniteWorkflowError(
+                str(code or "qwen_profile_completion_failed"),
+                str(summary or "Qwen profile completion failed"),
+            )
         data = result.get("data", {}).get("data", {})
         choices = data.get("choices") if isinstance(data, dict) else []
         message = choices[0].get("message", {}) if choices else {}

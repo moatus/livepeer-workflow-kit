@@ -11,7 +11,11 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .block_catalog import is_livepeer_runtime_discriminator
+from .block_catalog import (
+    LIVEPEER_RUNTIME_INIT_PARAMETER,
+    livepeer_runtime_init_parameters,
+    workflow_needs_livepeer_runtime,
+)
 from .cli_contract import redact
 from .finite_workflow import (
     FiniteWorkflowError,
@@ -23,9 +27,6 @@ from .inference_environment import configure_workflow_only_inference
 from . import runtime as runtime_module
 from .runtime import close_runtime_sync
 from .runtime import validate_livepeer_runtime_options
-
-LIVEPEER_RUNTIME_INIT_PARAMETER = "roboflow_livepeer_blocks.livepeer_runtime"
-
 
 @dataclass(frozen=True)
 class WorkflowRunResult:
@@ -76,13 +77,7 @@ def load_workflow_json(path: str | Path) -> Mapping[str, Any]:
 
 
 def workflow_contains_livepeer_block(workflow: Mapping[str, Any]) -> bool:
-    for step in workflow.get("steps", []) or []:
-        if not isinstance(step, Mapping):
-            continue
-        block_type = str(step.get("type") or "")
-        if is_livepeer_runtime_discriminator(block_type):
-            return True
-    return False
+    return workflow_needs_livepeer_runtime(workflow)
 
 
 def run_workflow(
@@ -109,7 +104,7 @@ def run_workflow(
             max_price_wei=max_price_wei,
         )
         runtime_ref = _DeferredLivepeerRuntime()
-        init_parameters[LIVEPEER_RUNTIME_INIT_PARAMETER] = runtime_ref
+        init_parameters.update(livepeer_runtime_init_parameters(runtime_ref))
     factory = engine_factory or _stock_engine
     try:
         engine = factory(workflow, init_parameters, load_livepeer_plugin)

@@ -736,15 +736,15 @@ def _is_unregistered_block_error(exc: Exception) -> bool:
 
 def _validate_stock_graph(workflow: Mapping[str, Any]) -> None:
     try:
+        from .block_catalog import livepeer_runtime_init_parameters
+
         configure_workflow_only_inference()
         validate_with_roboflow(workflow, require_available=True)
         from inference.core.workflows.execution_engine.core import ExecutionEngine
 
         ExecutionEngine.init(
             workflow_definition=deepcopy(dict(workflow)),
-            init_parameters={
-                "roboflow_livepeer_blocks.livepeer_runtime": _StockValidationRuntime()
-            },
+            init_parameters=livepeer_runtime_init_parameters(_StockValidationRuntime()),
             max_concurrent_steps=1,
         )
     except FiniteWorkflowError:
