@@ -72,12 +72,17 @@ Result: failed closed.
 - `ok: false`
 - `error_code: text_completion_response_malformed`
 - `error: completion text must be a string`
-- Cost envelope: `authorized_wei=0`, `paid_wei=0`, USD unknown
+- CLI failure envelope reported `authorized_wei=0`, `paid_wei=0`, USD
+  unknown, but this is not trusted as a spend measurement because the
+  failure happened after the provider returned a response and the CLI falls
+  back to prepayment cost on post-response normalization failures. Recorded
+  spend for this lane is therefore `authorized_wei=unknown`,
+  `paid_wei=unknown`, USD unknown.
 
-This is honest typed-driver UX for the current live vLLM shape: the profile
-call can complete, but the typed text-completion block does not fabricate a
-string when the OpenAI-compatible response puts the two-token output in
-`message.reasoning` with `message.content: null`.
+This is honest typed-driver UX for the current live vLLM shape: the sibling
+generic profile call completed against the same app and showed the two-token
+output in `message.reasoning` with `message.content: null`; the typed block
+does not fabricate a string from that response shape.
 
 ## Task 2: Realtime Transcription
 
@@ -246,22 +251,37 @@ New Phase 7 lane workload ceilings:
 
 Known new authorized wei:
 
-- Typed text completion: `0`
+- Typed text completion: `unknown`; the CLI failure envelope reported `0`,
+  but that value is not trusted because the failure happened after a priced
+  provider response. A sibling generic call to the same app authorized
+  `42530744128` wei, so this lane likely authorized roughly `4.25e10` wei.
 - Generic vLLM Gateway call: `42530744128`
 - Realtime transcription: `62545211952`
 - Unverified ASR: `0`
-- Total known new authorized: `105075956080` wei
+- Total known new authorized: at least `105075956080` wei, plus the
+  unmeasured typed text-completion authorization.
 
 Known paid wei:
 
-- Typed text completion: `0`
+- Typed text completion: `unknown`
 - Unverified ASR: `0`
 - Generic vLLM Gateway call: `unknown`
 - Realtime transcription: `unknown`
 
 USD spend remains unknown where the provider metadata reports USD as unknown.
-The known authorized total is below the requested Phase 7 local ceiling of
-`250000000000000` wei.
+Even with an estimated `42530744128` wei typed-lane authorization, the Phase 7
+authorized total would be approximately `147606700208` wei, below the
+requested Phase 7 local ceiling of `250000000000000` wei.
+
+Known advertised-capability authorized spend across phases:
+
+- Phases 1-4 known authorized: `85630754792` wei
+- Phase 5 known authorized: `0` wei
+- Phase 6 known authorized: `0` wei; offline only
+- Phase 7 known authorized: at least `105075956080` wei, plus the unmeasured
+  typed text-completion authorization
+- Run-wide known authorized: at least `190706710872` wei, or approximately
+  `233237455000` wei including the typed-lane estimate
 
 ## Triage
 
@@ -269,6 +289,10 @@ Product-serving finding added to `docs/deferred-findings.md`: the verified
 typed text-completion path fails closed against the current live vLLM response
 shape while the generic profile path completes. I did not change profile
 verification, block executability, or catalog flags.
+
+Product-serving finding also added for the root cause of the typed lane's
+unknown spend: post-response failures currently lose measured authorization
+cost and the CLI reports a prepayment zero envelope instead.
 
 No new network-side ask was added. The unverified ASR blocker is already
 represented by `discovery_unroutable` in the catalog and by existing
@@ -301,4 +325,6 @@ Results:
 - Focused external-plugin tests: `2 passed`.
 - Focused Phase 6/spend-control/transcription tests: `29 passed`.
 - Full stock offline suite: `2104 passed, 44 skipped`.
+- Full branch-SDK offline suite: `2104 passed, 44 skipped` (reviewer run with
+  `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src`).
 - `git diff --check` passed before staging.
