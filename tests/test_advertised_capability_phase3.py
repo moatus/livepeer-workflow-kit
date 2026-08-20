@@ -164,7 +164,7 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
     assert "rembg-bg-remove" not in advertised
     assert advertised <= set(by_app)
     assert sum(record["recordType"] == "profile" for record in records) >= 1
-    assert sum(record["recordType"] == "research_failed" for record in records) >= 40
+    assert sum(record["recordType"] == "research_failed" for record in records) >= 37
     verified = [
         record
         for record in records
@@ -230,9 +230,7 @@ def test_interface_profile_verification_policy_requires_probe_provenance() -> No
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(invalid_verified)
 
-    invalid_research = json.loads(
-        json.dumps(_record_by_app()["rembg-bg-remove"])
-    )
+    invalid_research = json.loads(json.dumps(_record_by_app()["streamdiffusion-sdxl"]))
     invalid_research["verification"] = {
         "status": "verified",
         "verified": "2026-08-19",
@@ -323,7 +321,7 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     vllm_entries = registry.search(offering="vllm-qwen3-coder-30b-sdk-canary")
     assert len(vllm_entries) == 1
     vllm = vllm_entries[0]
-    rembg = registry.search(capability="rembg-bg-remove")[0]
+    rembg = registry.search(offering="rembg-bg-remove")[0]
     hello = registry.search(capability="livepeer-example/hello-world")[0]
 
     assert vllm.api_profile_id == "openai.chat-completions@v1"
@@ -349,13 +347,13 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     assert vllm.metadata["gateway_sdk"]["application_contract"][
         "model_binding"
     ] == "served_model"
-    assert rembg.metadata["research_failed"]["verification"] == {
+    assert rembg.metadata["interface_profile"]["verification"] == {
         "status": "unverified"
     }
-    assert len(rembg.metadata["research_failed"]["attempts"]) >= 3
-    assert rembg.providers == ()
-    assert rembg.transports == ()
-    assert rembg.features == ()
+    assert rembg.metadata["interface_profile"]["app"] == "rembg-bg-remove"
+    assert rembg.providers == ("gateway_sdk",)
+    assert rembg.transports == ("gateway-sdk-json",)
+    assert "driver-owned-media" in rembg.features
     assert hello.metadata["interface_profile"]["verification"] == {
         "status": "unverified",
     }
@@ -396,14 +394,15 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
     ]
     assert len(vllm_matches) == 1
     vllm = vllm_matches[0]
-    rembg = items[("rembg-bg-remove", "rembg-bg-remove")]
+    rembg = items[("image.background_removal", "rembg-bg-remove")]
     hello = items[("livepeer-example/hello-world", "livepeer-example/hello-world")]
     transcode = items[("transcode/ffmpeg", "transcode/ffmpeg")]
 
     assert vllm["coverage_status"] == "typed_block"
     assert vllm["interface_profile"]["verification_status"] == "verified"
-    assert rembg["coverage_status"] == "research_failed"
-    assert rembg["catalog_access"]["attempts"] >= 3
+    assert rembg["coverage_status"] == "typed_block"
+    assert rembg["catalog_access"]["executable"] is False
+    assert rembg["catalog_access"]["reason"] == "discovery_unroutable"
     assert hello["coverage_status"] == "profile_only"
     assert hello["interface_profile"]["verification_status"] == "unverified"
     assert hello["catalog_access"]["executable"] is False
@@ -441,7 +440,7 @@ def test_capabilities_catalog_surfaces_profile_verification_status(
     assert len(vllm_items) == 1
     vllm = vllm_items[0]
     by_key = {(item["capability"], item["offering"]): item for item in items}
-    rembg = by_key[("rembg-bg-remove", "rembg-bg-remove")]
+    rembg = by_key[("image.background_removal", "rembg-bg-remove")]
 
     assert vllm["interface_profile"]["verification_status"] == "verified"
     assert vllm["interface_profile"]["request_path"] == "/v1/chat/completions"
@@ -449,8 +448,8 @@ def test_capabilities_catalog_surfaces_profile_verification_status(
     assert vllm["capability"] == "text.completion"
     assert vllm["compatibility_status"] != "incompatible"
     assert vllm["catalog_access"]["reason"] != "sdk_application_contract_mismatch"
-    assert rembg["interface_profile"]["record_type"] == "research_failed"
-    assert rembg["coverage_status"] == "research_failed"
+    assert rembg["interface_profile"]["record_type"] == "profile"
+    assert rembg["coverage_status"] == "typed_block"
 
 
 def test_capabilities_and_search_surface_vllm_schema_example_and_caveats(
@@ -1182,7 +1181,7 @@ def test_interface_profile_loader_rejects_verified_without_probe(
 def test_interface_profile_loader_rejects_verified_research_failed(
     tmp_path: Path,
 ) -> None:
-    dishonest = json.loads(json.dumps(_record_by_app()["rembg-bg-remove"]))
+    dishonest = json.loads(json.dumps(_record_by_app()["streamdiffusion-sdxl"]))
     dishonest["verification"] = {
         "status": "verified",
         "verified": "2026-08-19",

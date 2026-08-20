@@ -50,7 +50,12 @@ LIVEPEER_AUDIO = "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1"
 LIVEPEER_AUDIO_STEM = "roboflow_livepeer_blocks/livepeer_audio_stem_separation@v1"
 LIVEPEER_AUDIO_TTS = "roboflow_livepeer_blocks/livepeer_text_to_speech@v1"
 LIVEPEER_GATEWAY_CALL = "roboflow_livepeer_blocks/livepeer_gateway_call@v1"
+LIVEPEER_IMAGE_BACKGROUND = (
+    "roboflow_livepeer_blocks/livepeer_image_background_removal@v1"
+)
 LIVEPEER_IMAGE = "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+LIVEPEER_IMAGE_UPSCALE = "roboflow_livepeer_blocks/livepeer_image_upscale@v1"
+LIVEPEER_TEXT_TO_IMAGE = "roboflow_livepeer_blocks/livepeer_text_to_image@v1"
 STOCK_CREDENTIAL_INPUT_BLOCK = "roboflow_core/anthropic_claude@v3"
 CONVERGED_LIVEPEER_BLOCKS = {
     LIVEPEER_AUDIO_ASR: "audio.asr",
@@ -59,7 +64,10 @@ CONVERGED_LIVEPEER_BLOCKS = {
     LIVEPEER_AUDIO_TTS: "audio.text_to_speech",
     LIVEPEER_AUDIO: "audio.transcription",
     LIVEPEER_GATEWAY_CALL: "gateway.call",
+    LIVEPEER_IMAGE_BACKGROUND: "image.background_removal",
     LIVEPEER_IMAGE: "image.analysis",
+    LIVEPEER_IMAGE_UPSCALE: "image.upscale",
+    LIVEPEER_TEXT_TO_IMAGE: "image.text_to_image",
 }
 
 

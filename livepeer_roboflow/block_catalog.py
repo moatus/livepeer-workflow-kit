@@ -28,7 +28,10 @@ _CONVERGED_BLOCK_CAPABILITIES = {
     "roboflow_livepeer_blocks/livepeer_text_to_speech@v1": "audio.text_to_speech",
     "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1": "audio.transcription",
     "roboflow_livepeer_blocks/livepeer_gateway_call@v1": "gateway.call",
+    "roboflow_livepeer_blocks/livepeer_image_background_removal@v1": "image.background_removal",
     "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1": "image.analysis",
+    "roboflow_livepeer_blocks/livepeer_image_upscale@v1": "image.upscale",
+    "roboflow_livepeer_blocks/livepeer_text_to_image@v1": "image.text_to_image",
 }
 _STATIC_RUNTIME_DISCRIMINATORS = frozenset(_CONVERGED_BLOCK_CAPABILITIES)
 _STATIC_RUNTIME_ALIASES = frozenset(

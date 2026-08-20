@@ -67,3 +67,33 @@ Observed data:
 
 Desired result: interface profiles can be verified from published schemas
 instead of probe archaeology.
+
+## 4. Phase 5 Image App Routing And Contracts
+
+Ask: make the promoted image apps routable through signer-origin discovery and
+publish their exact JSON/media contracts.
+
+Observed data:
+
+- `rembg-bg-remove`: Phase 5 added a typed driver-owned image URL/base64
+  payload contract, but configured SDK discovery did not expose a routable app
+  endpoint for a capped workload probe. Catalog reason:
+  `discovery_unroutable`.
+- `real-esrgan-upscale`: Foundation advertised the capability, but captured
+  configured discovery did not include a routable priced runner endpoint.
+  Catalog reason: `discovery_unroutable`.
+- `image-generation/black-forest-labs/FLUX.1-dev`: captured discovery includes
+  priced single-shot routes at `45174031628 wei/seconds`, but the exact
+  successful request/response schema is unresolved after prior provider
+  transport failure before payment. Phase 5 confirmed branch-SDK spend controls
+  are available, but did not send a paid workload without a concrete route
+  contract. Catalog reason:
+  `route_contract_unresolved`.
+- `livepeer_image_screen_understanding@v1`: the promoted image drivers now
+  solve remote-safe URL/base64 media payloads, but the existing screen
+  understanding path still needs a concrete verified advertised vision app
+  binding before Gateway executability can be reported honestly.
+
+Desired result: each promoted image profile can be verified with one capped
+successful probe and screen-understanding can bind to a concrete profiled
+vision app without local filesystem paths crossing the network.

@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "real-esrgan-upscale",
+  "mode": "single-shot",
+  "apiProfileId": "livepeer.image-upscale.single-shot-json@v1",
+  "offeringId": "real-esrgan-upscale",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image"],
+      "properties": {
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "oneOf": [
+            {"required": ["url"]},
+            {"required": ["base64"]}
+          ],
+          "properties": {
+            "url": {"type": "string"},
+            "base64": {"type": "string"},
+            "media_type": {"type": "string"}
+          }
+        },
+        "scale": {"type": "integer", "minimum": 1, "maximum": 8, "default": 2},
+        "format": {"type": "string", "default": "png"}
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "image_url": {"type": "string"},
+        "url": {"type": "string"},
+        "image_base64": {"type": "string"},
+        "base64": {"type": "string"},
+        "content_type": {"type": "string"},
+        "width": {"type": "integer"},
+        "height": {"type": "integer"}
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "image": {
+          "base64": "iVBORw0KGgo=",
+          "media_type": "image/png"
+        },
+        "scale": 2,
+        "format": "png"
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "image_url": "https://example.invalid/upscaled.png",
+        "content_type": "image/png",
+        "width": 2,
+        "height": 2
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.image-upscale.single-shot-json@v1",
+    "capabilityId": "image.upscale",
+    "offeringId": "real-esrgan-upscale",
+    "interactionMode": "single-shot",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "not_observed_due_to_discovery_unroutable",
+    "constraints": {
+      "mode": "single-shot",
+      "requestContentType": "application/json",
+      "mediaPayload": "driver_owned_url_or_base64",
+      "localFilesystemPaths": "forbidden_remote_payload"
+    },
+    "extra": {
+      "probeStatus": "not_routable_by_sdk",
+      "latestProbe": {
+        "date": "2026-08-20",
+        "probeType": "route_discovery_review",
+        "configuredDiscoveryStatus": "not_routable_by_sdk",
+        "outcome": "discovery_unroutable",
+        "authorizedWei": "0",
+        "paidWei": "0",
+        "summary": "Foundation advertised the capability but no configured routable runner with price metadata was available for a capped workload probe."
+      }
+    }
+  },
+  "tasks": [
+    "image.upscale"
+  ],
+  "features": [
+    "image",
+    "upscale",
+    "real-esrgan",
+    "json",
+    "driver-owned-media"
+  ],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "Phase 5 promotes image upscaling to a typed JSON media contract using driver-owned URL/base64 image payloads; this is not live verification of the advertised app."
+    },
+    {
+      "method": "source",
+      "sourcePath": "docs/advertised-capability-phase3-live-baseline.md",
+      "summary": "Phase 3 sweep found no published real-esrgan-upscale request/response schema and kept the app unverified."
+    },
+    {
+      "method": "probe",
+      "summary": "Phase 5 did not run a capped workload because the configured discovery data did not provide a routable priced app endpoint."
+    }
+  ],
+  "verification": {
+    "status": "unverified"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
+    "networkUsed": true
+  }
+}

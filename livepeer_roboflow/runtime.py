@@ -46,6 +46,15 @@ from .capabilities.image_analysis import (
     ImageAnalysisApplicationClient,
     ImageAnalysisDriver,
 )
+from .capabilities.image_promotions import (
+    IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
+    IMAGE_TEXT_TO_IMAGE_CAPABILITY,
+    IMAGE_UPSCALE_CAPABILITY,
+    BackgroundRemovalDriver,
+    ImageUpscaleDriver,
+    TextToImageDriver,
+    gateway_single_shot_image_driver_ids,
+)
 from .capabilities.gateway_call import (
     GATEWAY_CALL_CAPABILITY,
     GenericGatewayCallDriver,
@@ -344,6 +353,39 @@ _BASE_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
     AUDIO_STEM_SEPARATION_CAPABILITY: RuntimeDriverBinding(
         capability_id=AUDIO_STEM_SEPARATION_CAPABILITY,
         driver_id=StemSeparationDriver.driver_id,
+        providers=(GATEWAY_SDK_PROVIDER,),
+        executability={
+            GATEWAY_SDK_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+        },
+    ),
+    IMAGE_BACKGROUND_REMOVAL_CAPABILITY: RuntimeDriverBinding(
+        capability_id=IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
+        driver_id=BackgroundRemovalDriver.driver_id,
+        providers=(GATEWAY_SDK_PROVIDER,),
+        executability={
+            GATEWAY_SDK_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+        },
+    ),
+    IMAGE_UPSCALE_CAPABILITY: RuntimeDriverBinding(
+        capability_id=IMAGE_UPSCALE_CAPABILITY,
+        driver_id=ImageUpscaleDriver.driver_id,
+        providers=(GATEWAY_SDK_PROVIDER,),
+        executability={
+            GATEWAY_SDK_PROVIDER: {
+                "executable": True,
+                "reason": "provider_binding_available",
+            },
+        },
+    ),
+    IMAGE_TEXT_TO_IMAGE_CAPABILITY: RuntimeDriverBinding(
+        capability_id=IMAGE_TEXT_TO_IMAGE_CAPABILITY,
+        driver_id=TextToImageDriver.driver_id,
         providers=(GATEWAY_SDK_PROVIDER,),
         executability={
             GATEWAY_SDK_PROVIDER: {
@@ -1830,6 +1872,7 @@ def create_livepeer_runtime(
         for driver_id in (
             GenericGatewayCallDriver.driver_id,
             *gateway_single_shot_audio_driver_ids(),
+            *gateway_single_shot_image_driver_ids(),
         ):
             if driver_id in bound_application_clients:
                 continue

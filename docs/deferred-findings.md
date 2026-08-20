@@ -10,6 +10,38 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
 
 ## Open
 
+- [Advertised capability Phase 5 image lane, 2026-08-20] Phase 5 LIVE debt —
+  `rembg-bg-remove` has a typed block, driver-owned URL/base64 media payload
+  encoding, and an unverified interface profile, but remains unverified.
+  Phase 5 did not run a capped workload because configured signer-origin
+  discovery did not expose a routable app endpoint for the SDK call path.
+  The catalog execution reason is `discovery_unroutable`; authorized and paid
+  wei added by this diagnostic were `0`.
+- [Advertised capability Phase 5 image lane, 2026-08-20] Phase 5 LIVE debt —
+  `real-esrgan-upscale` has a typed block, driver-owned URL/base64 media
+  payload encoding, and an unverified interface profile, but remains
+  unverified. Foundation advertised the capability, but the captured configured
+  discovery data did not provide a routable priced app endpoint for a capped
+  workload probe. The catalog execution reason is `discovery_unroutable`;
+  authorized and paid wei added by this diagnostic were `0`.
+- [Advertised capability Phase 5 image lane, 2026-08-20] Phase 5 LIVE debt —
+  `image-generation/black-forest-labs/FLUX.1-dev` has a typed text-to-image
+  block and an unverified interface profile. Captured discovery includes priced
+  single-shot routes at `45174031628 wei/seconds`, but the exact successful
+  request/response contract remains unresolved after prior generic Gateway
+  transport failure before payment. Phase 5 confirmed branch-SDK spend-control
+  availability but did not send a paid workload without a concrete successful
+  route contract. The catalog execution reason is `route_contract_unresolved`;
+  no Phase 5 paid workload was run and added authorized/paid wei were `0`.
+- [Advertised capability Phase 5 image lane, 2026-08-20] Phase 5 blocker —
+  `livepeer_image_screen_understanding@v1` remains Gateway-non-executable with
+  `gateway_image_payload_unsupported`. Phase 5 solved remote-safe image
+  URL/base64 payloads for promoted image drivers, but the existing
+  screen-understanding path still writes a bounded local workflow frame and
+  invokes the older `image.analysis.http-json@v1` client without a verified
+  app/profile binding for that driver. Keep the blocker visible until the
+  screen-understanding driver is migrated onto the driver-owned media contract
+  and a concrete advertised vision app binding is selected.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   `whisper-large-v3-asr` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental

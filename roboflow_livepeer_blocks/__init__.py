@@ -80,6 +80,11 @@ def load_blocks():
     )
     from .gateway_call import LivepeerGatewayCallV1
     from .image_blocks import LivepeerImageScreenUnderstandingV1
+    from .image_promotions import (
+        LivepeerImageBackgroundRemovalV1,
+        LivepeerImageUpscaleV1,
+        LivepeerTextToImageV1,
+    )
     from .local_media import LivepeerLocalMediaTrimV1
     from .text_completion import LivepeerTextCompletionV1
 
@@ -88,8 +93,11 @@ def load_blocks():
         LivepeerAudioStemSeparationV1,
         LivepeerAudioTranscribeV1,
         LivepeerGatewayCallV1,
+        LivepeerImageBackgroundRemovalV1,
         LivepeerImageScreenUnderstandingV1,
+        LivepeerImageUpscaleV1,
         LivepeerLocalMediaTrimV1,
+        LivepeerTextToImageV1,
         LivepeerTextToSpeechV1,
         LivepeerTextCompletionV1,
     ]

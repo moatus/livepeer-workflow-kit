@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "image-generation/black-forest-labs/FLUX.1-dev",
+  "mode": "single-shot",
+  "apiProfileId": "livepeer.image-text-to-image.single-shot-json@v1",
+  "offeringId": "image-generation/black-forest-labs/FLUX.1-dev",
+  "request": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt"],
+      "properties": {
+        "prompt": {"type": "string", "minLength": 1},
+        "width": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 1024},
+        "height": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 1024},
+        "format": {"type": "string", "default": "png"},
+        "seed": {"type": "integer", "minimum": 1},
+        "num_inference_steps": {"type": "integer", "minimum": 1},
+        "guidance_scale": {"type": "number"}
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "images": {"type": "array"},
+        "image_url": {"type": "string"},
+        "url": {"type": "string"},
+        "image_base64": {"type": "string"},
+        "base64": {"type": "string"},
+        "content_type": {"type": "string"}
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "payload": {
+        "prompt": "red dot",
+        "width": 1024,
+        "height": 1024,
+        "format": "png"
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "images": [
+          {
+            "image_url": "https://example.invalid/flux.png",
+            "content_type": "image/png"
+          }
+        ]
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.image-text-to-image.single-shot-json@v1",
+    "capabilityId": "image.text_to_image",
+    "offeringId": "image-generation/black-forest-labs/FLUX.1-dev",
+    "interactionMode": "single-shot",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricePerUnitWei": "45174031628",
+    "pricingStatus": "observed",
+    "constraints": {
+      "mode": "single-shot",
+      "requestContentType": "application/json",
+      "mediaPayload": "driver_owned_generated_image_url_or_base64",
+      "localFilesystemPaths": "forbidden_remote_payload"
+    },
+    "extra": {
+      "probeStatus": "route_contract_unresolved",
+      "latestProbe": {
+        "date": "2026-08-20",
+        "probeType": "route_contract_review",
+        "configuredDiscoveryStatus": "routable_with_price",
+        "outcome": "route_contract_unresolved",
+        "authorizedWei": "0",
+        "paidWei": "0",
+        "pricePerUnitWei": "45174031628",
+        "summary": "Priced single-shot routes exist in captured discovery, but the successful request/response contract remains unverified after prior provider-transport failure."
+      },
+      "priorPaidAttempt": {
+        "date": "2026-08-19",
+        "probeType": "generic_gateway_call",
+        "outcome": "provider_transport_failed",
+        "authorizedWei": "0",
+        "paidWei": "0"
+      }
+    }
+  },
+  "tasks": [
+    "image.text_to_image"
+  ],
+  "features": [
+    "image",
+    "text-to-image",
+    "flux",
+    "json",
+    "driver-owned-media"
+  ],
+  "provenance": [
+    {
+      "method": "convention",
+      "summary": "Phase 5 promotes the FLUX text-to-image family to a typed JSON prompt contract with driver-normalized image URL/base64 outputs; this is not live verification of the advertised app."
+    },
+    {
+      "method": "source",
+      "sourcePath": "docs/advertised-capability-phase3-live-baseline.md",
+      "summary": "Phase 3 sweep found priced single-shot discovery for this app but no published exact schema."
+    },
+    {
+      "method": "probe",
+      "summary": "A prior generic Gateway probe failed with provider_transport_failed before payment; Phase 5 leaves the route contract unresolved rather than marking the profile verified."
+    }
+  ],
+  "verification": {
+    "status": "unverified"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
+    "networkUsed": true
+  }
+}

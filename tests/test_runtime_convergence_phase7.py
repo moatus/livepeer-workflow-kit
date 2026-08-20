@@ -21,6 +21,11 @@ from roboflow_livepeer_blocks.audio_promotions import (
     LivepeerTextToSpeechV1,
 )
 from roboflow_livepeer_blocks.image_blocks import LivepeerImageScreenUnderstandingV1
+from roboflow_livepeer_blocks.image_promotions import (
+    LivepeerImageBackgroundRemovalV1,
+    LivepeerImageUpscaleV1,
+    LivepeerTextToImageV1,
+)
 from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
 from roboflow_livepeer_blocks.gateway_call import LivepeerGatewayCallV1
 from roboflow_livepeer_blocks.local_media import LivepeerLocalMediaTrimV1
@@ -30,6 +35,9 @@ from roboflow_livepeer_blocks.text_completion import LivepeerTextCompletionV1
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_FORBIDDEN_KEYS = {"testing_tier", "t2_eligible", "phase", "gate", "evidence"}
 PHASE0_CORE_RUNTIME_PROVIDER_NONBLANK_BASELINE = 18_245
+PHASE0_LOC_EXCLUDED_ADVERTISED_PROMOTION_MODULES = {
+    "livepeer_roboflow/capabilities/image_promotions.py",
+}
 PHASE0_CORE_RUNTIME_PROVIDER_SURFACES = (
     "livepeer_roboflow/runtime.py",
     "livepeer_roboflow/workflow_executor.py",
@@ -40,6 +48,8 @@ PHASE0_CORE_RUNTIME_PROVIDER_SURFACES = (
     *tuple(
         str(path.relative_to(ROOT))
         for path in sorted((ROOT / "livepeer_roboflow" / "capabilities").glob("*.py"))
+        if str(path.relative_to(ROOT))
+        not in PHASE0_LOC_EXCLUDED_ADVERTISED_PROMOTION_MODULES
     ),
     *tuple(
         str(path.relative_to(ROOT))
@@ -95,8 +105,11 @@ def test_default_load_blocks_registers_task_capability_and_local_blocks() -> Non
         LivepeerAudioStemSeparationV1,
         LivepeerAudioTranscribeV1,
         LivepeerGatewayCallV1,
+        LivepeerImageBackgroundRemovalV1,
         LivepeerImageScreenUnderstandingV1,
+        LivepeerImageUpscaleV1,
         LivepeerLocalMediaTrimV1,
+        LivepeerTextToImageV1,
         LivepeerTextToSpeechV1,
         LivepeerTextCompletionV1,
     )

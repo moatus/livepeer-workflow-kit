@@ -1,0 +1,499 @@
+"""Phase 5 advertised-capability image typed block promotion coverage."""
+
+from __future__ import annotations
+
+import ast
+import base64
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Mapping
+
+import pytest
+
+from livepeer_roboflow import cli
+from livepeer_roboflow.capabilities.gateway_call import GenericGatewayCallDriver
+from livepeer_roboflow.capabilities.image_promotions import (
+    IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+    IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
+    IMAGE_BACKGROUND_REMOVAL_PROFILE,
+    IMAGE_TEXT_TO_IMAGE_APPLICATION,
+    IMAGE_TEXT_TO_IMAGE_CAPABILITY,
+    IMAGE_TEXT_TO_IMAGE_PROFILE,
+    IMAGE_UPSCALE_APPLICATION,
+    IMAGE_UPSCALE_CAPABILITY,
+    IMAGE_UPSCALE_PROFILE,
+    BackgroundRemovalDriver,
+    ImageUpscaleDriver,
+    TextToImageDriver,
+)
+from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+import livepeer_roboflow.runtime as runtime_module
+
+
+ROOT = Path(__file__).resolve().parents[1]
+IMAGE_BACKGROUND_BLOCK = (
+    "roboflow_livepeer_blocks/livepeer_image_background_removal@v1"
+)
+IMAGE_UPSCALE_BLOCK = "roboflow_livepeer_blocks/livepeer_image_upscale@v1"
+IMAGE_TEXT_TO_IMAGE_BLOCK = "roboflow_livepeer_blocks/livepeer_text_to_image@v1"
+IMAGE_SCREEN_BLOCK = (
+    "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+)
+GENERIC_GATEWAY_CALL_BLOCK = "roboflow_livepeer_blocks/livepeer_gateway_call@v1"
+GATEWAY_ENV = {
+    "LIVEPEER_GATEWAY_SIGNER_URL": "https://signer.invalid",
+    "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": '{"Authorization":"Bearer fixture"}',
+}
+
+
+class FakeGatewaySDK:
+    def __init__(self, responses: Mapping[str, Any]) -> None:
+        self.responses = dict(responses)
+        self.selector_calls: list[Mapping[str, Any]] = []
+        self.call_runner_calls: list[Mapping[str, Any]] = []
+
+    async def runner_selector(
+        self,
+        *,
+        signer_url: str | None = None,
+        signer_headers: Mapping[str, str] | None = None,
+        discovery_url: str | None = None,
+        discovery_headers: Mapping[str, str] | None = None,
+        orchestrators: list[str] | None = None,
+        app: str | None = None,
+        timeout: float = 5.0,
+    ) -> Any:
+        self.selector_calls.append(
+            {
+                "signer_url": signer_url,
+                "signer_headers": dict(signer_headers or {}),
+                "discovery_url": discovery_url,
+                "discovery_headers": dict(discovery_headers or {}),
+                "orchestrators": list(orchestrators or []),
+                "app": app,
+                "timeout": timeout,
+            }
+        )
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    runner_id=f"fake-{app}",
+                    app=app,
+                    mode="single-shot",
+                )
+            ]
+        )
+
+    async def call_runner(
+        self,
+        *,
+        runner: Any,
+        payload: Mapping[str, Any],
+        method: str = "POST",
+        signer_url: str | None = None,
+        signer_headers: Mapping[str, str] | None = None,
+        timeout: float = 5.0,
+    ) -> Any:
+        self.call_runner_calls.append(
+            {
+                "runner": runner,
+                "payload": dict(payload),
+                "method": method,
+                "signer_url": signer_url,
+                "signer_headers": dict(signer_headers or {}),
+                "timeout": timeout,
+            }
+        )
+        response = self.responses[str(runner.app)]
+        body = response(dict(payload), str(runner.app)) if callable(response) else response
+        if isinstance(body, SimpleNamespace):
+            return body
+        return SimpleNamespace(data=body, content=None, content_type="application/json")
+
+    async def reserve_session(self, **_kwargs: Any) -> Any:
+        return SimpleNamespace()
+
+    async def start_scope(self, _orch_url: Any, _req: Any, **_kwargs: Any) -> Any:
+        return SimpleNamespace()
+
+
+def _runtime_with_sdk(monkeypatch: pytest.MonkeyPatch, sdk: FakeGatewaySDK) -> Any:
+    monkeypatch.setattr(runtime_module, "load_gateway_sdk", lambda: sdk)
+    return runtime_module.create_livepeer_runtime(
+        provider="gateway_sdk",
+        max_price_wei=None,
+        timeout_seconds=30,
+        environ=GATEWAY_ENV,
+    )
+
+
+def _image_file(tmp_path: Path) -> Path:
+    path = tmp_path / "input.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+    return path
+
+
+def _b64(value: bytes) -> str:
+    return base64.b64encode(value).decode("ascii")
+
+
+def _success_case(name: str, tmp_path: Path) -> tuple[Any, dict[str, Any], str, str]:
+    image = _image_file(tmp_path)
+    if name == "background":
+        return (
+            BackgroundRemovalDriver(),
+            {"image_path": str(image), "output_format": "png"},
+            IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+            IMAGE_BACKGROUND_REMOVAL_PROFILE,
+        )
+    if name == "upscale":
+        return (
+            ImageUpscaleDriver(),
+            {"image_path": str(image), "scale": 2, "output_format": "png"},
+            IMAGE_UPSCALE_APPLICATION,
+            IMAGE_UPSCALE_PROFILE,
+        )
+    if name == "text_to_image":
+        return (
+            TextToImageDriver(),
+            {"prompt": "red dot", "width": 256, "height": 256},
+            IMAGE_TEXT_TO_IMAGE_APPLICATION,
+            IMAGE_TEXT_TO_IMAGE_PROFILE,
+        )
+    raise AssertionError(name)
+
+
+def _success_response(app: str) -> Mapping[str, Any]:
+    if app == IMAGE_BACKGROUND_REMOVAL_APPLICATION:
+        return {
+            "image_base64": _b64(b"transparent-png"),
+            "content_type": "image/png",
+        }
+    if app == IMAGE_UPSCALE_APPLICATION:
+        return {
+            "image_url": "https://example.invalid/upscaled.png",
+            "content_type": "image/png",
+            "width": 2,
+            "height": 2,
+        }
+    if app == IMAGE_TEXT_TO_IMAGE_APPLICATION:
+        return {
+            "images": [
+                {
+                    "url": "https://example.invalid/flux.png",
+                    "content_type": "image/png",
+                }
+            ]
+        }
+    raise AssertionError(app)
+
+
+@pytest.mark.parametrize("name", ["background", "upscale", "text_to_image"])
+def test_image_promotion_drivers_succeed_through_fake_gateway_sdk(
+    name: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver, inputs, app, profile = _success_case(name, tmp_path)
+    sdk = FakeGatewaySDK({app: _success_response(app)})
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(runtime.execute(driver, inputs))
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    metadata = result["provider_metadata"]
+    assert result["status"] == "completed"
+    assert metadata["provider"] == "gateway_sdk"
+    assert metadata["driver_id"] == driver.driver_id
+    assert metadata["application"] == app
+    assert metadata["protocol"] == profile
+    assert metadata["cost"]["native"]["authorized_wei"] == "0"
+    assert len(metadata["response_sha256"]) == 64
+    assert sdk.selector_calls[0]["app"] == app
+    assert sdk.call_runner_calls[0]["payload"] != {}
+    assert json.dumps(sdk.call_runner_calls[0]["payload"]).find(str(tmp_path)) == -1
+
+    data = result["data"]
+    if name == "background":
+        assert data["image_base64"] == _b64(b"transparent-png")
+        assert data["artifact"]["sha256"] == hashlib.sha256(
+            b"transparent-png"
+        ).hexdigest()
+    elif name == "upscale":
+        assert data["image_url"] == "https://example.invalid/upscaled.png"
+        assert data["artifact"]["width"] == 2
+    else:
+        assert data["image_urls"] == ["https://example.invalid/flux.png"]
+        assert data["artifacts"] == [
+            {
+                "kind": "image",
+                "url": "https://example.invalid/flux.png",
+                "content_type": "image/png",
+            }
+        ]
+
+
+def test_image_background_removal_accepts_byte_image_response_and_hashes_raw_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    image = b"\x89PNG\r\n\x1a\noutput"
+    sdk = FakeGatewaySDK(
+        {
+            IMAGE_BACKGROUND_REMOVAL_APPLICATION: SimpleNamespace(
+                data={},
+                content=image,
+                content_type="image/png",
+            )
+        }
+    )
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(
+            runtime.execute(
+                BackgroundRemovalDriver(),
+                {"image_base64": _b64(b"input"), "media_type": "image/png"},
+            )
+        )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert result["data"]["image_base64"] == _b64(image)
+    assert result["data"]["content_type"] == "image/png"
+    assert result["provider_metadata"]["response_sha256"] == (
+        hashlib.sha256(image).hexdigest()
+    )
+    assert result["provider_metadata"]["content_encoding"] == "base64"
+
+
+@pytest.mark.parametrize(
+    ("name", "bad_response", "expected_code"),
+    [
+        ("background", {}, "image_background_removal_response_malformed"),
+        ("upscale", {"image_url": "file:///tmp/out.png"}, "image_upscale_response_malformed"),
+        (
+            "text_to_image",
+            {"images": [{"url": "/tmp/flux.png"}]},
+            "image_text_to_image_response_malformed",
+        ),
+    ],
+)
+def test_image_promotion_drivers_fail_closed_on_malformed_response(
+    name: str,
+    bad_response: Mapping[str, Any],
+    expected_code: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver, inputs, app, _profile = _success_case(name, tmp_path)
+    sdk = FakeGatewaySDK({app: bad_response})
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        with pytest.raises(FiniteWorkflowError) as exc_info:
+            runtime_module.run_async_sync(runtime.execute(driver, inputs))
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert exc_info.value.code == expected_code
+    assert sdk.call_runner_calls, "driver reached only the fake SDK"
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+        IMAGE_UPSCALE_APPLICATION,
+        IMAGE_TEXT_TO_IMAGE_APPLICATION,
+    ],
+)
+def test_generic_gateway_call_remains_usable_for_promoted_image_apps(
+    app: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = FakeGatewaySDK(
+        {app: lambda payload, runner_app: {"ok": True, "app": runner_app, "echo": payload}}
+    )
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(
+            runtime.execute(
+                GenericGatewayCallDriver(),
+                {"app": app, "payload": {"ping": True}},
+            )
+        )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert result["data"]["data"] == {"ok": True, "app": app, "echo": {"ping": True}}
+    assert result["provider_metadata"]["driver_id"] == "gateway.call.single-shot-json@v1"
+    assert sdk.selector_calls[0]["app"] == app
+
+
+@pytest.mark.parametrize(
+    ("block_type", "capability", "driver_id", "app", "profile"),
+    [
+        (
+            IMAGE_BACKGROUND_BLOCK,
+            IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
+            BackgroundRemovalDriver.driver_id,
+            IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+            IMAGE_BACKGROUND_REMOVAL_PROFILE,
+        ),
+        (
+            IMAGE_UPSCALE_BLOCK,
+            IMAGE_UPSCALE_CAPABILITY,
+            ImageUpscaleDriver.driver_id,
+            IMAGE_UPSCALE_APPLICATION,
+            IMAGE_UPSCALE_PROFILE,
+        ),
+        (
+            IMAGE_TEXT_TO_IMAGE_BLOCK,
+            IMAGE_TEXT_TO_IMAGE_CAPABILITY,
+            TextToImageDriver.driver_id,
+            IMAGE_TEXT_TO_IMAGE_APPLICATION,
+            IMAGE_TEXT_TO_IMAGE_PROFILE,
+        ),
+    ],
+)
+def test_image_typed_blocks_have_catalog_manifests_and_profile_cross_links(
+    block_type: str,
+    capability: str,
+    driver_id: str,
+    app: str,
+    profile: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(["describe-block", block_type, "--json"])
+    output = json.loads(capsys.readouterr().out)
+    block = output["result"]["block"]
+
+    assert rc == 0
+    assert block["discriminator"] == block_type
+    assert block["livepeer"]["capability_id"] == capability
+    assert block["livepeer"]["driver_id"] == driver_id
+    assert block["livepeer"]["providers"] == ["gateway_sdk"]
+    assert block["livepeer"]["executability"]["gateway_sdk"] == {
+        "executable": True,
+        "reason": "provider_binding_available",
+    }
+    assert "provider_metadata" in block["output_schema"]["properties"]
+    profile_catalog = block["interface_profile_catalog"]
+    assert profile_catalog["verified_count"] == 0
+    assert profile_catalog["unverified_count"] == 1
+    item = profile_catalog["items"][0]
+    assert item["record_type"] == "profile"
+    assert item["app"] == app
+    assert item["mode"] == "single-shot"
+    assert item["apiProfileId"] == profile
+    assert item["offeringId"] == app
+    assert item["verification_status"] == "unverified"
+    assert item["request_content_type"] == "application/json"
+    assert item["response_content_type"] == "application/json"
+
+
+def test_image_catalog_access_is_false_until_profiles_verify(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(["capabilities", "--offline", "--json"])
+    output = json.loads(capsys.readouterr().out)
+    by_app = {
+        item["interface_profile"]["app"]: item
+        for item in output["result"]["manifest"]["items"]
+        if item.get("interface_profile", {}).get("app")
+        in {
+            IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+            IMAGE_UPSCALE_APPLICATION,
+            IMAGE_TEXT_TO_IMAGE_APPLICATION,
+        }
+    }
+
+    assert rc == 0
+    assert set(by_app) == {
+        IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+        IMAGE_UPSCALE_APPLICATION,
+        IMAGE_TEXT_TO_IMAGE_APPLICATION,
+    }
+    assert by_app[IMAGE_BACKGROUND_REMOVAL_APPLICATION]["catalog_access"][
+        "executable"
+    ] is False
+    assert by_app[IMAGE_BACKGROUND_REMOVAL_APPLICATION]["catalog_access"][
+        "reason"
+    ] == "discovery_unroutable"
+    assert by_app[IMAGE_UPSCALE_APPLICATION]["catalog_access"]["executable"] is False
+    assert by_app[IMAGE_UPSCALE_APPLICATION]["catalog_access"]["reason"] == (
+        "discovery_unroutable"
+    )
+    assert by_app[IMAGE_TEXT_TO_IMAGE_APPLICATION]["catalog_access"][
+        "executable"
+    ] is False
+    assert by_app[IMAGE_TEXT_TO_IMAGE_APPLICATION]["catalog_access"]["reason"] == (
+        "route_contract_unresolved"
+    )
+
+
+def test_screen_understanding_gateway_blocker_remains_visible(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(["describe-block", IMAGE_SCREEN_BLOCK, "--json"])
+    output = json.loads(capsys.readouterr().out)
+    gateway_status = output["result"]["block"]["livepeer"]["executability"][
+        "gateway_sdk"
+    ]
+
+    assert rc == 0
+    assert gateway_status["executable"] is False
+    assert gateway_status["reason"] == "gateway_image_payload_unsupported"
+    deferred = (ROOT / "docs/deferred-findings.md").read_text(encoding="utf-8")
+    assert "Advertised capability Phase 5 image lane" in deferred
+    assert "livepeer_image_screen_understanding@v1" in deferred
+
+
+def test_image_profiles_keep_live_smoke_unverified_until_success() -> None:
+    expected = {
+        "rembg-bg-remove.interface-profile.json": "discovery_unroutable",
+        "real-esrgan-upscale.interface-profile.json": "discovery_unroutable",
+        "image-generation-black-forest-labs-flux.1-dev.interface-profile.json": (
+            "route_contract_unresolved"
+        ),
+    }
+    for filename, outcome in expected.items():
+        record = json.loads((ROOT / "capability-manifests" / filename).read_text())
+        extra = record["networkBinding"]["extra"]
+        latest_probe = extra["latestProbe"]
+        assert record["verification"] == {"status": "unverified"}
+        assert record["sweep"]["networkUsed"] is True
+        assert "live sweep 2026-08-19T18:15Z" in record["sweep"]["source"]
+        assert latest_probe["date"] == "2026-08-20"
+        assert latest_probe["outcome"] == outcome
+        assert latest_probe["authorizedWei"] == "0"
+        assert latest_probe["paidWei"] == "0"
+        assert any(
+            item["method"] == "probe" and "Phase 5" in item["summary"]
+            for item in record["provenance"]
+        )
+
+
+def test_image_promotion_does_not_add_app_specific_runtime_transport_or_cli_branches() -> None:
+    app_ids = {
+        IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+        IMAGE_UPSCALE_APPLICATION,
+        IMAGE_TEXT_TO_IMAGE_APPLICATION,
+    }
+    scanned = (
+        ROOT / "livepeer_roboflow/runtime.py",
+        ROOT / "livepeer_roboflow/capabilities/adapters.py",
+        ROOT / "livepeer_roboflow/cli.py",
+    )
+    for path in scanned:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.If, ast.Match)):
+                continue
+            text = ast.get_source_segment(path.read_text(encoding="utf-8"), node) or ""
+            assert not any(app in text for app in app_ids), (path, text)

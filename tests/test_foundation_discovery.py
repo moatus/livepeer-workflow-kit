@@ -932,7 +932,8 @@ def test_cli_capabilities_prefers_foundation_and_keeps_stable_envelope(
         "result_count": 1,
     }
     assert any(
-        item["capability"] == "rembg-bg-remove"
+        item.get("interface_profile", {}).get("app") == "rembg-bg-remove"
+        and item["capability"] == "image.background_removal"
         for item in output["manifest"]["items"]
     )
     assert not any(
@@ -980,7 +981,7 @@ def test_cli_search_lists_research_failed_advertised_apps_as_gaps(
         [
             "search",
             "--capability",
-            "real-esrgan-upscale",
+            "sam3",
             "--json",
         ]
     )
@@ -1000,12 +1001,12 @@ def test_cli_search_lists_research_failed_advertised_apps_as_gaps(
         "attempts": 3,
     }
     assert gap["coverage_status"] == "research_failed"
-    assert gap["capability"] == "real-esrgan-upscale"
+    assert gap["capability"] == "sam3"
     assert set(gap["sources"]) == {"foundation", "local_manifest"}
     assert gap["price_per_work_unit_wei"] == ""
 
 
-def test_cli_search_retains_supplemental_research_failed_records(
+def test_cli_search_retains_supplemental_promoted_profile_records(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1019,7 +1020,7 @@ def test_cli_search_retains_supplemental_research_failed_records(
         [
             "search",
             "--capability",
-            "rembg-bg-remove",
+            "image.background_removal",
             "--json",
         ]
     )
@@ -1028,9 +1029,11 @@ def test_cli_search_retains_supplemental_research_failed_records(
     assert rc == 0
     assert output["count"] == 1
     item = output["items"][0]
-    assert item["coverage_status"] == "research_failed"
-    assert item["catalog_access"]["reason"] == "interface_profile_research_failed"
-    assert set(item["sources"]) == {"local_manifest"}
+    assert item["coverage_status"] == "typed_block"
+    assert item["interface_profile"]["app"] == "rembg-bg-remove"
+    assert item["catalog_access"]["executable"] is False
+    assert item["catalog_access"]["reason"] == "discovery_unroutable"
+    assert set(item["sources"]) == {"local_manifest", "roboflow_blocks"}
     assert output["advertised_gaps"] == []
 
 
