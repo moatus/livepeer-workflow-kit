@@ -86,7 +86,7 @@ class LivepeerAudioASRManifest(WorkflowBlockManifest):
     )
     audio_url: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
-        description="Optional remote audio URL. Exactly one audio source is required.",
+        description="Optional remote http(s) audio URL. Exactly one audio source is required.",
     )
     audio_base64: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
@@ -252,7 +252,7 @@ class LivepeerAudioStemSeparationManifest(WorkflowBlockManifest):
     )
     audio_url: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
-        description="Optional remote audio URL. Exactly one audio source is required.",
+        description="Optional remote http(s) audio URL. Exactly one audio source is required.",
     )
     audio_base64: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,

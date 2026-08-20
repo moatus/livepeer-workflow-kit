@@ -6,7 +6,7 @@ recorded here with the verdict that accepted them, instead of triggering new
 correction/review rounds. Address as scheduled work; remove entries when
 fixed, with a pointer to the fixing change.
 
-Format: `- [milestone/verdict date] severity — finding (source review)`
+Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
 
 ## Open
 
@@ -19,7 +19,8 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   workload targeted the runner root and failed with
   `provider_transport_failed` / `LivepeerHTTPError`; status_code, URL, body
   excerpt, and `authorized_wei` were not captured, so spend is recorded as
-  unknown and bounded by that run's `max_price_wei=100000000000000`.
+  unknown. That run's `max_price_wei=100000000000000` was an SDK
+  advertised-price ceiling, not a strict total-spend cap.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   `demucs-stem-split` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental
@@ -35,20 +36,27 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   discovery returned `NoRunnerAvailableError`; supplemental
   `ai-orch.transcode.ninja` route discovery exposed a single-shot `/app`
   candidate with real OpenAPI routes (`POST /v1/audio/speech` and
-  `POST /v1/tts`), but its empty `price_info` made a capped workload probe
+  `POST /v1/tts`) whose request fields do not match the shipped profile or
+  typed-driver request shape. The profile records `/v1/tts` as the likely
+  unverified request path, but empty `price_info` made a capped workload probe
   unenforceable (`Numeric max_price requires runner price metadata or
   payment_unit`) before authorization.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   cumulative advertised-capability Phase 1-4 known authorized spend is
-  `85630754792 wei`; the conservative bound including the one uncaptured
-  d2ab414 ASR attempt is `100085630754792 wei`. Exact paid wei and USD remain
-  unknown for successful branch-SDK calls, and no paid POST was run in the
-  post-review refresh.
-- [Advertised capability live safety, 2026-08-20] Safety rule — do not run
-  no-ceiling paid workload calls through installed SDKs that lack spend-control
-  hooks. If a ceiling is requested and the installed SDK cannot enforce it,
-  fail closed with `sdk_spend_controls_unavailable`; if no enforceable ceiling
-  is available, defer the LIVE criterion instead of probing.
+  `85630754792 wei`; the post-review refresh added `0` known authorized wei.
+  Phase 3 no-ceiling session-bootstrap calls are unbounded in authorization
+  policy and unknown in emitted paid/total-spend metadata. The d2ab414 ASR
+  attempt's `max_price_wei=100000000000000` was an SDK advertised-price ceiling,
+  not a strict total-spend cap; the bounded diagnostic estimate from observed
+  price times timeout is `123389250340 wei`, not an actual paid-wei record.
+  Exact paid wei and USD remain unknown for successful branch-SDK calls, and no
+  paid POST was run in the post-review refresh.
+- [Advertised capability Phase 4 audio lane, 2026-08-20] Follow-up —
+  `runtime._provider_error` flattens `LivepeerHTTPError` into
+  `provider_transport_failed` without preserving status code, URL, or body
+  excerpt. Keep the current fail-closed behavior, but add a structured,
+  redacted diagnostic envelope so future route/profile failures can distinguish
+  HTTP status, route, and response-shape blockers without exposing credentials.
 - [Advertised capability request-path amendment review, 2026-08-19] Follow-up —
   `sdk_request_path_unsupported` is covered only on the request-path execution
   path; broaden timing/coverage later without changing Phase 1 spend semantics.

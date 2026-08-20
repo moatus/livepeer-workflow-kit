@@ -170,6 +170,21 @@
         "paidWei": "unknown",
         "usd": "unknown"
       },
+      "priorPaidAttempt": {
+        "date": "2026-08-20",
+        "commit": "d2ab414",
+        "probeType": "capped_provider_workload",
+        "requestPath": "/",
+        "maxPriceWei": "100000000000000",
+        "maxPriceSemantics": "SDK advertised-price ceiling, not a strict total-spend cap",
+        "advertisedPricePerUnitWei": "6169462517",
+        "workUnit": "seconds",
+        "timeoutSeconds": 20,
+        "authorizedWei": "unknown",
+        "paidWei": "unknown",
+        "usd": "unknown",
+        "outcome": "provider_transport_failed_livepeer_http_error"
+      },
       "latestProbe": {
         "date": "2026-08-20",
         "probeType": "unpaid_route_discovery",
@@ -184,8 +199,8 @@
         "getHealthStatus": 200,
         "getAudioTranscriptionsStatus": 404,
         "requestPath": "unresolved",
-        "authorizedWei": "unknown",
-        "paidWei": "unknown",
+        "authorizedWei": "0",
+        "paidWei": "0",
         "usd": "unknown",
         "outcome": "no_published_work_endpoint_or_request_contract"
       }
@@ -214,7 +229,7 @@
     },
     {
       "method": "probe",
-      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for whisper-large-v3-asr. Supplemental apps.pon-eth.com discovery exposed a single-shot /app candidate at 6138554438 wei/seconds. A later unpaid route refresh found GET /health returned 200 on the candidate app URL, but GET /openapi.json, /healthz, /v1/audio/transcriptions, and / returned 404, so no real work endpoint or request contract was identified. The earlier d2ab414 tiny capped JSON probe targeted the runner root and failed with provider_transport_failed/LivepeerHTTPError; status_code, URL, body excerpt, and authorized_wei were not captured in that record. No paid refresh POST was run, and the profile remains unverified."
+      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for whisper-large-v3-asr. Supplemental apps.pon-eth.com discovery exposed a single-shot /app candidate; the d2ab414 preflight recorded 6169462517 wei/seconds, while the later unpaid route refresh observed 6138554438 wei/seconds. That refresh found GET /health returned 200 on the candidate app URL, but GET /openapi.json, /healthz, /v1/audio/transcriptions, and / returned 404, so no real work endpoint or request contract was identified. The earlier d2ab414 tiny capped JSON probe targeted the runner root and failed with provider_transport_failed/LivepeerHTTPError; status_code, URL, body excerpt, and authorized_wei were not captured in that paid attempt. The unpaid refresh used no authorization and recorded authorized_wei=0. No paid refresh POST was run, and the profile remains unverified."
     }
   ],
   "verification": {

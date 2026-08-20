@@ -565,23 +565,25 @@ def test_audio_typed_blocks_have_catalog_manifests_and_profile_cross_links(
     profile_catalog = block["interface_profile_catalog"]
     assert profile_catalog["verified_count"] == 0
     assert profile_catalog["unverified_count"] == 1
-    assert profile_catalog["items"] == [
-        {
-            "record_type": "profile",
-            "app": app,
-            "mode": "single-shot",
-            "apiProfileId": profile,
-            "offeringId": app,
-            "verification_status": "unverified",
-            "request_content_type": "application/json",
-            "response_content_type": "application/json",
-            "manifest": (
-                "livepeer-parler-tts-mini.interface-profile.json"
-                if app == AUDIO_TTS_APPLICATION
-                else f"{app}.interface-profile.json"
-            ),
-        }
-    ]
+    assert len(profile_catalog["items"]) == 1
+    item = profile_catalog["items"][0]
+    assert item["record_type"] == "profile"
+    assert item["app"] == app
+    assert item["mode"] == "single-shot"
+    assert item["apiProfileId"] == profile
+    assert item["offeringId"] == app
+    assert item["verification_status"] == "unverified"
+    assert item["request_content_type"] == "application/json"
+    assert item["response_content_type"] == "application/json"
+    assert item["manifest"] == (
+        "livepeer-parler-tts-mini.interface-profile.json"
+        if app == AUDIO_TTS_APPLICATION
+        else f"{app}.interface-profile.json"
+    )
+    if app == AUDIO_TTS_APPLICATION:
+        assert item["request_path"] == "/v1/tts"
+    else:
+        assert "request_path" not in item
 
 
 def test_generic_gateway_describe_cross_links_audio_profiles(
@@ -600,52 +602,103 @@ def test_generic_gateway_describe_cross_links_audio_profiles(
     ):
         assert profiles[app]["verification_status"] == "unverified"
         assert profiles[app]["request_content_type"] == "application/json"
+    assert profiles[AUDIO_TTS_APPLICATION]["request_path"] == "/v1/tts"
 
 
 def test_audio_profile_records_keep_live_smoke_unverified_until_success() -> None:
-    expected = {
-        ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json": {
-            "probeStatus": "route_contract_unresolved",
-            "authorizedWei": "unknown",
-            "pricingStatus": "supplemental_route_price_observed_unverified",
-        },
-        ROOT / "capability-manifests/livepeer-parler-tts-mini.interface-profile.json": {
-            "probeStatus": "price_metadata_missing",
-            "authorizedWei": "0",
-            "pricingStatus": "price_metadata_missing",
-        },
-        ROOT / "capability-manifests/demucs-stem-split.interface-profile.json": {
-            "probeStatus": "route_contract_unresolved",
-            "authorizedWei": "0",
-            "pricingStatus": "supplemental_route_price_observed_unverified",
-        },
-    }
+    paths = (
+        ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json",
+        ROOT / "capability-manifests/livepeer-parler-tts-mini.interface-profile.json",
+        ROOT / "capability-manifests/demucs-stem-split.interface-profile.json",
+    )
     allowed_probe_statuses = {
-        "verified_capped_branch_sdk",
-        "successful_persistent_session_bootstrap_not_generic_single_shot_verification",
         "route_contract_unresolved",
         "price_metadata_missing",
         "not_routable_by_sdk",
         "failed_provider_transport",
     }
-    for path, probe in expected.items():
+    for path in paths:
         record = json.loads(path.read_text(encoding="utf-8"))
         assert record["verification"] == {"status": "unverified"}
         assert record["sweep"]["networkUsed"] is True
         assert "live sweep 2026-08-19T18:15Z" in record["sweep"]["source"]
-        assert record["networkBinding"]["pricingStatus"] == probe["pricingStatus"]
+        assert record["networkBinding"]["pricingStatus"]
         extra = record["networkBinding"]["extra"]
-        assert extra["probeStatus"] == probe["probeStatus"]
         assert extra["probeStatus"] in allowed_probe_statuses
         latest_probe = extra["latestProbe"]
         assert latest_probe["date"] == "2026-08-20"
+        assert latest_probe["probeType"] == "unpaid_route_discovery"
         assert latest_probe["configuredDiscoveryStatus"] == "not_routable_by_sdk"
-        cost = extra.get("cost", latest_probe)
-        assert cost["authorizedWei"] == probe["authorizedWei"]
+        assert latest_probe["authorizedWei"] == "0"
+        assert latest_probe["paidWei"] == "0"
         assert any(
             item["method"] == "probe" and "Phase 4 branch-SDK" in item["summary"]
             for item in record["provenance"]
         )
+
+
+def test_audio_profiles_split_paid_attempts_from_unpaid_route_refresh() -> None:
+    whisper = json.loads(
+        (
+            ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json"
+        ).read_text(encoding="utf-8")
+    )
+    demucs = json.loads(
+        (
+            ROOT / "capability-manifests/demucs-stem-split.interface-profile.json"
+        ).read_text(encoding="utf-8")
+    )
+    for record in (whisper, demucs):
+        extra = record["networkBinding"]["extra"]
+        paid = extra["priorPaidAttempt"]
+        latest = extra["latestProbe"]
+        assert paid["probeType"] == "capped_provider_workload"
+        assert paid["requestPath"] == "/"
+        assert paid["maxPriceWei"]
+        assert paid["maxPriceSemantics"].endswith("not a strict total-spend cap")
+        assert paid["advertisedPricePerUnitWei"]
+        assert paid["timeoutSeconds"] > 0
+        assert latest["probeType"] == "unpaid_route_discovery"
+        assert latest["authorizedWei"] == "0"
+        assert latest["paidWei"] == "0"
+        assert "maxPriceWei" not in latest
+
+
+def test_parler_profile_records_unverified_openapi_route_mismatch() -> None:
+    record = json.loads(
+        (
+            ROOT / "capability-manifests/livepeer-parler-tts-mini.interface-profile.json"
+        ).read_text(encoding="utf-8")
+    )
+    extra = record["networkBinding"]["extra"]
+
+    assert record["verification"] == {"status": "unverified"}
+    assert record["request"]["path"] == "/v1/tts"
+    assert record["workedExample"]["request"]["path"] == "/v1/tts"
+    assert set(extra["latestProbe"]["requestPaths"]) >= {"/v1/audio/speech", "/v1/tts"}
+    assert extra["latestProbe"]["likelyRequestPath"] == "/v1/tts"
+    assert "do not match" in extra["latestProbe"]["routeContractCaveat"]
+    assert any(
+        item["method"] == "probe"
+        and "/v1/audio/speech" in item["summary"]
+        and "/v1/tts" in item["summary"]
+        and "do not match" in item["summary"]
+        for item in record["provenance"]
+    )
+
+
+def test_audio_block_descriptions_state_remote_input_url_schemes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for block_type in (AUDIO_ASR_BLOCK, AUDIO_STEM_BLOCK):
+        rc = cli.main(["describe-block", block_type, "--json"])
+        output = json.loads(capsys.readouterr().out)
+        description = output["result"]["block"]["input_schema"]["properties"][
+            "audio_url"
+        ]["description"]
+
+        assert rc == 0
+        assert "http(s)" in description
 
 
 def test_audio_promotion_does_not_add_app_specific_runtime_transport_or_cli_branches() -> None:

@@ -7,6 +7,7 @@
   "offeringId": "livepeer/parler-tts-mini",
   "request": {
     "contentType": "application/json",
+    "path": "/v1/tts",
     "schema": {
       "type": "object",
       "additionalProperties": false,
@@ -86,6 +87,7 @@
   "workedExample": {
     "request": {
       "contentType": "application/json",
+      "path": "/v1/tts",
       "payload": {
         "text": "Hello from Livepeer.",
         "format": "wav"
@@ -137,6 +139,8 @@
           "/v1/audio/speech",
           "/v1/tts"
         ],
+        "likelyRequestPath": "/v1/tts",
+        "routeContractCaveat": "OpenAPI request fields observed on both JSON routes do not match this unverified profile or the shipped typed-driver request shape.",
         "requestContentType": "application/json",
         "priceInfo": "missing",
         "authorizedWei": "0",
@@ -167,7 +171,7 @@
     },
     {
       "method": "probe",
-      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for livepeer/parler-tts-mini. Supplemental ai-orch.transcode.ninja discovery exposed a single-shot /app candidate with no price_info. A later unpaid route refresh found GET /openapi.json and /healthz returned 200 on the candidate app URL, and OpenAPI advertised POST /v1/audio/speech and POST /v1/tts with application/json request bodies. The earlier 1 wei capped call-path check failed before authorization with Numeric max_price requires runner price metadata or payment_unit. No provider workload probe was run because spend control was not provable for that runner, and the profile remains unverified."
+      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for livepeer/parler-tts-mini. Supplemental ai-orch.transcode.ninja discovery exposed a single-shot /app candidate with no price_info. A later unpaid route refresh found GET /openapi.json and /healthz returned 200 on the candidate app URL, and OpenAPI advertised POST /v1/audio/speech and POST /v1/tts with application/json request bodies. The /v1/tts route is recorded as the likely request path for the unverified profile, but the OpenAPI request fields observed on both routes do not match this profile or the shipped typed-driver request shape. The earlier 1 wei capped call-path check failed before authorization with Numeric max_price requires runner price metadata or payment_unit. No provider workload probe was run because spend control was not provable for that runner, and the profile remains unverified."
     }
   ],
   "verification": {

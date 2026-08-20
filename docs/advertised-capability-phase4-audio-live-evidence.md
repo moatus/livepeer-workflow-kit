@@ -8,10 +8,10 @@ This note records the batched Phase 4 audio profile verification lane for
 `livepeer/parler-tts-mini`. It is not a gate, evidence schema, or acceptance
 claim.
 
-All SDK checks used:
+All SDK checks used a local branch SDK checkout on `PYTHONPATH`:
 
 ```text
-PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src:$PYTHONPATH
+PYTHONPATH=<livepeer-python-gateway checkout>/src:$PYTHONPATH
 ```
 
 The branch SDK was `livepeer-python-gateway` branch
@@ -47,6 +47,8 @@ The recorded paid workload attempts below were the d2ab414 attempts. The
 post-review refresh after f93961a7 used only unsigned GET requests with an
 8-second client timeout against public discovery, OpenAPI, health, and route
 metadata URLs; it did not load credentials, signer settings, or payment hooks.
+For the self-signed supplemental HTTPS route reproduction, TLS certificate
+verification was disabled for those unsigned GET requests.
 
 ## Route Discovery
 
@@ -68,11 +70,13 @@ they are diagnostic sources for this blocked lane, not required profile
 routing:
 
 - `https://apps.pon-eth.com:8935/discovery`: `whisper-large-v3-asr`,
-  single-shot `/app`, observed at `6138554438 wei/seconds` during the
-  post-review refresh.
+  single-shot `/app`. The d2ab414 preflight recorded
+  `6169462517 wei/seconds`; the later unpaid route refresh observed
+  `6138554438 wei/seconds`.
 - `https://apps.pon-eth.com:8935/discovery`: `demucs-stem-split`,
-  single-shot `/app`, observed at `6138554438 wei/seconds` during the
-  post-review refresh.
+  single-shot `/app`. The d2ab414 preflight recorded
+  `6169462517 wei/seconds`; the later unpaid route refresh observed
+  `6138554438 wei/seconds`.
 - `https://ai-orch.transcode.ninja:48936/discovery`:
   `livepeer/parler-tts-mini`, single-shot `/app`, no `price_info`.
 
@@ -92,8 +96,11 @@ Unsigned route GETs against those candidates found:
   (`https://ai-orch.transcode.ninja:48936/apps/runner_4gwkeie7/app`):
   `GET /openapi.json` and `/healthz` returned 200. OpenAPI advertised
   `POST /v1/audio/speech` and `POST /v1/tts` with `application/json` request
-  bodies, and `GET /v1/models` returned a model list. The discovery record
-  still omitted price metadata, so no capped paid workload probe was run.
+  bodies, and `GET /v1/models` returned a model list. The observed OpenAPI
+  request fields for both JSON routes do not match the shipped Parler profile
+  or typed-driver request shape; `/v1/tts` is recorded in the unverified
+  profile only as the likely route. The discovery record still omitted price
+  metadata, so no capped paid workload probe was run.
 - The configured audio-adjacent `moatus/audio-diarized-transcription`
   candidates on `ai-orch.transcode.ninja` returned OpenAPI with
   `POST /v1/audio/transcriptions`, but that endpoint expects
@@ -132,15 +139,18 @@ provable for that route.
 - Shape: generic Gateway JSON call, app `whisper-large-v3-asr`, tiny inline
   WAV payload, `response_format=verbose_json`, `language=en`.
 - Route source: supplemental `apps.pon-eth.com` orchestrator discovery.
-- Cap: `max_price_wei=100000000000000`, timeout 20 seconds.
+- SDK advertised-price ceiling: `max_price_wei=100000000000000`, timeout
+  20 seconds. This SDK value is not a strict total-spend cap.
 - Outcome: `provider_transport_failed / LivepeerHTTPError`.
 - Post-review diagnosis: this attempt targeted the runner root (`/`), but the
   refreshed unpaid route discovery did not find a published OpenAPI document
   or app-relative work endpoint for the current supplemental candidate.
 - Cost metadata: no successful provider metadata envelope was emitted; the
-  first direct script did not capture the runtime authorization counter. The
-  record also did not capture `LivepeerHTTPError.status_code`, URL, or body
-  excerpt, so the blocker diagnosis is not based on those flattened details.
+  d2ab414 paid root-path script did not capture the runtime authorization
+  counter. The record also did not capture `LivepeerHTTPError.status_code`,
+  URL, or body excerpt, so the blocker diagnosis is not based on those
+  flattened details. The later unsigned GET route refresh used no credentials
+  or payment hooks and recorded `authorized_wei=0`.
 - Profile status: remains unverified; no schema or worked example was updated.
 
 `demucs-stem-split`:
@@ -148,14 +158,17 @@ provable for that route.
 - Shape: generic Gateway JSON call, app `demucs-stem-split`, tiny inline WAV
   payload, `stems=["vocals"]`, `format=wav`.
 - Route source: supplemental `apps.pon-eth.com` orchestrator discovery.
-- Cap: `max_price_wei=100000000000000`, timeout 30 seconds.
+- SDK advertised-price ceiling: `max_price_wei=100000000000000`, timeout
+  30 seconds. This SDK value is not a strict total-spend cap.
 - Outcome: `provider_transport_failed / LivepeerHTTPError`.
 - Post-review diagnosis: this attempt targeted the runner root (`/`), but the
   refreshed unpaid route discovery did not find a published OpenAPI document
   or app-relative work endpoint for the current supplemental candidate.
-- Cost metadata: captured `authorized_wei=0`, `paid_wei=0`,
-  `usd=unknown`. The record did not capture `LivepeerHTTPError.status_code`,
-  URL, or body excerpt.
+- Cost metadata: the d2ab414 paid root-path script captured
+  `authorized_wei=0`, `paid_wei=0`, `usd=unknown`. The record did not capture
+  `LivepeerHTTPError.status_code`, URL, or body excerpt. The later unsigned
+  GET route refresh also used no credentials or payment hooks and recorded
+  `authorized_wei=0`.
 - Profile status: remains unverified; no schema or worked example was updated.
 
 ## Deferred LIVE Criteria Status
@@ -172,17 +185,24 @@ Phase 4 audio [LIVE] remains unmet for all three promoted apps:
   diagnosis.
 - `livepeer/parler-tts-mini`: unverified; configured SDK route absent,
   supplemental route exposes real JSON work endpoints but omits price metadata,
-  so no spend-controlled workload probe was run.
+  and the OpenAPI request fields do not match the shipped profile/typed-driver
+  shape, so no spend-controlled workload probe was run.
 
 Known additional authorized wei from captured Phase 4 metadata: `0`.
-The failed ASR attempt did not emit a known authorization counter, so it is not
-included in that known total.
+The failed d2ab414 ASR paid attempt did not emit a known authorization counter,
+so it is not included in that known total. The post-review route refresh added
+`0` known authorized wei because it used only unsigned GET requests.
 
 Cumulative advertised-capability Phase 1-4 known authorized total from durable
 records: `85630754792 wei` (`43174981534 + 42455773258` from the Phase 3/vLLM
-records, plus `0` known Phase 4 audio wei). The conservative upper bound that
-includes the one d2ab414 ASR attempt with an uncaptured authorization counter is
-`100085630754792 wei`, because that attempt used the kit runtime with
-`max_price_wei=100000000000000`. Exact paid wei and USD remain unknown for
-successful branch-SDK calls; no additional paid POST was run in this refresh,
-preserving the remaining approved $10 budget.
+records, plus `0` known Phase 4 audio wei). Phase 3 session-bootstrap calls
+that ran without a ceiling remain unbounded in authorization policy and unknown
+in emitted paid/total-spend metadata; the known total above therefore counts
+only durable captured authorization counters. The d2ab414 ASR attempt used an
+SDK `max_price_wei=100000000000000` advertised-price ceiling, not a strict
+total-spend cap. If a bounded diagnostic estimate is needed for that one
+attempt, the d2ab414 advertised price multiplied by timeout gives
+`6169462517 wei/seconds * 20 seconds = 123389250340 wei`; this is an estimate,
+not proof of a total spend cap or actual paid wei. Exact paid wei and USD
+remain unknown for successful branch-SDK calls; no additional paid POST was run
+in this refresh, preserving the remaining approved $10 budget.
