@@ -164,7 +164,19 @@
     "extra": {
       "typedBlock": "roboflow_livepeer_blocks/livepeer_audio_asr@v1",
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "probeStatus": "not_routable_by_sdk"
+      "probeStatus": "failed_provider_transport",
+      "latestProbe": {
+        "date": "2026-08-20",
+        "sdk": "livepeer-python-gateway feat/caller-spend-ceilings 859eeed",
+        "routeSource": "supplemental orchestrator discovery",
+        "configuredDiscoveryStatus": "not_routable_by_sdk",
+        "requestPath": "/",
+        "maxPriceWei": "100000000000000",
+        "authorizedWei": "unknown",
+        "paidWei": "unknown",
+        "usd": "unknown",
+        "outcome": "provider_transport_failed/LivepeerHTTPError"
+      }
     }
   },
   "tasks": [
@@ -187,6 +199,10 @@
     {
       "method": "probe",
       "summary": "Read-only SDK discovery on 2026-08-19 found no exact callable route for whisper-large-v3-asr, so no paid probe was run and this profile remains unverified."
+    },
+    {
+      "method": "probe",
+      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for whisper-large-v3-asr. Supplemental apps.pon-eth.com discovery exposed a single-shot /app runner at 6169462517 wei/seconds; a 1 wei call-path cap preflight raised PriceCeilingExceeded before authorization. One tiny capped generic JSON probe with max_price_wei=100000000000000 failed with provider_transport_failed/LivepeerHTTPError and did not return a schema-valid response, so the profile remains unverified."
     }
   ],
   "verification": {

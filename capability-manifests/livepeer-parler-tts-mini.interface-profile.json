@@ -118,11 +118,22 @@
     "extra": {
       "typedBlock": "roboflow_livepeer_blocks/livepeer_text_to_speech@v1",
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "probeStatus": "failed_no_runner",
+      "probeStatus": "not_capped_probeable",
       "cost": {
         "authorizedWei": "0",
         "paidWei": "0",
         "usd": "unknown"
+      },
+      "latestProbe": {
+        "date": "2026-08-20",
+        "sdk": "livepeer-python-gateway feat/caller-spend-ceilings 859eeed",
+        "routeSource": "supplemental orchestrator discovery",
+        "configuredDiscoveryStatus": "not_routable_by_sdk",
+        "requestPath": "/",
+        "authorizedWei": "0",
+        "paidWei": "0",
+        "usd": "unknown",
+        "outcome": "price_metadata_missing_before_capped_probe"
       }
     }
   },
@@ -144,6 +155,10 @@
     {
       "method": "probe",
       "summary": "A live generic Gateway probe on 2026-08-19 failed with NoRunnerAvailableError before payment; authorized_wei=0 and paid_wei=0 were reported."
+    },
+    {
+      "method": "probe",
+      "summary": "Phase 4 branch-SDK route discovery on 2026-08-20 found no configured-discovery route for livepeer/parler-tts-mini. Supplemental ai-orch.transcode.ninja discovery exposed a single-shot /app runner, but its price_info was empty; a 1 wei capped call-path check failed before authorization with Numeric max_price requires runner price metadata or payment_unit. No provider workload probe was run because spend control was not provable for that runner."
     }
   ],
   "verification": {

@@ -513,17 +513,41 @@ def test_generic_gateway_describe_cross_links_audio_profiles(
 
 
 def test_audio_profile_records_keep_live_smoke_unverified_until_success() -> None:
-    for path in (
-        ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json",
-        ROOT / "capability-manifests/livepeer-parler-tts-mini.interface-profile.json",
-        ROOT / "capability-manifests/demucs-stem-split.interface-profile.json",
-    ):
+    expected = {
+        ROOT / "capability-manifests/whisper-large-v3-asr.interface-profile.json": {
+            "probeStatus": "failed_provider_transport",
+            "authorizedWei": "unknown",
+            "outcome": "provider_transport_failed/LivepeerHTTPError",
+        },
+        ROOT / "capability-manifests/livepeer-parler-tts-mini.interface-profile.json": {
+            "probeStatus": "not_capped_probeable",
+            "authorizedWei": "0",
+            "outcome": "price_metadata_missing_before_capped_probe",
+        },
+        ROOT / "capability-manifests/demucs-stem-split.interface-profile.json": {
+            "probeStatus": "failed_provider_transport",
+            "authorizedWei": "0",
+            "outcome": "provider_transport_failed/LivepeerHTTPError",
+        },
+    }
+    for path, probe in expected.items():
         record = json.loads(path.read_text(encoding="utf-8"))
         assert record["verification"] == {"status": "unverified"}
         assert record["sweep"]["networkUsed"] is True
         assert "live sweep 2026-08-19T18:15Z" in record["sweep"]["source"]
+        extra = record["networkBinding"]["extra"]
+        assert extra["probeStatus"] == probe["probeStatus"]
+        assert extra["latestProbe"]["date"] == "2026-08-20"
+        assert extra["latestProbe"]["sdk"] == (
+            "livepeer-python-gateway feat/caller-spend-ceilings 859eeed"
+        )
+        assert extra["latestProbe"]["configuredDiscoveryStatus"] == (
+            "not_routable_by_sdk"
+        )
+        assert extra["latestProbe"]["authorizedWei"] == probe["authorizedWei"]
+        assert extra["latestProbe"]["outcome"] == probe["outcome"]
         assert any(
-            item["method"] == "probe"
+            item["method"] == "probe" and "Phase 4 branch-SDK" in item["summary"]
             for item in record["provenance"]
         )
 

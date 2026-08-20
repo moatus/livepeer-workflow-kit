@@ -10,6 +10,29 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
 
 ## Open
 
+- [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
+  `whisper-large-v3-asr` remains unverified. Token-derived configured SDK
+  discovery returned `NoRunnerAvailableError`; supplemental
+  `apps.pon-eth.com` route discovery exposed a priced single-shot `/app`
+  runner and branch-SDK cap enforcement was proven with a 1 wei
+  `PriceCeilingExceeded` preflight, but the one tiny capped workload probe
+  failed with `provider_transport_failed` / `LivepeerHTTPError` and no
+  schema-valid response.
+- [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
+  `demucs-stem-split` remains unverified. Token-derived configured SDK
+  discovery returned `NoRunnerAvailableError`; supplemental
+  `apps.pon-eth.com` route discovery exposed a priced single-shot `/app`
+  runner and branch-SDK cap enforcement was proven with a 1 wei
+  `PriceCeilingExceeded` preflight, but the one tiny capped workload probe
+  failed with `provider_transport_failed` / `LivepeerHTTPError` and captured
+  `authorized_wei=0`, `paid_wei=0`.
+- [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
+  `livepeer/parler-tts-mini` remains unverified. Token-derived configured SDK
+  discovery returned `NoRunnerAvailableError`; supplemental
+  `ai-orch.transcode.ninja` route discovery exposed a single-shot `/app`
+  runner, but its empty `price_info` made a capped workload probe
+  unenforceable (`Numeric max_price requires runner price metadata or
+  payment_unit`) before authorization.
 - [Advertised capability request-path amendment review, 2026-08-19] Follow-up —
   `sdk_request_path_unsupported` is covered only on the request-path execution
   path; broaden timing/coverage later without changing Phase 1 spend semantics.
