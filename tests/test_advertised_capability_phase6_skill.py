@@ -158,6 +158,8 @@ def test_phase6_skill_teaches_ordered_availability_loop_without_static_catalogs(
         f"livepeer-roboflow search --offline --offering {QWEN_OFFERING} --json",
         f"livepeer-roboflow describe-block {GATEWAY_CALL} --json",
         f"livepeer-roboflow describe-block {QWEN_PLUGIN_BLOCK} --json",
+        '"type": "qwen_profile_plugin/qwen_profile_completion@v1"',
+        '"selector": "$steps.qwen.text"',
         "livepeer-roboflow validate qwen-profile.workflow.json --json",
     ):
         assert command in section

@@ -164,6 +164,41 @@ not have a typed block.
    `vllm/qwen3-coder-30b` app, `/v1/chat/completions` request path, and
    `openai.chat-completions@v1` profile from catalog output.
 
+   Create `qwen-profile.workflow.json`:
+
+   ```json
+   {
+     "version": "1.0",
+     "inputs": [
+       {
+         "type": "WorkflowParameter",
+         "name": "prompt",
+         "default_value": "Reply with OK."
+       }
+     ],
+     "steps": [
+       {
+         "type": "qwen_profile_plugin/qwen_profile_completion@v1",
+         "name": "qwen",
+         "prompt": "$inputs.prompt",
+         "max_tokens": 2
+       }
+     ],
+     "outputs": [
+       {
+         "type": "JsonField",
+         "name": "text",
+         "selector": "$steps.qwen.text"
+       },
+       {
+         "type": "JsonField",
+         "name": "provider",
+         "selector": "$steps.qwen.provider_metadata"
+       }
+     ]
+   }
+   ```
+
    ```bash
    export PYTHONPATH="$PWD:${PYTHONPATH:-}"
    export WORKFLOWS_PLUGINS=qwen_profile_plugin
