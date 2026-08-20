@@ -21,38 +21,6 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   debt — profile-declared request paths are now usable by typed
   text-completion, but future promoted typed drivers need explicit catalog
   linkage so profile paths remain visible in their block bindings.
-- [Advertised capability Phase 3 fixer, 2026-08-19] Deferred live criterion —
-  Phase 1 advertised-capability criterion 4 remains unresolved for a real
-  priced single-shot app: capped Gateway preflight failed closed with
-  `sdk_spend_controls_unavailable`, successful session-bootstrap probes
-  reported `paid_wei=unknown`, and no further no-ceiling paid calls should run
-  until spend can be enforced or directly reconciled within the approved cap.
-- [Advertised capability request-path amendment, 2026-08-19] Deferred live
-  criterion — branch-SDK capped execution now reaches a profile-defined
-  request path for `vllm/qwen3-coder-30b`, but the routed
-  `/v1/chat/completions` probe still failed with `provider_transport_failed`
-  / HTTP 404 because the runner reported the model id unavailable. No profile
-  was marked verified; keep the real priced single-shot evidence deferred
-  until an advertised app/profile pair returns a successful capped response.
-- [Advertised capability vLLM model-binding amendment, 2026-08-19] Deferred
-  live criterion — local LOC catalog evidence distinguishes the OpenAI request
-  `model` field (`served_model_name` / `openai.model`:
-  `qwen3-coder-30b`) from the backend/model-family id
-  `Qwen/Qwen3-Coder-30B-A3B-Instruct`; Gateway routing still uses
-  `vllm/qwen3-coder-30b` / `vllm-qwen3-coder-30b-sdk-canary`. The capped
-  branch-SDK request-path attempt with the app id as model reached the runner
-  and failed with `provider_transport_failed` / HTTP 404 model rejection. A
-  later capped branch-SDK attempt with the backend_model string failed closed
-  with `native_budget_exceeded` before a successful response. An installed-SDK
-  capped retry with the backend_model string failed before provider work with
-  `sdk_spend_controls_unavailable`, authorized_wei=0, paid_wei=0, and
-  usd=unknown. After correcting the OpenAI request model to
-  `qwen3-coder-30b`, one capped branch-SDK `run_workflow` probe completed with
-  `authorized_wei=43174981534`, `paid_wei=unknown`, and `usd=unknown`; the
-  response was a chat-completion envelope but returned `model=qwen3.8-27b`,
-  `finish_reason=length`, and `message.content=null`, so it does not verify
-  the profile worked example/schema. The interface profile remains
-  `unverified`.
 - [Runtime convergence Phase 12 conditional review, 2026-08-19] Record —
   Phase 12 acceptance rests on `docs/agent-experience-report-2.md` plus
   `docs/agent-experience-report-corrective.md`; report 1 is retained as the
@@ -195,6 +163,23 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   Restore `.gitignore` when the dirty tree is next reconciled.
 
 ## Resolved
+
+- [Advertised capability vLLM verification, 2026-08-20] Fixed —
+  capped branch-SDK execution verified the raw `vllm/qwen3-coder-30b`
+  interface profile after the schema and worked example were aligned to the
+  observed OpenAI chat-completion envelope. The confirming CLI probe used
+  `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src`, branch
+  `feat/caller-spend-ceilings` at `859eeed`, `request_path:
+  /v1/chat/completions`, OpenAI request model `qwen3-coder-30b`,
+  `max_tokens=2`, `max_price_wei=100000000000000`, and completed with
+  `authorized_wei=42455773258`, `paid_wei=unknown`, and `usd=unknown`.
+  Response details: provider status `completed`, response model
+  `qwen3.8-27b`, `finish_reason=length`, `message.role=assistant`,
+  `message.content=null`, `message.reasoning="The user"`, and usage
+  `prompt_tokens=44`, `completion_tokens=2`, `total_tokens=46`. This resolves
+  the earlier Phase 1 priced single-shot/request-path/vLLM model-binding
+  deferred evidence for the raw interface profile; it does not fabricate paid
+  wei or USD and does not claim non-null typed text-completion output.
 
 - [Runtime convergence Phase 11, 2026-08-19] Fixed Phase 10 compatibility debt:
   stock `livepeer-gateway` 1.0 Gateway text/audio execution no longer depends

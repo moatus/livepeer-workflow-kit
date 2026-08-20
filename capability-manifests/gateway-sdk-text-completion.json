@@ -64,6 +64,6 @@
     "backend_model_provenance": "local LOC catalog backend_model and the public Hugging Face model page identify the backend/model family only; they are not the OpenAI request model",
     "model_name_guessing": false,
     "live_refresh_required_before_execution": true,
-    "live_gateway_verification": "unverified; one capped branch-SDK Gateway response completed with nonzero authorized wei for this served-model binding, but its response model/content/finish_reason did not match the interface profile worked example/schema"
+    "live_gateway_verification": "raw interface profile verified on 2026-08-20 by a capped branch-SDK generic Gateway call: request model qwen3-coder-30b, routed app vllm/qwen3-coder-30b, response model qwen3.8-27b, finish_reason=length, message.content=null, message.reasoning=\"The user\", authorized_wei=42455773258, paid_wei=unknown, usd=unknown. This verifies the raw OpenAI-compatible envelope shape; it does not claim a non-null text completion for the typed string-normalized block."
   }
 }

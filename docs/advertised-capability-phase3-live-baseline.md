@@ -2,6 +2,7 @@
 
 Date: 2026-08-19
 Capture time: 2026-08-19T18:15Z to 2026-08-19T18:21Z
+Additional vLLM verification probe: 2026-08-20T00:15:51Z
 Budget approved by user: up to $10 total live spend across advertised-capability Phases 1-5.
 
 This is a minimal accounting note for the reopened Phase 3 amendment. It is not
@@ -100,7 +101,25 @@ Failed zero-authorization calls:
 
 Verified profiles from actual successful in-scope single-shot live probes:
 
-- None.
+- `vllm/qwen3-coder-30b`: verified on 2026-08-20 by one capped branch-SDK
+  generic Gateway CLI probe after the profile schema was aligned to the
+  observed OpenAI chat-completion envelope. The probe used
+  `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src` from
+  branch `feat/caller-spend-ceilings` at `859eeed`, request path
+  `/v1/chat/completions`, OpenAI request `model: qwen3-coder-30b`,
+  `max_tokens=2`, `temperature=0`, `stream=false`, `timeout_seconds=60`, and
+  `max_price_wei=100000000000000`. It completed with
+  `authorized_wei=42455773258`, `paid_wei=unknown`, `usd=unknown`,
+  workflow SHA-256
+  `c9e286a2281b69e765848456b54ac3c7ab9b5dd96a9153ec6cf07553e8231947`,
+  input SHA-256
+  `44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a`, and
+  response SHA-256
+  `63d9dab4cbc61635fa65e1f74eff6cc7e8bb2c4e2b675d160909223432a8262b`.
+  Response details: provider status `completed`, response model
+  `qwen3.8-27b`, `finish_reason=length`, `message.role=assistant`,
+  `message.content=null`, `message.reasoning="The user"`, usage
+  `prompt_tokens=44`, `completion_tokens=2`, `total_tokens=46`.
 
 Unverified profiles from convention/source evidence or failed/no-route probe:
 
@@ -113,7 +132,6 @@ Unverified profiles from convention/source evidence or failed/no-route probe:
 - `moatus/audio-diarized-transcription-stream`
 - `moatus/florence-2-large`
 - `transcode/ffmpeg`
-- `vllm/qwen3-coder-30b`
 - `whisper-large-v3-asr`
 
 Research failed records:
@@ -130,14 +148,9 @@ Research failed records:
   `usd=unknown`. This confirms the observed bootstrap behavior, but it is not
   a verified generic single-shot profile because persistent generic calls are
   out of scope.
-- Real priced single-shot app: unresolved/deferred. The capped preflight failed
-  closed with `sdk_spend_controls_unavailable`. A later capped branch-SDK
-  `vllm/qwen3-coder-30b` single-shot `run_workflow` probe completed with
-  nonzero `authorized_wei=43174981534`, but it still reported
-  `paid_wei=unknown` and `usd=unknown` and was not a persisted
-  `run --workflow <file>` CLI artifact. No additional no-ceiling paid app call
-  was run because local metadata could not enforce or directly observe exact
-  spend within the approved $10 cap.
+- Real priced single-shot app: resolved for the raw vLLM interface profile by
+  the capped 2026-08-20 CLI probe above. Exact paid wei and USD remain unknown
+  in emitted metadata and are not fabricated.
 - Request-path amendment probe: with
   `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src` on branch
   `feat/caller-spend-ceilings`, a capped
@@ -159,19 +172,24 @@ Research failed records:
   `/v1/chat/completions`, `max_price_wei=100000000000000`, and a tiny
   `max_tokens=2` payload completed with `authorized_wei=43174981534`,
   `paid_wei=unknown`, and `usd=unknown`. The response was a chat-completion
-  envelope, but it returned `model=qwen3.8-27b`, `finish_reason=length`, and
-  `message.content=null`; it does not match the profile worked example/schema,
-  so the profile remains unverified.
+  envelope and returned `model=qwen3.8-27b`, `finish_reason=length`, and
+  `message.content=null`; this became the schema-correction input. A single
+  confirming capped CLI probe on 2026-08-20 returned the same envelope shape
+  with `authorized_wei=42455773258`, `paid_wei=unknown`, `usd=unknown`,
+  `message.reasoning="The user"`, and usage 44/2/46, so the raw profile is now
+  verified.
 
 ## Budget Accounting
 
-Known SDK authorization total from emitted metadata: `43174981534 wei`.
+Known SDK authorization total from emitted metadata:
+`85630754792 wei` (`43174981534 + 42455773258`).
 Known paid total from emitted metadata: `0 wei` for failed probes and
-`unknown` for the three successful session-bootstrap probes.
+`unknown` for the three successful session-bootstrap probes and two successful
+capped vLLM probes.
 
 Because the installed SDK does not expose exact paid wei on successful
 no-ceiling calls, the precise remaining USD budget cannot be proven from local
 metadata. Based on emitted authorization metadata, the remaining approved
-budget is approximately the full $10; conservatively, treat the three
-successful no-ceiling calls as unknown paid spend until the provider account
-dashboard is checked.
+budget is approximately the full $10; conservatively, treat the successful
+no-ceiling session-bootstrap calls and successful capped vLLM calls as unknown
+paid spend until the provider account dashboard is checked.

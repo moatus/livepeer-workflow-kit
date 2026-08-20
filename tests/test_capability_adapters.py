@@ -510,7 +510,8 @@ def test_recorded_real_loc_catalog_merges_with_all_local_bindings_and_provenance
     vllm = registry.search(offering="vllm-qwen3-coder-30b-sdk-canary")
     assert len(vllm) == 1
     assert vllm[0].metadata["interface_profile"]["verification"] == {
-        "status": "unverified"
+        "status": "verified",
+        "verified": "2026-08-20",
     }
     assert registry.search(capability="rembg-bg-remove")[0].metadata[
         "research_failed"

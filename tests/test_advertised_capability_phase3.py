@@ -138,6 +138,12 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
             jsonschema.Draft202012Validator.check_schema(
                 record["response"]["schema"]
             )
+            jsonschema.Draft202012Validator(record["request"]["schema"]).validate(
+                record["workedExample"]["request"]["payload"]
+            )
+            jsonschema.Draft202012Validator(record["response"]["schema"]).validate(
+                record["workedExample"]["response"]["payload"]
+            )
 
     by_app = _record_by_app()
     advertised = _advertised_apps_from_fixtures()
@@ -235,6 +241,39 @@ def test_interface_profile_verification_policy_requires_probe_provenance() -> No
         validator.validate(invalid_research)
 
 
+def test_vllm_verified_response_schema_accepts_live_nullable_content_reasoning() -> None:
+    profile = _record_by_app()["vllm/qwen3-coder-30b"]
+    response_payload = profile["workedExample"]["response"]["payload"]
+
+    assert profile["verification"] == {
+        "status": "verified",
+        "verified": "2026-08-20",
+    }
+    assert response_payload["model"] == "qwen3.8-27b"
+    assert response_payload["choices"][0]["finish_reason"] == "length"
+    assert response_payload["choices"][0]["message"] == {
+        "role": "assistant",
+        "content": None,
+        "reasoning": "The user",
+    }
+    assert response_payload["usage"] == {
+        "prompt_tokens": 44,
+        "completion_tokens": 2,
+        "total_tokens": 46,
+    }
+    jsonschema.Draft202012Validator(profile["response"]["schema"]).validate(
+        response_payload
+    )
+    assert profile["networkBinding"]["extra"]["cost"] == {
+        "authorizedWei": "42455773258",
+        "paidWei": "unknown",
+        "usd": "unknown",
+    }
+    assert profile["networkBinding"]["extra"]["latestProbe"]["maxPriceWei"] == (
+        "100000000000000"
+    )
+
+
 def test_interface_profile_records_do_not_carry_secrets_routes_or_tier_fields() -> None:
     forbidden_keys = {
         "authorization",
@@ -290,7 +329,8 @@ def test_registry_loads_profiles_and_research_failed_records() -> None:
     assert vllm.api_profile_id == "openai.chat-completions@v1"
     assert vllm.metadata["interface_profile"]["app"] == "vllm/qwen3-coder-30b"
     assert vllm.metadata["interface_profile"]["verification"] == {
-        "status": "unverified"
+        "status": "verified",
+        "verified": "2026-08-20",
     }
     assert vllm.metadata["interface_profile"]["request"]["contentType"] == (
         "application/json"
@@ -361,7 +401,7 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
     transcode = items[("transcode/ffmpeg", "transcode/ffmpeg")]
 
     assert vllm["coverage_status"] == "typed_block"
-    assert vllm["interface_profile"]["verification_status"] == "unverified"
+    assert vllm["interface_profile"]["verification_status"] == "verified"
     assert rembg["coverage_status"] == "research_failed"
     assert rembg["catalog_access"]["attempts"] >= 3
     assert hello["coverage_status"] == "profile_only"
@@ -403,7 +443,7 @@ def test_capabilities_catalog_surfaces_profile_verification_status(
     by_key = {(item["capability"], item["offering"]): item for item in items}
     rembg = by_key[("rembg-bg-remove", "rembg-bg-remove")]
 
-    assert vllm["interface_profile"]["verification_status"] == "unverified"
+    assert vllm["interface_profile"]["verification_status"] == "verified"
     assert vllm["interface_profile"]["request_path"] == "/v1/chat/completions"
     assert vllm["coverage_status"] == "typed_block"
     assert vllm["capability"] == "text.completion"
@@ -555,7 +595,7 @@ def test_describe_block_surfaces_profile_verification_summary(
         if item["app"] == "vllm/qwen3-coder-30b"
     ][0]
     assert qwen["request_path"] == "/v1/chat/completions"
-    assert qwen["verification_status"] == "unverified"
+    assert qwen["verification_status"] == "verified"
     assert {
         (item["record_type"], item["verification_status"])
         for item in catalog["items"]

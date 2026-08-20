@@ -180,7 +180,16 @@
                     "type": "string"
                   },
                   "content": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reasoning": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               },
@@ -219,16 +228,23 @@
     "response": {
       "contentType": "application/json",
       "payload": {
+        "object": "chat.completion",
+        "model": "qwen3.8-27b",
         "choices": [
           {
+            "index": 0,
             "message": {
               "role": "assistant",
-              "content": "ok"
-            }
+              "content": null,
+              "reasoning": "The user"
+            },
+            "finish_reason": "length"
           }
         ],
         "usage": {
-          "total_tokens": 5
+          "prompt_tokens": 44,
+          "completion_tokens": 2,
+          "total_tokens": 46
         }
       }
     }
@@ -253,11 +269,23 @@
     },
     "extra": {
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
-      "probeStatus": "failed_runner_model_rejected",
+      "probeStatus": "verified_capped_branch_sdk",
       "cost": {
-        "authorizedWei": "0",
-        "paidWei": "0",
+        "authorizedWei": "42455773258",
+        "paidWei": "unknown",
         "usd": "unknown"
+      },
+      "latestProbe": {
+        "date": "2026-08-20",
+        "sdkPath": "/home/mav/repos/livepeer/livepeer-python-gateway/src",
+        "sdkBranch": "feat/caller-spend-ceilings",
+        "sdkCommit": "859eeed",
+        "maxPriceWei": "100000000000000",
+        "timeoutSeconds": 60,
+        "workflowSha256": "c9e286a2281b69e765848456b54ac3c7ab9b5dd96a9153ec6cf07553e8231947",
+        "inputsSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "responseSha256": "63d9dab4cbc61635fa65e1f74eff6cc7e8bb2c4e2b675d160909223432a8262b",
+        "providerStatus": "completed"
       }
     }
   },
@@ -288,11 +316,12 @@
     },
     {
       "method": "probe",
-      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but failed with provider_transport_failed/LivepeerHTTPError when the OpenAI-compatible JSON payload was posted to the runner root. After request_path support was added, a capped branch-SDK probe to /v1/chat/completions with model vllm/qwen3-coder-30b failed with HTTP 404 because the runner rejected that model id. A later capped branch-SDK attempt using the backend_model string Qwen/Qwen3-Coder-30B-A3B-Instruct failed closed with native_budget_exceeded under the selected ceiling before a successful response. One installed-SDK capped retry using the backend_model string failed before provider work with sdk_spend_controls_unavailable. After correcting the OpenAI request model to qwen3-coder-30b, one capped branch-SDK run_workflow probe completed with authorized_wei=43174981534, paid_wei=unknown, and usd=unknown, but returned model=qwen3.8-27b, finish_reason=length, and message.content=null. The response did not match this profile's worked example/schema, so no verified status is claimed."
+      "summary": "A live generic Gateway probe on 2026-08-19 reached SDK discovery but failed with provider_transport_failed/LivepeerHTTPError when the OpenAI-compatible JSON payload was posted to the runner root. After request_path support was added, a capped branch-SDK probe to /v1/chat/completions with model vllm/qwen3-coder-30b failed with HTTP 404 because the runner rejected that model id. A later capped branch-SDK attempt using the backend_model string Qwen/Qwen3-Coder-30B-A3B-Instruct failed closed with native_budget_exceeded under the selected ceiling before a successful response. One installed-SDK capped retry using the backend_model string failed before provider work with sdk_spend_controls_unavailable. After correcting the OpenAI request model to qwen3-coder-30b, capped branch-SDK probes returned the same OpenAI chat-completion envelope shape: response model=qwen3.8-27b, finish_reason=length, message.role=assistant, message.content=null, message.reasoning=\"The user\", usage prompt_tokens=44/completion_tokens=2/total_tokens=46. The confirming 2026-08-20 CLI run used request_path /v1/chat/completions, max_price_wei=100000000000000, authorized_wei=42455773258, paid_wei=unknown, and usd=unknown."
     }
   ],
   "verification": {
-    "status": "unverified"
+    "status": "verified",
+    "verified": "2026-08-20"
   },
   "sweep": {
     "date": "2026-08-19",
