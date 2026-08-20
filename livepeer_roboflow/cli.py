@@ -2303,6 +2303,15 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
     if isinstance(profile, Mapping):
         verification = _profile_verification_summary(profile.get("verification"))
         request_path = _profile_request_path(profile)
+        request = profile.get("request")
+        request = request if isinstance(request, Mapping) else {}
+        response = profile.get("response")
+        response = response if isinstance(response, Mapping) else {}
+        worked_example = profile.get("workedExample")
+        network_binding = profile.get("networkBinding")
+        network_binding = network_binding if isinstance(network_binding, Mapping) else {}
+        extra = network_binding.get("extra")
+        extra = extra if isinstance(extra, Mapping) else {}
         result = {
             "record_type": "profile",
             "app": str(profile.get("app") or item.get("capability") or ""),
@@ -2318,6 +2327,24 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
         }
         if request_path:
             result["request_path"] = request_path
+        if isinstance(request.get("schema"), Mapping):
+            result["request_schema"] = dict(request["schema"])
+        if isinstance(response.get("schema"), Mapping):
+            result["response_schema"] = dict(response["schema"])
+        if isinstance(worked_example, Mapping):
+            result["worked_example"] = dict(worked_example)
+        evidence = _profile_public_evidence(profile.get("provenance"))
+        if evidence:
+            result["provenance"] = evidence
+        caveats = _public_string_list(extra.get("caveats"))
+        if caveats:
+            result["caveats"] = caveats
+        verification_scope = str(extra.get("verificationScope") or "").strip()
+        if verification_scope:
+            result["verification_scope"] = verification_scope
+        latest_probe = _public_latest_probe(extra.get("latestProbe"))
+        if latest_probe:
+            result["latest_probe"] = latest_probe
         if verification.get("verified"):
             result["verified"] = verification["verified"]
         return result
@@ -2326,7 +2353,7 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
     if isinstance(failure, Mapping):
         verification = _profile_verification_summary(failure.get("verification"))
         attempts = failure.get("attempts")
-        return {
+        result = {
             "record_type": "research_failed",
             "app": str(failure.get("app") or item.get("capability") or ""),
             "mode": str(failure.get("mode") or ""),
@@ -2335,6 +2362,13 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
             "attempts_count": len(attempts) if isinstance(attempts, list) else 0,
             "manifest": str(failure.get("manifest") or ""),
         }
+        public_attempts = _profile_public_evidence(failure.get("attempts"))
+        if public_attempts:
+            result["attempts"] = public_attempts
+        public_provenance = _profile_public_evidence(failure.get("provenance"))
+        if public_provenance:
+            result["provenance"] = public_provenance
+        return result
 
     api_profile_id = str(item.get("api_profile_id") or "").strip()
     if api_profile_id:
@@ -2354,6 +2388,47 @@ def _interface_profile_summary(item: Mapping[str, Any]) -> Dict[str, Any]:
             result["request_path"] = request_path
         return result
     return {}
+
+
+def _profile_public_evidence(value: Any) -> list[Dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    result: list[Dict[str, str]] = []
+    for raw in value:
+        if not isinstance(raw, Mapping):
+            continue
+        item = {
+            key: text
+            for key in ("method", "summary", "sourcePath", "sourceUrl")
+            if (text := str(raw.get(key) or "").strip())
+        }
+        if item:
+            result.append(item)
+    return result
+
+
+def _public_string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [text for raw in value if (text := str(raw or "").strip())]
+
+
+def _public_latest_probe(value: Any) -> Dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    allowed = (
+        "date",
+        "sdkBranch",
+        "sdkCommit",
+        "maxPriceWei",
+        "timeoutSeconds",
+        "workflowSha256",
+        "inputsSha256",
+        "responseSha256",
+        "providerStatus",
+        "artifactsRetained",
+    )
+    return {str(key): value[key] for key in allowed if key in value}
 
 
 def _profile_verification_summary(value: Any) -> Dict[str, str]:
@@ -2641,11 +2716,10 @@ def _generic_gateway_profile_supported(item: Mapping[str, Any]) -> bool:
 
 
 def _public_capability_item(item: Mapping[str, Any]) -> Dict[str, Any]:
-    """Drop legacy fixture/provenance fields from public capability output."""
+    """Drop precise legacy route fields from public capability output."""
 
     public = dict(item)
     public.pop("runner_app", None)
-    public.pop("provenance", None)
     public["sources"] = [
         source
         for source in public.get("sources", [])
@@ -2659,21 +2733,30 @@ def _strip_public_legacy_strings(value: Any) -> Any:
     if isinstance(value, Mapping):
         result: Dict[str, Any] = {}
         for key, nested in value.items():
-            if "runner" in str(key).lower():
+            if _drop_public_legacy_key(str(key)):
                 continue
             stripped = _strip_public_legacy_strings(nested)
-            if stripped is not None:
-                result[str(key)] = stripped
+            result[str(key)] = stripped
         return result
     if isinstance(value, list):
         return [
-            stripped
+            _strip_public_legacy_strings(item)
             for item in value
-            if (stripped := _strip_public_legacy_strings(item)) is not None
         ]
-    if isinstance(value, str) and "runner" in value.lower():
-        return None
     return value
+
+
+def _drop_public_legacy_key(key: str) -> bool:
+    normalized = key.replace("-", "_").lower()
+    return normalized in {
+        "runner_url",
+        "runner_urls",
+        "runner_endpoint",
+        "runner_endpoints",
+        "runner_app_source",
+        "sdk_path",
+        "sdkpath",
+    }
 
 
 # ======================================================================================

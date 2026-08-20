@@ -104,8 +104,7 @@ Verified profiles from actual successful in-scope single-shot live probes:
 - `vllm/qwen3-coder-30b`: verified on 2026-08-20 by one capped branch-SDK
   generic Gateway CLI probe after the profile schema was aligned to the
   observed OpenAI chat-completion envelope. The probe used
-  `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src` from
-  branch `feat/caller-spend-ceilings` at `859eeed`, request path
+  branch-SDK code from `feat/caller-spend-ceilings` at `859eeed`, request path
   `/v1/chat/completions`, OpenAI request `model: qwen3-coder-30b`,
   `max_tokens=2`, `temperature=0`, `stream=false`, `timeout_seconds=60`, and
   `max_price_wei=100000000000000`. It completed with
@@ -119,7 +118,12 @@ Verified profiles from actual successful in-scope single-shot live probes:
   Response details: provider status `completed`, response model
   `qwen3.8-27b`, `finish_reason=length`, `message.role=assistant`,
   `message.content=null`, `message.reasoning="The user"`, usage
-  `prompt_tokens=44`, `completion_tokens=2`, `total_tokens=46`.
+  `prompt_tokens=44`, `completion_tokens=2`, `total_tokens=46`. The
+  `max_tokens=2` cap caused the observed length-truncated reasoning/null-content
+  response; this verifies the raw OpenAI-compatible generic Gateway envelope,
+  not a successful non-null typed `livepeer_text_completion@v1` output. The
+  workflow/input/response hashes identify unretained non-secret artifacts; raw
+  workflow and response artifacts are not committed.
 
 Unverified profiles from convention/source evidence or failed/no-route probe:
 
@@ -151,8 +155,7 @@ Research failed records:
 - Real priced single-shot app: resolved for the raw vLLM interface profile by
   the capped 2026-08-20 CLI probe above. Exact paid wei and USD remain unknown
   in emitted metadata and are not fabricated.
-- Request-path amendment probe: with
-  `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src` on branch
+- Request-path amendment probe: with branch-SDK code from
   `feat/caller-spend-ceilings`, a capped
   `vllm/qwen3-coder-30b` generic call used `request_path:
   /v1/chat/completions` and `max_price_wei=100000000000000`. It reached the

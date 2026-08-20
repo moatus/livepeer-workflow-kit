@@ -453,6 +453,139 @@ def test_capabilities_catalog_surfaces_profile_verification_status(
     assert rembg["coverage_status"] == "research_failed"
 
 
+def test_capabilities_and_search_surface_vllm_schema_example_and_caveats(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for command in (
+        ["capabilities", "--offline", "--json"],
+        [
+            "search",
+            "--offline",
+            "--offering",
+            "vllm-qwen3-coder-30b-sdk-canary",
+            "--json",
+        ],
+    ):
+        rc = cli.main(command)
+        output = _output(capsys)
+        items = (
+            output["result"]["manifest"]["items"]
+            if command[0] == "capabilities"
+            else output["items"]
+        )
+        vllm_items = [
+            item
+            for item in items
+            if item.get("interface_profile", {}).get("app") == "vllm/qwen3-coder-30b"
+        ]
+
+        assert rc == 0
+        assert len(vllm_items) == 1
+        profile = vllm_items[0]["interface_profile"]
+        worked_response = profile["worked_example"]["response"]["payload"]
+        response_schema = profile["response_schema"]
+        worked_request = profile["worked_example"]["request"]["payload"]
+        request_schema = profile["request_schema"]
+
+        assert worked_response["choices"][0]["message"]["content"] is None
+        assert worked_response["choices"][0]["finish_reason"] == "length"
+        assert worked_request["max_tokens"] == 2
+        jsonschema.Draft202012Validator.check_schema(request_schema)
+        jsonschema.Draft202012Validator.check_schema(response_schema)
+        jsonschema.Draft202012Validator(request_schema).validate(worked_request)
+        jsonschema.Draft202012Validator(response_schema).validate(worked_response)
+        assert any("max_tokens=2" in caveat for caveat in profile["caveats"])
+        assert any("raw OpenAI-compatible" in caveat for caveat in profile["caveats"])
+        assert any(
+            "not a successful non-null typed livepeer_text_completion@v1 output"
+            in caveat
+            for caveat in profile["caveats"]
+        )
+        assert profile["verification_scope"].startswith("Verified evidence covers the raw")
+        assert profile["latest_probe"]["sdkBranch"] == "feat/caller-spend-ceilings"
+        assert profile["latest_probe"]["sdkCommit"] == "859eeed"
+        assert "sdkPath" not in json.dumps(vllm_items[0])
+        assert "/home/mav/" not in json.dumps(vllm_items[0])
+
+
+def test_public_projection_preserves_runner_word_summaries_and_null_values() -> None:
+    item = cli._capability_cli_item(
+        CapabilityManifestEntry(
+            capability="example/runner-caveat",
+            offering="example-runner-caveat",
+            tasks=("example.task",),
+            transports=("gateway-sdk-json",),
+            providers=("gateway_sdk",),
+            sources=("local_manifest",),
+            configured=True,
+            provider_availability={"gateway_sdk": True},
+            api_profile_id="example.profile@1",
+            metadata={
+                "interface_profile": {
+                    "record_type": "profile",
+                    "app": "example/runner-caveat",
+                    "mode": "single-shot",
+                    "apiProfileId": "example.profile@1",
+                    "offeringId": "example-runner-caveat",
+                    "request": {
+                        "contentType": "application/json",
+                        "schema": {"type": "object"},
+                    },
+                    "response": {
+                        "contentType": "application/json",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "content": {"type": ["string", "null"]},
+                            },
+                        },
+                    },
+                    "workedExample": {
+                        "request": {
+                            "contentType": "application/json",
+                            "payload": {},
+                        },
+                        "response": {
+                            "contentType": "application/json",
+                            "payload": {"content": None},
+                        },
+                    },
+                    "networkBinding": {
+                        "extra": {
+                            "latestProbe": {
+                                "sdkPath": "/home/mav/private-sdk/src",
+                                "sdkBranch": "portable-branch",
+                            },
+                            "caveats": [
+                                "runner caveat must survive public projection",
+                            ],
+                        },
+                    },
+                    "provenance": [
+                        {
+                            "method": "probe",
+                            "summary": "runner rejected one model before the corrected probe",
+                        }
+                    ],
+                    "verification": {"status": "unverified"},
+                },
+                "runner_url": "https://legacy-runner.invalid/app",
+            },
+        )
+    )
+
+    profile = item["interface_profile"]
+    assert profile["worked_example"]["response"]["payload"]["content"] is None
+    assert profile["provenance"][0]["summary"] == (
+        "runner rejected one model before the corrected probe"
+    )
+    assert profile["caveats"] == ["runner caveat must survive public projection"]
+    serialized = json.dumps(item)
+    assert "legacy-runner.invalid" not in serialized
+    assert "sdkPath" not in serialized
+    assert "/home/mav/private-sdk" not in serialized
+
+
 def test_profile_only_catalog_access_is_distinct_from_typed_block() -> None:
     item = cli._capability_cli_item(
         CapabilityManifestEntry(

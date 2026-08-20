@@ -33,6 +33,11 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   runner, but its empty `price_info` made a capped workload probe
   unenforceable (`Numeric max_price requires runner price metadata or
   payment_unit`) before authorization.
+- [Advertised capability live safety, 2026-08-20] Safety rule — do not run
+  no-ceiling paid workload calls through installed SDKs that lack spend-control
+  hooks. If a ceiling is requested and the installed SDK cannot enforce it,
+  fail closed with `sdk_spend_controls_unavailable`; if no enforceable ceiling
+  is available, defer the LIVE criterion instead of probing.
 - [Advertised capability request-path amendment review, 2026-08-19] Follow-up —
   `sdk_request_path_unsupported` is covered only on the request-path execution
   path; broaden timing/coverage later without changing Phase 1 spend semantics.
@@ -191,10 +196,10 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   capped branch-SDK execution verified the raw `vllm/qwen3-coder-30b`
   interface profile after the schema and worked example were aligned to the
   observed OpenAI chat-completion envelope. The confirming CLI probe used
-  `PYTHONPATH=/home/mav/repos/livepeer/livepeer-python-gateway/src`, branch
-  `feat/caller-spend-ceilings` at `859eeed`, `request_path:
-  /v1/chat/completions`, OpenAI request model `qwen3-coder-30b`,
-  `max_tokens=2`, `max_price_wei=100000000000000`, and completed with
+  branch-SDK code from `feat/caller-spend-ceilings` at `859eeed`,
+  `request_path: /v1/chat/completions`, OpenAI request model
+  `qwen3-coder-30b`, `max_tokens=2`,
+  `max_price_wei=100000000000000`, and completed with
   `authorized_wei=42455773258`, `paid_wei=unknown`, and `usd=unknown`.
   Response details: provider status `completed`, response model
   `qwen3.8-27b`, `finish_reason=length`, `message.role=assistant`,
@@ -202,7 +207,10 @@ Format: `- [milestone/verdict date] severity — finding (source review)`
   `prompt_tokens=44`, `completion_tokens=2`, `total_tokens=46`. This resolves
   the earlier Phase 1 priced single-shot/request-path/vLLM model-binding
   deferred evidence for the raw interface profile; it does not fabricate paid
-  wei or USD and does not claim non-null typed text-completion output.
+  wei or USD and does not claim non-null typed text-completion output. The
+  workflow/input/response SHA-256 values in the profile identify unretained
+  non-secret artifacts; the raw workflow and response artifacts are not
+  committed.
 
 - [Runtime convergence Phase 11, 2026-08-19] Fixed Phase 10 compatibility debt:
   stock `livepeer-gateway` 1.0 Gateway text/audio execution no longer depends

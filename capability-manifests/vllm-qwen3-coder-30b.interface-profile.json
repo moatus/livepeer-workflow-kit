@@ -270,6 +270,12 @@
     "extra": {
       "genericBlock": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
       "probeStatus": "verified_capped_branch_sdk",
+      "verificationScope": "Verified evidence covers the raw OpenAI-compatible generic Gateway chat-completion envelope through roboflow_livepeer_blocks/livepeer_gateway_call@v1; it does not claim a successful non-null typed livepeer_text_completion@v1 text output.",
+      "caveats": [
+        "The verified profile is the raw OpenAI-compatible Gateway envelope, not a successful non-null typed livepeer_text_completion@v1 output.",
+        "The observed response used max_tokens=2 and ended with finish_reason=length, message.content=null, and reasoning text; the worked example is intentionally degenerate and should not be treated as a normal completion sample.",
+        "workflowSha256, inputsSha256, and responseSha256 identify the unretained non-secret workflow/input/response artifacts; raw artifacts are not committed in the repository."
+      ],
       "cost": {
         "authorizedWei": "42455773258",
         "paidWei": "unknown",
@@ -277,7 +283,6 @@
       },
       "latestProbe": {
         "date": "2026-08-20",
-        "sdkPath": "/home/mav/repos/livepeer/livepeer-python-gateway/src",
         "sdkBranch": "feat/caller-spend-ceilings",
         "sdkCommit": "859eeed",
         "maxPriceWei": "100000000000000",
@@ -285,7 +290,8 @@
         "workflowSha256": "c9e286a2281b69e765848456b54ac3c7ab9b5dd96a9153ec6cf07553e8231947",
         "inputsSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
         "responseSha256": "63d9dab4cbc61635fa65e1f74eff6cc7e8bb2c4e2b675d160909223432a8262b",
-        "providerStatus": "completed"
+        "providerStatus": "completed",
+        "artifactsRetained": false
       }
     }
   },

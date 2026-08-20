@@ -17,6 +17,7 @@ CLI_EVENT_SCHEMA_VERSION = "livepeer.cli.event.v1"
 _SAFE_TOKEN_NUMERIC_KEYS = {
     ("completion", "tokens"),
     ("input", "tokens"),
+    ("max", "completion", "tokens"),
     ("max", "tokens"),
     ("max", "tokens", "default"),
     ("max", "tokens", "max"),
@@ -208,11 +209,10 @@ def _is_safe_semantic_value(parts: tuple[str, ...], value: Any) -> bool:
         return False
     if type(value) is int:
         return value >= 0
-    if parts == ("max", "tokens"):
-        if isinstance(value, str):
-            return bool(_TOKEN_SCHEMA_PATTERN.fullmatch(value))
-        if isinstance(value, Mapping):
-            return _is_integer_schema(value) or _is_non_secret_schema(value)
+    if isinstance(value, str):
+        return bool(_TOKEN_SCHEMA_PATTERN.fullmatch(value))
+    if isinstance(value, Mapping):
+        return _is_integer_schema(value) or _is_non_secret_schema(value)
     return False
 
 
@@ -226,6 +226,7 @@ def _canonical_safe_parts(
     compact_map = {
         "completiontokens": ("completion", "tokens"),
         "inputtokens": ("input", "tokens"),
+        "maxcompletiontokens": ("max", "completion", "tokens"),
         "maxtokens": ("max", "tokens"),
         "maxtokensdefault": ("max", "tokens", "default"),
         "maxtokensmax": ("max", "tokens", "max"),
