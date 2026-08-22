@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "moatus/audio-diarized-transcription",
+  "mode": "single-shot",
+  "apiProfileId": "openai.audio-transcriptions.multipart@1",
+  "offeringId": "moatus/audio-diarized-transcription",
+  "request": {
+    "contentType": "multipart/form-data",
+    "path": "/v1/audio/transcriptions",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["file"],
+      "properties": {
+        "file": {"description": "Multipart audio file."},
+        "model": {"type": "string"},
+        "response_format": {"type": "string", "default": "verbose_json"},
+        "diarization": {"type": "boolean", "default": true},
+        "timestamp_granularities[]": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string"},
+        "segments": {"type": "array"},
+        "words": {"type": "array"},
+        "usage": {"type": "object"}
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "multipart/form-data",
+      "path": "/v1/audio/transcriptions",
+      "payload": {
+        "file": "sample.wav",
+        "model": "nemo-diarized-transcription-meeting-v0",
+        "response_format": "verbose_json",
+        "diarization": true,
+        "timestamp_granularities[]": ["segment"]
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "text": "hello",
+        "segments": [
+          {"start": 0.0, "end": 0.5, "speaker": "speaker_0", "text": "hello"}
+        ]
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "openai.audio-transcriptions.multipart@1",
+    "capabilityId": "audio.diarized_transcription.batch",
+    "offeringId": "moatus/audio-diarized-transcription",
+    "interactionMode": "single-shot",
+    "connectionType": "multipart_http",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "resolved_at_request_time",
+    "constraints": {
+      "mode": "single-shot",
+      "requestContentType": "multipart/form-data",
+      "gatewaySdkExecution": "blocked_no_public_multipart_contract"
+    },
+    "extra": {
+      "genericBlock": "not_supported_for_multipart_payloads",
+      "advertisedBindingVerification": "unverified"
+    }
+  },
+  "tasks": ["audio.diarized_transcription.batch", "transcription", "diarization"],
+  "features": ["audio", "diarization", "openai-compatible", "multipart"],
+  "provenance": [
+    {
+      "method": "source",
+      "sourcePath": "../audio-diarized-transcription-runner/RUNNERS.md",
+      "summary": "The sibling runner precisely documents the multipart file and diarization fields plus verbose JSON response extensions."
+    },
+    {
+      "method": "source",
+      "sourcePath": "decisions/026-gateway-sdk-connection-adapters.md",
+      "summary": "Workflow Kit records that the public Gateway SDK exposes no paid multipart request body and requires fail-closed execution."
+    }
+  ],
+  "verification": {"status": "unverified"},
+  "sweep": {
+    "date": "2026-08-21",
+    "source": "offline review of sibling runner source and current public SDK adapter boundary; no application or payment call performed",
+    "networkUsed": false
+  }
+}

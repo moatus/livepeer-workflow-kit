@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moatus-workflows-plugin-fixture"
+version = "0.1.0"
+description = "Offline reference extension for documented Moatus media protocols."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "pydantic>=2",
+  "websockets>=13,<16",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["moatus_workflows_plugin*"]
+
+[tool.setuptools.package-data]
+moatus_workflows_plugin = ["manifests/*.json"]

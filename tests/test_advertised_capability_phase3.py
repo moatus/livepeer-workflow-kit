@@ -30,6 +30,9 @@ from livepeer_roboflow.capabilities.text_completion import (
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_SCHEMA = ROOT / "schemas/capabilities/interface_profile.v1.json"
 MANIFEST_ROOT = ROOT / "capability-manifests"
+MOATUS_PLUGIN_MANIFEST_ROOT = (
+    ROOT / "extensions/moatus-workflows-plugin/src/moatus_workflows_plugin/manifests"
+)
 FOUNDATION_CAPABILITIES_FIXTURE = (
     ROOT / "tests/fixtures/foundation-discovery-capabilities-2026-08-19.json"
 )
@@ -40,6 +43,10 @@ ORCHESTRATOR_DISCOVERY_FIXTURE = (
     ROOT / "tests/fixtures/orchestrator-discovery-2026-08-19.json"
 )
 GENERIC_GATEWAY_CALL = "roboflow_livepeer_blocks/livepeer_gateway_call@v1"
+EXTENSION_OWNED_BASELINE_APPS = {
+    "moatus/audio-diarized-transcription",
+    "moatus/audio-diarized-transcription-stream",
+}
 
 
 def _json(path: Path) -> Any:
@@ -49,6 +56,15 @@ def _json(path: Path) -> Any:
 def _profile_records() -> list[dict[str, Any]]:
     records = []
     for path in sorted(MANIFEST_ROOT.glob("*.json")):
+        data = _json(path)
+        if data.get("schemaVersion") == INTERFACE_PROFILE_SCHEMA_VERSION:
+            records.append(data)
+    return records
+
+
+def _extension_profile_records() -> list[dict[str, Any]]:
+    records = []
+    for path in sorted(MOATUS_PLUGIN_MANIFEST_ROOT.glob("*.json")):
         data = _json(path)
         if data.get("schemaVersion") == INTERFACE_PROFILE_SCHEMA_VERSION:
             records.append(data)
@@ -119,6 +135,10 @@ def _record_by_app() -> dict[str, dict[str, Any]]:
     return {str(record["app"]): record for record in _profile_records()}
 
 
+def _extension_record_by_app() -> dict[str, dict[str, Any]]:
+    return {str(record["app"]): record for record in _extension_profile_records()}
+
+
 def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_advertisements() -> None:
     schema = _json(PROFILE_SCHEMA)
     jsonschema.Draft202012Validator.check_schema(schema)
@@ -146,6 +166,7 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
             )
 
     by_app = _record_by_app()
+    extension_by_app = _extension_record_by_app()
     advertised = _advertised_apps_from_fixtures()
     assert len(advertised) == 33
     assert {
@@ -162,7 +183,11 @@ def test_interface_profile_records_validate_and_cover_offline_fixture_baseline_a
         "livepeer-example/hello-world",
     } <= advertised
     assert "rembg-bg-remove" not in advertised
-    assert advertised <= set(by_app)
+    assert EXTENSION_OWNED_BASELINE_APPS <= set(extension_by_app)
+    for app in EXTENSION_OWNED_BASELINE_APPS:
+        assert extension_by_app[app]["recordType"] == "profile"
+        validator.validate(extension_by_app[app])
+    assert advertised - EXTENSION_OWNED_BASELINE_APPS <= set(by_app)
     assert sum(record["recordType"] == "profile" for record in records) >= 1
     assert sum(record["recordType"] == "research_failed" for record in records) >= 37
     verified = [
@@ -402,7 +427,7 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
     assert vllm["interface_profile"]["verification_status"] == "verified"
     assert rembg["coverage_status"] == "typed_block"
     assert rembg["catalog_access"]["executable"] is False
-    assert rembg["catalog_access"]["reason"] == "discovery_unroutable"
+    assert rembg["catalog_access"]["reason"] == "provider_transport_failed"
     assert hello["coverage_status"] == "profile_only"
     assert hello["interface_profile"]["verification_status"] == "unverified"
     assert hello["catalog_access"]["executable"] is False
@@ -418,9 +443,16 @@ def test_search_surfaces_typed_profile_and_research_failed_statuses(
     assert output["coverage_summary"]["typed_block"] >= 1
     assert output["coverage_summary"]["research_failed"] >= 20
     assert sum(output["coverage_summary"].values()) == output["count"]
+    advertised_gap_apps = {
+        item["offering"]
+        for item in output["advertised_gaps"]
+        if item["coverage_status"] == "advertised_gap"
+    }
+    assert advertised_gap_apps == EXTENSION_OWNED_BASELINE_APPS
+    assert advertised_gap_apps <= set(_extension_record_by_app())
     assert {
         item["coverage_status"] for item in output["advertised_gaps"]
-    } == {"profile_only", "research_failed"}
+    } == {"advertised_gap", "profile_only", "research_failed"}
 
 
 def test_capabilities_catalog_surfaces_profile_verification_status(

@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "moatus/audio-diarized-transcription-stream",
+  "mode": "persistent",
+  "apiProfileId": "livepeer.audio-diarized-transcription.websocket@v1",
+  "offeringId": "moatus/audio-diarized-transcription-stream",
+  "request": {
+    "contentType": "application/json",
+    "path": "/v1/audio/transcriptions/stream",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pcm16_base64"],
+      "properties": {
+        "pcm16_base64": {
+          "type": "string",
+          "description": "Binary WebSocket frames after base64 decoding: little-endian 16 kHz mono int16 PCM."
+        },
+        "stream_key": {"type": "string"},
+        "frame_bytes": {"type": "integer", "minimum": 2}
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["events"],
+      "properties": {
+        "events": {"type": "array"},
+        "session_id": {"type": "string"},
+        "text": {"type": "string"},
+        "segments": {"type": "array"},
+        "speakers": {"type": "array"}
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "path": "/v1/audio/transcriptions/stream",
+      "payload": {
+        "pcm16_base64": "AAAAAA==",
+        "stream_key": "offline-example",
+        "frame_bytes": 2560
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "events": [
+          {"event_type": "session.snapshot", "session_id": "offline-example"},
+          {"event_type": "transcript.segment", "speaker": "speaker_0", "text": "hello"},
+          {"event_type": "transcript.session.finished", "session_id": "offline-example"}
+        ],
+        "text": "hello",
+        "speakers": ["speaker_0"]
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.audio-diarized-transcription.websocket@v1",
+    "capabilityId": "audio.diarized_transcription.stream",
+    "offeringId": "moatus/audio-diarized-transcription-stream",
+    "interactionMode": "persistent",
+    "connectionType": "persistent_websocket",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Execution time reported by the Gateway route.",
+      "usageField": "usage.seconds"
+    },
+    "pricingStatus": "resolved_at_request_time",
+    "constraints": {
+      "mode": "persistent",
+      "audioEncoding": "pcm_s16le",
+      "sampleRate": 16000,
+      "channels": 1,
+      "controlMessages": ["ping", "finish"]
+    },
+    "extra": {
+      "advertisedBindingVerification": "unverified",
+      "sourceProtocolVerification": "exact_local_source"
+    }
+  },
+  "tasks": ["audio.diarized_transcription.stream", "transcription", "diarization"],
+  "features": ["audio", "diarization", "websocket", "persistent", "pcm16"],
+  "provenance": [
+    {
+      "method": "source",
+      "sourcePath": "../audio-diarized-transcription-runner/README.md",
+      "summary": "The sibling Moatus runner documents binary little-endian 16 kHz mono int16 PCM frames, ping and finish JSON controls, and the public streaming event families."
+    },
+    {
+      "method": "source",
+      "sourcePath": "../audio-diarized-transcription-runner/audio-diarized-transcription-runner/src/audio_diarized_transcription_runner/app.py",
+      "summary": "The true_streaming_websocket and _handle_streaming_control_message implementations confirm the framing, initial snapshot, terminal event, and close behavior."
+    },
+    {
+      "method": "source",
+      "sourcePath": "tests/fixtures/orchestrator-discovery-2026-08-19.json",
+      "summary": "Sanitized discovery advertises the exact Moatus application as persistent, but does not verify that the deployed application matches the sibling runner revision."
+    }
+  ],
+  "verification": {"status": "unverified"},
+  "sweep": {
+    "date": "2026-08-21",
+    "source": "offline review of exact sibling runner documentation/source and sanitized 2026-08-19 discovery fixtures; no application call performed",
+    "networkUsed": false
+  }
+}
