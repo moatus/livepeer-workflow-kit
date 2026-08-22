@@ -191,6 +191,7 @@ def test_resource_resolution_is_cwd_independent_and_safe(
         "example-workflows/index.json",
         "production-workflows/meeting-copilot-visual-audio-e2e-window.json",
         "workflow-packs/meeting-memory/pack.yaml",
+        "workflow-packs/highlight-extraction/pack.yaml",
         "schemas/events/event.v1.json",
         "skills/livepeer-workflow-construction/SKILL.md",
     }
@@ -213,6 +214,7 @@ def test_wheel_data_manifest_covers_runtime_resources() -> None:
         '"share/livepeer-agent-media/example-workflows" = ["example-workflows/*.json"]',
         '"share/livepeer-agent-media/production-workflows" = ["production-workflows/*.json"]',
         '"workflow-packs/meeting-memory/workflow.json"',
+        '"workflow-packs/highlight-extraction/workflow.json"',
         '"share/livepeer-agent-media/schemas/events" = ["schemas/events/*.json"]',
         '"share/livepeer-agent-media/schemas/cli" = ["schemas/cli/*.json"]',
         '"skills/livepeer-workflow-construction/SKILL.md"',

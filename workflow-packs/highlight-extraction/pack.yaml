@@ -1,0 +1,62 @@
+pack_id: highlight-extraction
+version: 0.1.0
+workflow: workflow.json
+description: >-
+  Staged highlight extraction workflows: transcribe media, analyze the
+  transcript for highlight timecodes, and trim the selected local clip.
+
+workflows:
+  realtime_transcribe: workflow.json
+  single_shot_transcribe: transcribe-single-shot.workflow.json
+  analyze_highlight: analyze.workflow.json
+  trim_highlight: trim.workflow.json
+
+inputs:
+  media_path:
+    type: string
+    required: true
+    description: Local media path used by transcription and trim stages.
+  output_dir:
+    type: string
+    default: artifacts/highlight-extraction
+    description: Local directory for clipped highlight output.
+  highlight_prompt:
+    type: string
+    default: "Pick the best concise highlight."
+    description: Instruction passed to the transcript analysis stage.
+
+outputs:
+  text:
+    schema: livepeer.transcript_text.v1
+  chunks:
+    schema: livepeer.transcript_chunks.v1
+  highlight_analysis:
+    schema: livepeer.gateway_response.v1
+  clip_path:
+    schema: livepeer.local_media_clip.v1
+
+capabilities:
+  required:
+    - task: audio.transcription
+      version: "^1.0"
+      transport: websocket
+    - task: gateway.call
+      version: "^1.0"
+      transport: gateway-sdk-json
+  optional:
+    - task: audio.asr
+      version: "^1.0"
+      transport: gateway-sdk-json
+
+runtime:
+  bounded: true
+  budget:
+    max_cost_usd: 3.00
+    max_total_units: 1
+
+compatibility:
+  roboflow_blocks: "^0.1"
+
+tests:
+  acceptance:
+    - portable-stock-roboflow-workflows

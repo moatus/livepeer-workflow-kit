@@ -58,6 +58,17 @@ include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*"]
 "share/livepeer-agent-media/workflow-packs/auto-clipper/examples" = [
   "workflow-packs/auto-clipper/examples/run.md",
 ]
+"share/livepeer-agent-media/workflow-packs/highlight-extraction" = [
+  "workflow-packs/highlight-extraction/pack.yaml",
+  "workflow-packs/highlight-extraction/workflow.json",
+  "workflow-packs/highlight-extraction/transcribe-single-shot.workflow.json",
+  "workflow-packs/highlight-extraction/analyze.workflow.json",
+  "workflow-packs/highlight-extraction/trim.workflow.json",
+  "workflow-packs/highlight-extraction/README.md",
+]
+"share/livepeer-agent-media/workflow-packs/highlight-extraction/examples" = [
+  "workflow-packs/highlight-extraction/examples/run.md",
+]
 "share/livepeer-agent-media/graph-templates/screen-understanding-path" = [
   "graph-templates/screen-understanding-path/template.yaml",
 ]

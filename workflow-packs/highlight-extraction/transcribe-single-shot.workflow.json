@@ -1,0 +1,51 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowParameter",
+      "name": "media_path"
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "language",
+      "default_value": "en"
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_audio_asr@v1",
+      "name": "transcribe",
+      "audio_path": "$inputs.media_path",
+      "language": "$inputs.language",
+      "response_format": "verbose_json",
+      "timeout_seconds": 120
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "text",
+      "selector": "$steps.transcribe.text"
+    },
+    {
+      "type": "JsonField",
+      "name": "segments",
+      "selector": "$steps.transcribe.segments"
+    },
+    {
+      "type": "JsonField",
+      "name": "chunks",
+      "selector": "$steps.transcribe.chunks"
+    },
+    {
+      "type": "JsonField",
+      "name": "duration_seconds",
+      "selector": "$steps.transcribe.duration_seconds"
+    },
+    {
+      "type": "JsonField",
+      "name": "provider_metadata",
+      "selector": "$steps.transcribe.provider_metadata"
+    }
+  ]
+}

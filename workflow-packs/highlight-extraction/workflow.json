@@ -1,0 +1,42 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowParameter",
+      "name": "media_path"
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "chunk_size_seconds",
+      "default_value": 20
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1",
+      "name": "transcribe",
+      "audio_path": "$inputs.media_path",
+      "chunk_size_seconds": "$inputs.chunk_size_seconds",
+      "offering": "whisper-large-v3",
+      "capability": "openai:audio-transcriptions",
+      "response_format": "json"
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "text",
+      "selector": "$steps.transcribe.text"
+    },
+    {
+      "type": "JsonField",
+      "name": "chunks",
+      "selector": "$steps.transcribe.chunks"
+    },
+    {
+      "type": "JsonField",
+      "name": "result",
+      "selector": "$steps.transcribe.result"
+    }
+  ]
+}

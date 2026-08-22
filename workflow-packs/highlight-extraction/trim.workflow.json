@@ -1,0 +1,79 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowParameter",
+      "name": "media_path"
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "transcript_chunks"
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "selection_text",
+      "default_value": ""
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "output_dir",
+      "default_value": "artifacts/highlight-extraction"
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_local_media_trim@v1",
+      "name": "clip",
+      "media_path": "$inputs.media_path",
+      "transcript_chunks": "$inputs.transcript_chunks",
+      "selection_text": "$inputs.selection_text",
+      "output_dir": "$inputs.output_dir",
+      "start_padding_seconds": 0.25,
+      "end_padding_seconds": 0.75,
+      "max_duration_seconds": 15.0,
+      "output_extension": "mp4"
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "clip_path",
+      "selector": "$steps.clip.clip_path"
+    },
+    {
+      "type": "JsonField",
+      "name": "start_seconds",
+      "selector": "$steps.clip.start_seconds"
+    },
+    {
+      "type": "JsonField",
+      "name": "end_seconds",
+      "selector": "$steps.clip.end_seconds"
+    },
+    {
+      "type": "JsonField",
+      "name": "duration_seconds",
+      "selector": "$steps.clip.duration_seconds"
+    },
+    {
+      "type": "JsonField",
+      "name": "caption",
+      "selector": "$steps.clip.caption"
+    },
+    {
+      "type": "JsonField",
+      "name": "segment",
+      "selector": "$steps.clip.segment"
+    },
+    {
+      "type": "JsonField",
+      "name": "selection_reason",
+      "selector": "$steps.clip.selection_reason"
+    },
+    {
+      "type": "JsonField",
+      "name": "artifacts",
+      "selector": "$steps.clip.artifacts"
+    }
+  ]
+}

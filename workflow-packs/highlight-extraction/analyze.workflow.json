@@ -1,0 +1,67 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowParameter",
+      "name": "transcript_text"
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "highlight_prompt",
+      "default_value": "Pick the best concise highlight. Return JSON with description, topics, start_seconds, end_seconds, and reason."
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_gateway_call@v1",
+      "name": "analyze",
+      "app": "vllm/qwen3-coder-30b",
+      "request_path": "/v1/chat/completions",
+      "timeout_seconds": 30,
+      "payload": {
+        "model": "qwen3-coder-30b",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Select one short media highlight from the transcript. Return compact JSON only."
+          },
+          {
+            "role": "user",
+            "content": "$inputs.highlight_prompt"
+          },
+          {
+            "role": "user",
+            "content": "$inputs.transcript_text"
+          }
+        ],
+        "temperature": 0,
+        "max_tokens": 512,
+        "response_format": {
+          "type": "json_object"
+        }
+      }
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "data",
+      "selector": "$steps.analyze.data"
+    },
+    {
+      "type": "JsonField",
+      "name": "content",
+      "selector": "$steps.analyze.content"
+    },
+    {
+      "type": "JsonField",
+      "name": "content_type",
+      "selector": "$steps.analyze.content_type"
+    },
+    {
+      "type": "JsonField",
+      "name": "provider_metadata",
+      "selector": "$steps.analyze.provider_metadata"
+    }
+  ]
+}

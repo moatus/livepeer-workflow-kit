@@ -148,6 +148,8 @@ def test_fresh_plugin_bundle_uses_fresh_wheel_runtime_and_meeting_docs(
         "livepeer_roboflow/session_runtime/normalize.py",
         "workflow-packs/meeting-memory/README.md",
         "workflow-packs/meeting-memory/examples/run.md",
+        "workflow-packs/highlight-extraction/README.md",
+        "workflow-packs/highlight-extraction/examples/run.md",
     )
     for relative in canonical_paths:
         canonical = (REPO_ROOT / relative).read_bytes()
