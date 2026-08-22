@@ -18,6 +18,7 @@ import livepeer_roboflow.workflow_executor as workflow_executor
 
 LIVEPEER_AUDIO = "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1"
 LIVEPEER_TEXT = "roboflow_livepeer_blocks/livepeer_text_completion@v1"
+_USE_FORWARDED_MAX_PRICE = object()
 
 
 def _chat_completion(payload: Mapping[str, Any], text: str) -> dict[str, Any]:
@@ -118,7 +119,11 @@ class BranchSpendSDK(StockExecutableSDK):
     class PaymentNotAuthorized(Exception):
         pass
 
-    def __init__(self, *, attempt_price_wei: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        attempt_price_wei: int | None | object = _USE_FORWARDED_MAX_PRICE,
+    ) -> None:
         super().__init__()
         self.attempt_price_wei = attempt_price_wei
         self.authorizer_ids: list[int] = []
@@ -180,7 +185,11 @@ class BranchSpendSDK(StockExecutableSDK):
             }
         )
         self.authorizer_ids.append(id(payment_authorizer))
-        amount = self.attempt_price_wei if self.attempt_price_wei is not None else max_price
+        amount = (
+            max_price
+            if self.attempt_price_wei is _USE_FORWARDED_MAX_PRICE
+            else self.attempt_price_wei
+        )
         if payment_authorizer is not None:
             authorized = await payment_authorizer(SimpleNamespace(max_price_wei=amount))
             if authorized is not True:
@@ -396,7 +405,7 @@ def test_branch_sdk_no_ceiling_runs_unlimited_and_reports_authorized_wei(
     assert sdk.call_runner_calls[0]["payment_authorizer"] is not None
 
 
-def test_branch_sdk_no_ceiling_approves_zero_wei_payment_attempt(
+def test_branch_sdk_approves_zero_wei_payment_attempt_with_ceiling(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sdk = BranchSpendSDK(attempt_price_wei=0)
@@ -405,6 +414,7 @@ def test_branch_sdk_no_ceiling_approves_zero_wei_payment_attempt(
     result = workflow_executor.run_workflow(
         _livepeer_workflow(),
         provider="gateway_sdk",
+        max_price_wei=10,
         timeout_seconds=30,
         engine_factory=_engine_factory("free"),
     )
@@ -414,5 +424,140 @@ def test_branch_sdk_no_ceiling_approves_zero_wei_payment_attempt(
     assert result.outputs[0]["text"] == "completion:free"
     assert cost["authorized_wei"] == "0"
     assert sdk.signer_io_count == 1
-    assert sdk.call_runner_calls[0]["max_price"] is None
+    assert sdk.call_runner_calls[0]["max_price"] == 10
     assert sdk.call_runner_calls[0]["payment_authorizer"] is not None
+
+
+def test_branch_sdk_no_ceiling_rejects_unpriced_attempt_without_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=None)
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        workflow_executor.run_workflow(
+            _livepeer_workflow(),
+            provider="gateway_sdk",
+            timeout_seconds=30,
+            engine_factory=_engine_factory("hello"),
+        )
+
+    assert exc_info.value.code == "native_authorization_invalid"
+    assert "--allow-unpriced-gateway-spend" in exc_info.value.summary
+    assert sdk.call_runner_calls[0]["max_price"] is None
+    assert sdk.signer_io_count == 0
+
+
+def test_branch_sdk_no_ceiling_accepts_and_records_explicit_unpriced_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=None)
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    result = workflow_executor.run_workflow(
+        _livepeer_workflow(),
+        provider="gateway_sdk",
+        allow_unpriced_gateway_spend=True,
+        timeout_seconds=30,
+        engine_factory=_engine_factory("hello"),
+    )
+
+    cost = result.outputs[0]["result"]["provider_metadata"]["cost"]["native"]
+    assert result.outputs[0]["text"] == "completion:hello"
+    assert sdk.call_runner_calls[0]["max_price"] is None
+    assert sdk.signer_io_count == 1
+    assert cost["authorized_wei"] == "0"
+    assert cost["unpriced_authorization_count"] == 1
+    assert cost["unpriced_spend_override_used"] is True
+
+
+def test_branch_sdk_requested_ceiling_rejects_unpriced_attempt_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=None)
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        workflow_executor.run_workflow(
+            _livepeer_workflow(),
+            provider="gateway_sdk",
+            max_price_wei=10,
+            timeout_seconds=30,
+            engine_factory=_engine_factory("hello"),
+        )
+
+    assert exc_info.value.code == "native_authorization_invalid"
+    assert sdk.call_runner_calls[0]["max_price"] == 10
+    assert sdk.signer_io_count == 0
+
+
+def test_explicit_unpriced_override_allows_unknown_price_and_reports_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=None)
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    result = workflow_executor.run_workflow(
+        _livepeer_workflow(),
+        provider="gateway_sdk",
+        max_price_wei=10,
+        allow_unpriced_gateway_spend=True,
+        timeout_seconds=30,
+        engine_factory=_engine_factory("hello"),
+    )
+
+    capability_result = result.outputs[0]["result"]
+    cost = capability_result["provider_metadata"]["cost"]["native"]
+    assert result.outputs[0]["text"] == "completion:hello"
+    assert sdk.selector_calls[0]["max_price"] is None
+    assert sdk.call_runner_calls[0]["max_price"] is None
+    assert sdk.signer_io_count == 1
+    assert cost["authorized_wei"] == "0"
+    assert cost["unpriced_authorization_count"] == 1
+    assert cost["unpriced_spend_override_used"] is True
+
+
+def test_unpriced_override_still_enforces_known_attempt_prices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=11)
+    _install_gateway_fixture(monkeypatch, sdk)
+
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        workflow_executor.run_workflow(
+            _livepeer_workflow(),
+            provider="gateway_sdk",
+            max_price_wei=10,
+            allow_unpriced_gateway_spend=True,
+            timeout_seconds=30,
+            engine_factory=_engine_factory("hello"),
+        )
+
+    assert exc_info.value.code == "native_budget_exceeded"
+    assert sdk.selector_calls[0]["max_price"] is None
+    assert sdk.call_runner_calls[0]["max_price"] is None
+    assert sdk.signer_io_count == 0
+
+
+def test_unpriced_override_is_gateway_only_and_cli_parses_launch_flag() -> None:
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        runtime_module.validate_livepeer_runtime_options(
+            provider="endpoint",
+            max_price_wei=None,
+            allow_unpriced_gateway_spend=True,
+        )
+
+    assert exc_info.value.code == "unpriced_gateway_spend_override_invalid"
+    args = cli.build_parser().parse_args(
+        [
+            "run",
+            "--workflow",
+            "workflow.json",
+            "--provider",
+            "gateway_sdk",
+            "--max-price-wei",
+            "10",
+            "--allow-unpriced-gateway-spend",
+        ]
+    )
+    assert args.allow_unpriced_gateway_spend is True
