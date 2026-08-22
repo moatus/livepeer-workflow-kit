@@ -1,11 +1,26 @@
 ---
 name: livepeer-workflow-construction
-description: Discover installed Roboflow blocks, author or build portable workflow JSON, validate it statically, run it through the livepeer-roboflow JSON CLI, and read normal workflow outputs.
+description: Build Roboflow workflows and pipelines end to end — discover the installed block catalog, compose vision, flow-control, analytics, and sink graphs, then validate and run them through the livepeer-roboflow JSON CLI — with Livepeer capability blocks as the first-party way to run paid network models (transcription, vision-language analysis, generation) inside those workflows. Use for any Roboflow workflow or pipeline construction task, for paid Livepeer network capability calls, and for extending the installed Livepeer capability-bundle surface.
 ---
 
 # Livepeer Workflow Construction
 
-Operate the installed product surface:
+Build on two layers instead of inventing infrastructure:
+
+- **Roboflow owns orchestration.** The installed catalog covers vision
+  models, flow control, temporal analytics, buffers, and sinks. Compose stock
+  blocks first, and enumerate them with the CLI, never from memory.
+- **Livepeer capability blocks are the first-party blocks for paid network
+  models** — transcription, vision-language analysis, speech, image
+  generation — inside ordinary Roboflow graphs, instead of self-hosted model
+  servers. The catalog reports their executability honestly (`blocks`,
+  `describe-block`, `doctor`), and `--max-price-wei` hard-caps Gateway SDK
+  spend.
+
+Outside the graph, supply only genuinely application-specific infrastructure
+— platform ingest and auth, rolling broadcast buffers, publication — with
+ordinary adjacent software. `references/roboflow-pipeline-patterns.md` owns
+that boundary and the load-bearing stock-block patterns.
 
 ```text
 workflow + inputs [+ Livepeer runtime options] = Roboflow outputs
@@ -14,7 +29,9 @@ workflow + inputs [+ Livepeer runtime options] = Roboflow outputs
 Use `livepeer-roboflow` from `PATH`. If it is absent and this skill came from
 the plugin, use the plugin's `scripts/livepeer-cli` launcher; read
 `references/installation.md` only when CLI discovery fails. Never require or
-inspect a source checkout to finish a user task.
+inspect a source checkout for ordinary workflow construction. Work in the
+canonical product repository only when the user explicitly requests a product
+extension.
 
 ## Guardrails
 
@@ -26,6 +43,9 @@ inspect a source checkout to finish a user task.
 - Never print, persist, or return credentials.
 - Never edit or import a Roboflow fork/reference checkout as the product path.
 - Never start model containers.
+- Keep operator routing outside workflow JSON. The
+  `LIVEPEER_GATEWAY_ORCHESTRATORS` route overlay is runtime/operator
+  configuration; `references/provider-capabilities.md` owns its contract.
 
 ## Normal Loop
 
@@ -68,7 +88,9 @@ inspect a source checkout to finish a user task.
 For Livepeer blocks, run with `--provider endpoint` when endpoint API access
 is configured; run with `--provider gateway_sdk` when Gateway SDK access is
 configured; add optional `--max-price-wei POSITIVE_INTEGER` when the user
-wants to hard-cap Gateway SDK spend. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
+wants to hard-cap Gateway SDK spend; and add `--allow-unpriced-gateway-spend`
+only when the launcher explicitly accepts unknown-price authorizations, never
+as block or workflow policy. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
 
 ## Authoring Notes
 
@@ -80,13 +102,29 @@ wants to hard-cap Gateway SDK spend. Use `--timeout-seconds DECIMAL` to bound Li
   `describe-block` schemas declare them.
 - Media values enter through ordinary workflow inputs or paths accepted by the
   selected block; do not add source or capture nodes.
+- Keep local file acquisition, source process lifecycle, and output-file
+  storage outside the graph.
+- Point workflow outputs at declared block outputs and read them from
+  `result.outputs`; do not infer success from a partial log or a
+  provider-specific nested field alone:
+
+  ```json
+  {
+    "type": "JsonField",
+    "name": "text",
+    "selector": "$steps.completion.text"
+  }
+  ```
+
 - Validate after every edit and before every run.
 
 Read:
 
 - `references/cli-contract.md` for exact JSON envelope fields and command
   options.
-- `references/authoring-cookbook.md` when creating or changing workflow JSON.
+- `references/roboflow-pipeline-patterns.md` when composing event triggers,
+  temporal analytics, duplicate suppression, buffers, or continuous
+  video/audio flows from stock blocks.
 - `references/provider-capabilities.md` only when a Livepeer provider call is
   requested.
 - `references/source-adapters.md` only when a media source path or URI needs
@@ -94,6 +132,18 @@ Read:
 - `references/output-files.md` only when a command result includes
   separate output files to retrieve.
 - `references/recovery.md` when a JSON command fails.
+
+## Authoring Path
+
+Ordinary workflow construction never needs authoring material. Read
+`references/authoring-cookbook.md#capability-bundle-extension` ONLY when the
+task is to create new Roboflow blocks or add Livepeer capabilities — a
+compatible app under an existing operation, a genuinely new semantic
+operation, or an exceptional protocol. That file is the complete authoring
+surface in one place: block authoring with the injected runtime, the
+three-path extension selection, bundle and profile declarations, connection
+families, the no-fork plugin workflow, and the Media Kit shortcuts an author
+reuses instead of rebuilding.
 
 ## Availability Loop
 
@@ -156,57 +206,12 @@ not have a typed block.
    Run live only when `catalog_access.executable` is true for the selected
    provider; otherwise return the reason.
 
-4. If the profile should become a reusable typed block, author it in an
-   external `WORKFLOWS_PLUGINS` package. Minimal profile-backed example:
-
-   Create `qwen_profile_plugin/__init__.py` from
-   `references/authoring-cookbook.md#external-profile-plugin`, using the
-   `vllm/qwen3-coder-30b` app, `/v1/chat/completions` request path, and
-   `openai.chat-completions@v1` profile from catalog output.
-
-   Create `qwen-profile.workflow.json`:
-
-   ```json
-   {
-     "version": "1.0",
-     "inputs": [
-       {
-         "type": "WorkflowParameter",
-         "name": "prompt",
-         "default_value": "Reply with OK."
-       }
-     ],
-     "steps": [
-       {
-         "type": "qwen_profile_plugin/qwen_profile_completion@v1",
-         "name": "qwen",
-         "prompt": "$inputs.prompt",
-         "max_tokens": 2
-       }
-     ],
-     "outputs": [
-       {
-         "type": "JsonField",
-         "name": "text",
-         "selector": "$steps.qwen.text"
-       },
-       {
-         "type": "JsonField",
-         "name": "provider",
-         "selector": "$steps.qwen.provider_metadata"
-       }
-     ]
-   }
-   ```
-
-   ```bash
-   export PYTHONPATH="$PWD:${PYTHONPATH:-}"
-   export WORKFLOWS_PLUGINS=qwen_profile_plugin
-   livepeer-roboflow blocks --search qwen-profile --json
-   livepeer-roboflow describe-block qwen_profile_plugin/qwen_profile_completion@v1 --json
-   livepeer-roboflow validate qwen-profile.workflow.json --json
-   livepeer-roboflow run --workflow qwen-profile.workflow.json --provider gateway_sdk --timeout-seconds 10 --json
-   ```
+4. If reusable typed support is requested, do not copy the generic call into a
+   block or construct a driver there. Apply the capability-extension selection
+   in `references/authoring-cookbook.md`. Prefer a separate installed package when the extension is not owned
+   by Workflow Kit: register its blocks with `load_blocks()` and return its
+   bundles plus profile directory from `load_livepeer_capabilities()`. Add the
+   package module to `WORKFLOWS_PLUGINS`; no Workflow Kit fork is required.
 
 ## Handoff
 

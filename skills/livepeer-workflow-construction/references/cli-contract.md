@@ -36,7 +36,8 @@ livepeer-roboflow describe-block BLOCK_TYPE --json
 `blocks` emits the generated installed Roboflow block catalog. Use
 `describe-block` for the exact input schema, defaults, output schema,
 canonical discriminator, aliases, and Livepeer executability fields for a
-selected block.
+selected block. `doctor --json` reports global runtime diagnostics
+(binaries, ingest, provider auth, capabilities).
 
 ## Authoring
 
@@ -79,7 +80,9 @@ livepeer-roboflow run PACK --provider endpoint --json
 
 `--input` is repeatable and uses `KEY=JSON_VALUE`. When Livepeer blocks are
 present, `--provider` must be `endpoint` or `gateway_sdk`; `gateway_sdk`
-accepts optional `--max-price-wei` to hard-cap spend.
+accepts optional `--max-price-wei` to hard-cap spend and, with explicit
+launcher authorization, `--allow-unpriced-gateway-spend` (contract in
+`references/provider-capabilities.md`).
 
 ## Run Result
 

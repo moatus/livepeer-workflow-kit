@@ -1,4 +1,4 @@
 interface:
   display_name: "Livepeer Workflow Construction"
-  short_description: "Build, validate, and run Roboflow workflows"
-  default_prompt: "Use $livepeer-workflow-construction to discover installed blocks, build or author workflow JSON, validate it, run it through the installed JSON CLI, and return result.outputs."
+  short_description: "Build Roboflow workflows and pipelines with Livepeer capability blocks"
+  default_prompt: "Use $livepeer-workflow-construction to discover installed Roboflow blocks, build or run a workflow or pipeline, call paid Livepeer network capabilities, or extend the installed capability surface."

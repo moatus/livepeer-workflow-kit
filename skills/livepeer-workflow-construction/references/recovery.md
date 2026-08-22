@@ -36,6 +36,19 @@ For endpoint failures, report the missing endpoint access named by the
 envelope or command result. For `gateway_sdk`, confirm configured Gateway SDK
 access; if the user requested `--max-price-wei`, the installed SDK must support
 spend controls. Do not switch providers without an explicit user choice.
+Session-scoped Gateway failures use `gateway_session_`-prefixed codes;
+`gateway_connection_unavailable` names a connection family the installed SDK
+cannot execute, including the deferred families. Report the fact; do not add
+block-level protocol code around it.
+
+### Capability bundles and plugins
+
+`capability_bundle_missing` means no loaded bundle serves the block's
+capability: install or enable the plugin capability hook.
+`capability_driver_unbound` marks a loaded bundle with no executable driver
+factory. `workflows_plugin_import_failed` means `WORKFLOWS_PLUGINS` names a
+module that is not importable in this environment. Fix the installation or
+configuration; do not vendor replacements.
 
 ### Source
 

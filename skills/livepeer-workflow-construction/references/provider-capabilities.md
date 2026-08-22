@@ -32,8 +32,31 @@ livepeer-roboflow run --workflow workflow.json --provider gateway_sdk --timeout-
 livepeer-roboflow run --workflow workflow.json --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --timeout-seconds 5 --json
 ```
 
+If discovery finds a compatible application whose price metadata is missing, a
+numeric ceiling fails closed by default. The person launching the run may
+explicitly accept that risk:
+
+```bash
+livepeer-roboflow run --workflow workflow.json --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --allow-unpriced-gateway-spend --timeout-seconds 5 --json
+```
+
+This keeps the ceiling for authorizations with known wei amounts, but an
+unknown-price authorization is outside that ceiling. The Gateway account
+allowance and timeout are its safeguards. Use the flag only with the user's
+explicit authorization, and never add it to workflow JSON or block inputs. It
+does not solve missing routing or missing request/response schemas.
+
 Never place credentials in workflow JSON, command arguments, generated files,
 or handoffs. Use `--timeout-seconds` to bound Livepeer provider work.
+
+## Operator Route Overlay
+
+`LIVEPEER_GATEWAY_ORCHESTRATORS` is an operator route overlay. It may be set
+beside `LIVEPEER_GATEWAY_TOKEN`; when non-empty, its comma-separated routes
+replace the orchestrator routes parsed from the composite token. It is
+runtime/operator configuration: never place the overlay, the token, or any
+provider setting in workflow JSON. This section is the normative owner of the
+overlay contract.
 
 ## Capability Discovery
 
