@@ -138,6 +138,39 @@ def test_composite_token_uses_only_sdk_public_parser_and_is_not_retained() -> No
     assert config.safe_summary()["expansion_persisted"] is False
 
 
+def test_composite_token_allows_operator_orchestrator_overlay() -> None:
+    class _TokenOrchestratorsSDK(_SDK):
+        def parse_token(self, token: str) -> dict[str, Any]:
+            parsed = super().parse_token(token)
+            parsed["orchestrators"] = ["https://token-orch.invalid/private"]
+            return parsed
+
+    sdk = _TokenOrchestratorsSDK()
+    token = "opaque-composite-secret"
+    config = resolve_gateway_sdk_config(
+        {
+            "LIVEPEER_GATEWAY_TOKEN": token,
+            "LIVEPEER_GATEWAY_ORCHESTRATORS": (
+                "https://operator-a.invalid/private,"
+                "https://operator-b.invalid/private"
+            ),
+        },
+        sdk=sdk,
+    )
+
+    assert sdk.parse_calls == [token]
+    assert config.source_type == "composite_sdk_token"
+    assert config.orchestrators == (
+        "https://operator-a.invalid/private",
+        "https://operator-b.invalid/private",
+    )
+    assert config.safe_summary()["orchestrator_count"] == 2
+    serialized = json.dumps(config.safe_summary())
+    assert token not in serialized
+    assert "token-orch.invalid" not in serialized
+    assert "operator-a.invalid" not in serialized
+
+
 def test_official_composite_token_may_return_no_signer_headers() -> None:
     class _NoSignerHeadersSDK(_SDK):
         def parse_token(self, token: str) -> dict[str, Any]:
@@ -188,6 +221,38 @@ def test_decomposed_headers_remain_in_separate_trust_domains() -> None:
             {
                 "LIVEPEER_GATEWAY_TOKEN": "opaque",
                 "LIVEPEER_GATEWAY_SIGNER_URL": "https://signer.invalid",
+            },
+            "configuration_sources_conflict",
+        ),
+        (
+            {
+                "LIVEPEER_GATEWAY_TOKEN": "opaque",
+                "LIVEPEER_SIGNER": "https://signer.invalid",
+            },
+            "configuration_sources_conflict",
+        ),
+        (
+            {
+                "LIVEPEER_GATEWAY_TOKEN": "opaque",
+                "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": (
+                    '{"Authorization":"Bearer signer-secret"}'
+                ),
+            },
+            "configuration_sources_conflict",
+        ),
+        (
+            {
+                "LIVEPEER_GATEWAY_TOKEN": "opaque",
+                "LIVEPEER_GATEWAY_DISCOVERY_URL": "https://discovery.invalid",
+            },
+            "configuration_sources_conflict",
+        ),
+        (
+            {
+                "LIVEPEER_GATEWAY_TOKEN": "opaque",
+                "LIVEPEER_GATEWAY_DISCOVERY_HEADERS_JSON": (
+                    '{"X-Discovery":"discovery-secret"}'
+                ),
             },
             "configuration_sources_conflict",
         ),
@@ -316,6 +381,56 @@ def test_doctor_network_discovery_is_read_only_and_reports_readiness(
     assert sdk.selector_calls[0]["discovery_headers"] == {
         "X-Discovery": "discovery-secret"
     }
+
+
+def test_doctor_composite_token_with_operator_route_is_read_only_and_sanitized() -> None:
+    class _TokenOrchestratorsSDK(_SDK):
+        def parse_token(self, token: str) -> dict[str, Any]:
+            parsed = super().parse_token(token)
+            parsed["orchestrators"] = ["https://token-orch.invalid/private"]
+            return parsed
+
+    sdk = _TokenOrchestratorsSDK(
+        [
+            _Candidate(
+                app="rembg-bg-remove",
+                mode="single-shot",
+                price_info=_Price(6, "seconds"),
+            )
+        ]
+    )
+    token = "opaque-composite-secret"
+    result = gateway_sdk_doctor(
+        {
+            "LIVEPEER_GATEWAY_TOKEN": token,
+            "LIVEPEER_GATEWAY_ORCHESTRATORS": "https://operator-orch.invalid/private",
+        },
+        network_discovery=True,
+        application="rembg-bg-remove",
+        timeout=1.0,
+        **_availability_kwargs(sdk),
+    )
+
+    assert result["state"] == "execution_ready"
+    assert result["network_discovery_performed"] is True
+    assert result["application_request_performed"] is False
+    assert result["paid_side_effect"] is False
+    assert result["execution_verified"] is False
+    assert sdk.cursor.next_called is False
+    assert sdk.selector_calls[0]["orchestrators"] == [
+        "https://operator-orch.invalid/private"
+    ]
+    serialized = json.dumps(result)
+    for secret in (
+        token,
+        "signer.invalid",
+        "signer-secret",
+        "discovery.invalid",
+        "discovery-secret",
+        "token-orch.invalid",
+        "operator-orch.invalid",
+    ):
+        assert secret not in serialized
 
 
 def test_doctor_python_blocker_is_prominent_without_configuration() -> None:

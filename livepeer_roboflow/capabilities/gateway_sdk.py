@@ -128,7 +128,13 @@ class GatewaySDKAvailability:
 
 @dataclass(frozen=True, repr=False)
 class ResolvedGatewaySDKConfig:
-    """Credential expansion retained in memory for the process lifetime only."""
+    """Credential expansion retained in memory for the process lifetime only.
+
+    ``LIVEPEER_GATEWAY_ORCHESTRATORS`` is an operator routing overlay rather
+    than a credential origin.  When it is present with a composite SDK token,
+    the explicit environment route overrides any orchestrator list parsed from
+    the token.
+    """
 
     source_type: str
     signer_url: str
@@ -264,8 +270,13 @@ def resolve_gateway_sdk_config(
 
     fields_present = gateway_configuration_fields_present(environ)
     token = str(environ.get(GATEWAY_TOKEN_ENV) or "")
+    env_orchestrators = _comma_separated_urls(
+        str(environ.get(GATEWAY_ORCHESTRATORS_ENV) or "")
+    )
     decomposed_fields = tuple(
-        name for name in fields_present if name != GATEWAY_TOKEN_ENV
+        name
+        for name in fields_present
+        if name not in {GATEWAY_TOKEN_ENV, GATEWAY_ORCHESTRATORS_ENV}
     )
     if token and decomposed_fields:
         raise GatewaySDKConfigurationError("configuration_sources_conflict")
@@ -296,6 +307,8 @@ def resolve_gateway_sdk_config(
         orchestrators = _string_sequence(
             parsed.get("orchestrators"), "token_orchestrators_invalid"
         )
+        if env_orchestrators:
+            orchestrators = env_orchestrators
         source_type = "composite_sdk_token"
     else:
         primary_signer = str(environ.get(GATEWAY_SIGNER_URL_ENV) or "").strip()
@@ -320,9 +333,7 @@ def resolve_gateway_sdk_config(
             GATEWAY_DISCOVERY_HEADERS_ENV,
             required=False,
         )
-        orchestrators = _comma_separated_urls(
-            str(environ.get(GATEWAY_ORCHESTRATORS_ENV) or "")
-        )
+        orchestrators = env_orchestrators
         source_type = "decomposed"
 
     if discovery_headers and not discovery_url:
