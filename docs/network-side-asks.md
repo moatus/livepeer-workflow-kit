@@ -76,9 +76,12 @@ publish their exact JSON/media contracts.
 Observed data:
 
 - `rembg-bg-remove`: Phase 5 added a typed driver-owned image URL/base64
-  payload contract, but configured SDK discovery did not expose a routable app
-  endpoint for a capped workload probe. Catalog reason:
-  `discovery_unroutable`.
+  payload contract. A later operator-override probe found one exact priced
+  single-shot route and reached it through the ordinary stock workflow path,
+  but the capped call failed with `provider_transport_failed`. Unsigned route
+  metadata showed health but no app-relative OpenAPI document, so the exact
+  request path/schema is still unresolved and the profile remains unverified.
+  Catalog reason: `provider_transport_failed`.
 - `real-esrgan-upscale`: Foundation advertised the capability, but captured
   configured discovery did not include a routable priced runner endpoint.
   Catalog reason: `discovery_unroutable`.

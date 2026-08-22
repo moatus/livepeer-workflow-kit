@@ -293,7 +293,9 @@ class RunLimits:
     deadline: float
     cancellation: CancellationState
     max_price_wei: int | None = None
+    allow_unpriced_gateway_spend: bool = False
     authorized_wei: int = 0
+    unpriced_authorization_count: int = 0
 ```
 
 Its inventory is closed. `RunLimits` may contain only:
@@ -301,7 +303,10 @@ Its inventory is closed. `RunLimits` may contain only:
 - one absolute deadline;
 - cancellation state;
 - the optional Gateway-native maximum authorization; `None` means unlimited;
-- the cumulative authorization counter and synchronization needed to update it.
+- the explicit launch-time permission to accept Gateway authorizations whose
+  price is unknown;
+- the cumulative priced authorization total, unpriced authorization count, and
+  synchronization needed to update them.
 
 It must never contain:
 
@@ -356,8 +361,13 @@ provider work:
 
 - `provider` is not required when the graph contains no Livepeer blocks;
 - `provider=gateway_sdk` accepts an optional caller-declared positive integer
-  `max_price_wei`; when present it is enforced exactly, and absence means
-  unlimited SDK execution;
+  `max_price_wei`; when present it is enforced exactly by default, and absence
+  means unlimited SDK execution;
+- `provider=gateway_sdk` accepts an explicit
+  `allow_unpriced_gateway_spend` launch override. With a requested ceiling it
+  keeps the shared authorizer and ceiling for known-price attempts, while
+  unknown-price authorizations are permitted and counted outside that numeric
+  ceiling;
 - `provider=endpoint` has no Gateway authorization maximum;
 - provider credentials and runtime options are never workflow inputs.
 
@@ -384,9 +394,20 @@ The Gateway SDK transport owns:
 - application-filtered discovery;
 - SDK-native candidate ordering, challenges, signer refresh, and retry behavior;
 - every authorization through the one shared `RunLimits` counter;
-- single-shot calls and retained SDK session lifecycle;
+- buffered and bounded streamed runner calls;
+- retained SDK session, proxy/trickle, and Scope lifecycle primitives;
+- feature detection and fail-closed compatibility errors for SDK surfaces that
+  cannot honor the requested spend policy;
 - exact-once cleanup;
 - safe Gateway provider and native-cost metadata.
+
+Interface profiles select a connection family. Capability drivers still own
+the application request/response schema and any application-specific
+WebSocket, stream, trickle, or media protocol. The transport may provide a
+bounded lifecycle primitive, but it must not interpret those protocols. A
+profile describing multipart input remains non-executable until the public SDK
+exposes a multipart runner-call contract; the transport must not bypass SDK
+payment handling with direct or private HTTP.
 
 Neither transport may:
 
@@ -1158,7 +1179,9 @@ Acceptance criteria:
 - Wrapping or constraining native-only Roboflow execution with Livepeer runtime
   machinery.
 - Building a general session, event, artifact, search, or evidence platform.
-- Making live A/V session coordination part of the generic workflow executor.
+- Making application-specific live A/V session coordination part of the
+  generic workflow executor. Bounded SDK lifecycle primitives may be exposed
+  to an installed capability driver or optional application package.
 - Designing protocols for capabilities that have no concrete implementation.
 - Inferring application protocols or models from names.
 - Embedding provider choice, credentials, budgets, or payment state in workflow

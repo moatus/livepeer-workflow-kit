@@ -27,11 +27,21 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
   driver errors so future reports do not lose authorization deltas.
 - [Advertised capability Phase 5 image lane, 2026-08-20] Phase 5 LIVE debt —
   `rembg-bg-remove` has a typed block, driver-owned URL/base64 media payload
-  encoding, and an unverified interface profile, but remains unverified.
-  Phase 5 did not run a capped workload because configured signer-origin
-  discovery did not expose a routable app endpoint for the SDK call path.
-  The catalog execution reason is `discovery_unroutable`; authorized and paid
-  wei added by this diagnostic were `0`.
+  encoding, and an unverified interface profile. Sanitized read-only SDK
+  discovery through the operator orchestrator override found one exact,
+  eligible, single-shot route at `5970619854 wei/seconds`, with no application
+  or payment operation. The first stock-workflow command failed before provider
+  I/O because the deferred runtime proxy did not forward `execute_capability`;
+  it was conclusively uncharged. After that interface defect was fixed and
+  covered by a real stock-engine regression, the sole corrected retry reached
+  the runner and failed with `provider_transport_failed` (`LivepeerHTTPError`).
+  Unsigned route metadata showed a healthy app but no app-relative OpenAPI
+  document. No normalized block output or artifact was produced, the profile
+  remains unverified, and the catalog reason is now
+  `provider_transport_failed`. The retry used a command-wide
+  `60000000000 wei` authorization ceiling and an 8-second timeout. Its actual
+  authorized/paid spend is unknown and charge may have occurred because the
+  CLI currently loses authorization deltas on post-provider failures.
 - [Advertised capability Phase 5 image lane, 2026-08-20] Phase 5 LIVE debt —
   `real-esrgan-upscale` has a typed block, driver-owned URL/base64 media
   payload encoding, and an unverified interface profile, but remains
