@@ -187,6 +187,29 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
   Gateway support to the legacy `auto-clipper` session pack would extend a
   superseded runtime surface; agents should use portable workflow JSON and
   installed blocks.
+- [Runtime convergence Phase 11 final review, 2026-08-19] Medium —
+  capped-mode Gateway accounting authorizes `attempt.max_price_wei` for every
+  payment tick, and the branch SDK currently echoes the requested ceiling into
+  that field rather than the exact amount paid. This preserves Phase 10's
+  fail-closed semantics and does not affect Phase 11's unlimited default, but
+  it makes capped multi-tick runs exhaust after repeated ceiling-sized
+  authorizations rather than observed spend.
+- [Runtime convergence Phase 11 final review, 2026-08-19] Low — the suite
+  has no stock-shaped execution test for the Gateway audio/session path with
+  no ceiling. Manual review verified `reserve_session` reaches the SDK without
+  unsupported spend-control kwargs, but only catalog executability and text
+  execution are regression-tested.
+- [Runtime convergence Phase 11 final review, 2026-08-19] Low — branch
+  no-ceiling tests read fake default values for `max_price`, so they cannot
+  distinguish omitting the kwarg from explicitly passing `max_price=None`.
+  Sentinel probing verified the runtime omits it; strengthen the assertion in
+  scheduled test cleanup.
+- [Runtime convergence Phase 11 background review, 2026-08-22] Low — the
+  full-suite stock-vs-branch runs prove import compatibility but do not bind
+  Gateway tests to the installed SDK package. Gateway tests inject fakes or
+  monkeypatch `load_gateway_sdk`; add a narrow installed-SDK detection test so
+  the dual run differentiates stock `available=False` from branch
+  `available=True`.
 - [Runtime convergence Phase 10 fixer, 2026-08-18] Medium — duplicate
   persistent-session reservation primitives remain in `runtime.py`:
   `GatewaySDKPersistentApplicationClient` is retained for structural SDK
