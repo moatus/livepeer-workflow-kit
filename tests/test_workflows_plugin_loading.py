@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from typing import get_args
 
+import pytest
+
 
 def test_workflows_plugins_can_load_livepeer_block(monkeypatch):
     monkeypatch.setenv("WORKFLOWS_PLUGINS", "roboflow_livepeer_blocks")
@@ -53,7 +55,7 @@ def test_reference_loader_can_discover_plugin(monkeypatch):
                 load_initializers_from_plugin,
             )
         except ModuleNotFoundError:
-            return
+            pytest.skip("stock inference blocks_loader is not installed")
         monkeypatch.setenv("WORKFLOWS_PLUGINS", "roboflow_livepeer_blocks")
 
         blocks = load_blocks_from_plugin("roboflow_livepeer_blocks")

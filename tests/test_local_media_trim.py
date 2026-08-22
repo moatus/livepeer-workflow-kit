@@ -1,8 +1,13 @@
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None, reason="requires ffmpeg on PATH"
+)
 
 import livepeer_roboflow.block_catalog as block_catalog
 import livepeer_roboflow.workflow_executor as workflow_executor
