@@ -33,6 +33,17 @@ livepeer-roboflow blocks --json
 livepeer-roboflow describe-block BLOCK_TYPE --json
 ```
 
+Parse `blocks` and `search` through their result envelopes:
+
+```python
+import json, subprocess
+doc = json.loads(subprocess.check_output(["livepeer-roboflow", "blocks", "--json"]))
+blocks = doc["result"]["blocks"]
+doc = json.loads(subprocess.check_output(["livepeer-roboflow", "search", "--offline", "--json"]))
+items = doc["result"]["items"]
+print([b["discriminator"] for b in blocks], [i["offering_id"] for i in items])
+```
+
 `blocks` emits the generated installed Roboflow block catalog. Use
 `describe-block` for the exact input schema, defaults, output schema,
 canonical discriminator, aliases, and Livepeer executability fields for a
@@ -55,6 +66,18 @@ Useful resource helpers:
 ```bash
 livepeer-roboflow list --json
 livepeer-roboflow eject PACK --output workflow.json --json
+```
+
+Available workflow packs include `meeting-memory`, `auto-clipper`, and
+`highlight-extraction` for staged transcript analysis and local highlight
+trimming.
+
+When running from an app directory outside the kit repo, load the kit env file
+explicitly without overriding already-set process variables:
+
+```bash
+livepeer-roboflow blocks --env-file /path/to/livepeer-workflow-kit/.env --json
+LIVEPEER_ENV_FILE=/path/to/livepeer-workflow-kit/.env livepeer-roboflow blocks --json
 ```
 
 ## Execution

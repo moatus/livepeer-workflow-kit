@@ -91,6 +91,8 @@ configured; add optional `--max-price-wei POSITIVE_INTEGER` when the user
 wants to hard-cap Gateway SDK spend; and add `--allow-unpriced-gateway-spend`
 only when the launcher explicitly accepts unknown-price authorizations, never
 as block or workflow policy. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
+Realtime transcription streams at ~1x media duration; background long runs and
+keep building the rest of the workflow.
 
 ## Authoring Notes
 
@@ -204,7 +206,10 @@ not have a typed block.
    ```
 
    Run live only when `catalog_access.executable` is true for the selected
-   provider; otherwise return the reason.
+   provider; before the first paid run of a selected Gateway app, preflight
+   with `doctor --provider gateway_sdk --network-discovery --gateway-application <app>`.
+   `gateway_no_runner_available` means choose another offering or retry later,
+   not that local configuration is broken.
 
 4. If reusable typed support is requested, do not copy the generic call into a
    block or construct a driver there. Apply the capability-extension selection

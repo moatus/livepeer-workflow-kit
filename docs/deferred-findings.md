@@ -66,7 +66,10 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
   invokes the older `image.analysis.http-json@v1` client without a verified
   app/profile binding for that driver. Keep the blocker visible until the
   screen-understanding driver is migrated onto the driver-owned media contract
-  and a concrete advertised vision app binding is selected.
+  and a concrete advertised vision app binding is selected. A 2026-08-22 blind
+  agent test independently hit this as a user-facing requirement gap: on-screen
+  text extraction had to be dropped from the delivered app. Treat that as a
+  second independent signal and elevate the priority.
 - [Advertised capability Phase 4 audio lane, 2026-08-20] Phase 4 LIVE debt —
   `whisper-large-v3-asr` remains unverified. Token-derived configured SDK
   discovery returned `NoRunnerAvailableError`; supplemental

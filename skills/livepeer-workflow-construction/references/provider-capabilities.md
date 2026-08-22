@@ -17,6 +17,12 @@ Use only providers listed for that block and respect `executability` reasons.
 Do not retry through a different provider unless the user explicitly changes
 the provider choice.
 
+Catalog executability means the request/response contract is verified, not
+that live capacity exists right now. Before the first paid run of a selected
+Gateway app, preflight with `doctor --provider gateway_sdk --network-discovery
+--gateway-application <app>`; `gateway_no_runner_available` means reroute or
+wait, not local misconfiguration.
+
 ## Access
 
 `endpoint` needs configured endpoint API access, for example
@@ -48,6 +54,8 @@ does not solve missing routing or missing request/response schemas.
 
 Never place credentials in workflow JSON, command arguments, generated files,
 or handoffs. Use `--timeout-seconds` to bound Livepeer provider work.
+Realtime transcription streams at ~1x media duration; background long runs and
+keep building.
 
 ## Operator Route Overlay
 
