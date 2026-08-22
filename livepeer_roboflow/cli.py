@@ -17,6 +17,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -25,8 +26,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import SESSION_RUNTIME_VERSION, __version__
 from .block_catalog import (
+    capability_diagnostic,
     catalog_document,
     describe_installed_block,
+    gateway_doctor_mode,
     livepeer_capability_block_index,
 )
 from .capabilities import (
@@ -46,6 +49,7 @@ from .capabilities import (
 )
 from .capabilities.audio_transcription import AudioTranscriptionDriver
 from .capabilities.image_analysis import ImageAnalysisDriver
+from .capabilities.registry import gateway_connection_type_for_entry
 from .cli_contract import CLI_EVENT_SCHEMA_VERSION, CLI_SCHEMA_VERSION, envelope, event_record
 from .cli_sessions import (
     SessionAccessError,
@@ -586,7 +590,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     network_discovery=bool(args.network_discovery),
                     application=args.gateway_application,
                     timeout=args.timeout,
-                    target_execution_mode="single_shot",
+                    target_execution_mode=gateway_doctor_mode(args.gateway_application),
                     reviewed_application=GATEWAY_M5_REVIEWED_APPLICATION,
                 )
                 entries.append(
@@ -735,7 +739,7 @@ def _doctor_provider_checks(
             network_discovery=bool(args.network_discovery),
             application=args.gateway_application,
             timeout=args.timeout,
-            target_execution_mode="single_shot",
+            target_execution_mode=gateway_doctor_mode(args.gateway_application),
             reviewed_application=GATEWAY_M5_REVIEWED_APPLICATION,
         )
     except Exception as exc:  # noqa: BLE001 - stable diagnostic boundary
@@ -844,7 +848,7 @@ def _doctor_global(args: argparse.Namespace) -> int:
             network_discovery=bool(args.network_discovery),
             application=args.gateway_application,
             timeout=args.timeout,
-            target_execution_mode="single_shot",
+            target_execution_mode=gateway_doctor_mode(args.gateway_application),
             reviewed_application=GATEWAY_M5_REVIEWED_APPLICATION,
         )
         if observation_output:
@@ -1636,12 +1640,20 @@ def cmd_run(args: argparse.Namespace) -> int:
         provider=args.provider,
         max_price_wei=args.max_price_wei,
         timeout_seconds=args.timeout_seconds,
+        **(
+            {"allow_unpriced_gateway_spend": True}
+            if args.allow_unpriced_gateway_spend
+            else {}
+        ),
     )
     payload = {
         "command": args.command,
         "pack": pack.pack_id,
         "workflow": str(pack.workflow_path),
         "provider": args.provider if result.contains_livepeer_blocks else None,
+        "allow_unpriced_gateway_spend": (
+            args.allow_unpriced_gateway_spend if result.contains_livepeer_blocks else False
+        ),
         "ok": True,
         "state": "completed",
         "outputs": list(result.outputs),
@@ -1677,11 +1689,19 @@ def _cmd_run_workflow(args: argparse.Namespace) -> int:
         provider=args.provider,
         max_price_wei=args.max_price_wei,
         timeout_seconds=args.timeout_seconds,
+        **(
+            {"allow_unpriced_gateway_spend": True}
+            if args.allow_unpriced_gateway_spend
+            else {}
+        ),
     )
     payload = {
         "command": "run",
         "workflow": str(Path(args.workflow)),
         "provider": args.provider if result.contains_livepeer_blocks else None,
+        "allow_unpriced_gateway_spend": (
+            args.allow_unpriced_gateway_spend if result.contains_livepeer_blocks else False
+        ),
         "ok": True,
         "state": "completed",
         "outputs": list(result.outputs),
@@ -2193,6 +2213,7 @@ def _capability_cli_item(entry: CapabilityManifestEntry) -> Dict[str, Any]:
     """Add the exact M4 block contract without altering M3 route truthfulness."""
 
     item = _public_capability_item(entry.to_dict())
+    item["connection_type"] = gateway_connection_type_for_entry(entry)
     profile_summary = _interface_profile_summary(item)
     if profile_summary:
         item["interface_profile"] = profile_summary
@@ -2512,7 +2533,7 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
     typed = _typed_block_coverage(item, block_type=block_type)
     if typed is not None:
         executable, reason = _typed_block_executability(item, typed)
-        return {
+        access = {
             "status": "typed_block",
             "executable": executable,
             "block_type": typed["block_type"],
@@ -2521,6 +2542,13 @@ def _catalog_access(item: Mapping[str, Any]) -> Dict[str, Any]:
             "reason": reason,
             "driver_id": typed["driver_id"],
         }
+        diagnostic = typed.get("diagnostic")
+        if isinstance(diagnostic, Mapping):
+            access["error_code"] = str(diagnostic.get("code") or reason)
+            access.update(
+                {key: str(diagnostic.get(key) or "") for key in ("summary", "suggested_fix")}
+            )
+        return access
     if profile and profile_record_type == "research_failed":
         failure_verification = str(profile.get("verification_status") or "unverified")
         return {
@@ -2594,6 +2622,7 @@ def _typed_block_coverage(
                     if isinstance(livepeer.get("executability"), Mapping)
                     else {}
                 ),
+                "diagnostic": livepeer.get("diagnostic"),
             }
     if not block_type:
         return None
@@ -2609,6 +2638,9 @@ def _typed_block_executability(
     item: Mapping[str, Any],
     typed: Mapping[str, Any],
 ) -> tuple[bool, str]:
+    diagnostic = typed.get("diagnostic")
+    if isinstance(diagnostic, Mapping) and diagnostic.get("code"):
+        return False, str(diagnostic["code"])
     item_executable = item.get("executable")
     if item_executable is False:
         return False, str(item.get("executable_reason") or "catalog_route_not_executable")
@@ -3226,6 +3258,7 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
         validate_livepeer_runtime_options(
             provider=args.provider,
             max_price_wei=args.max_price_wei,
+            allow_unpriced_gateway_spend=args.allow_unpriced_gateway_spend,
         )
         if not gateway_configuration_fields_present(os.environ):
             cost = prepayment_run_cost()
@@ -3263,6 +3296,7 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
         capability_input,
         provider=args.provider,
         max_price_wei=args.max_price_wei,
+        allow_unpriced_gateway_spend=args.allow_unpriced_gateway_spend,
         timeout_seconds=args.timeout_seconds,
     )
     ok = result.get("status") == "completed"
@@ -3276,6 +3310,7 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
         "provider": args.provider,
         "max_total_units": args.max_total_units,
         "max_price_wei": getattr(args, "max_price_wei", None),
+        "allow_unpriced_gateway_spend": args.allow_unpriced_gateway_spend,
         "timeout_seconds": getattr(args, "timeout_seconds", None),
         "input": str(audio.resolve()),
         "capability_result": result,
@@ -3313,6 +3348,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
         capability_input,
         provider=args.provider,
         max_price_wei=args.max_price_wei,
+        allow_unpriced_gateway_spend=args.allow_unpriced_gateway_spend,
         timeout_seconds=args.timeout_seconds,
     )
     ok = result.get("status") == "completed"
@@ -3320,6 +3356,7 @@ def cmd_analyze(args: argparse.Namespace) -> int:
         "command": "analyze",
         "ok": ok,
         "provider": args.provider,
+        "allow_unpriced_gateway_spend": args.allow_unpriced_gateway_spend,
         "max_total_units": args.max_total_units,
         "input": str(image.resolve()),
         "capability_result": result,
@@ -3631,6 +3668,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p_run.add_argument(
+        "--allow-unpriced-gateway-spend",
+        action="store_true",
+        help=(
+            "explicitly allow gateway_sdk applications without price metadata; priced "
+            "authorizations still count toward --max-price-wei, but unpriced "
+            "authorizations cannot be constrained by that ceiling"
+        ),
+    )
+    p_run.add_argument(
         "--timeout-seconds",
         default=None,
         metavar="DECIMAL",
@@ -3726,6 +3772,14 @@ def build_parser() -> argparse.ArgumentParser:
             metavar="INTEGER",
             help=(
                 "optional gateway_sdk command-wide cumulative native spend ceiling"
+            ),
+        )
+        direct.add_argument(
+            "--allow-unpriced-gateway-spend",
+            action="store_true",
+            help=(
+                "explicitly allow gateway_sdk applications without price metadata; "
+                "unpriced authorizations are outside --max-price-wei"
             ),
         )
         direct.add_argument(
@@ -3841,6 +3895,10 @@ def _main(actual_argv: Sequence[str]) -> int:
             safe_result = dict(exc.safe_result)
             if _requested_command(actual_argv) == "run" and "cost" not in safe_result:
                 safe_result["cost"] = prepayment_run_cost()
+            failure_guidance = capability_diagnostic(exc.code, summary=exc.summary) or {}
+            failure_guidance.pop("code", None)
+            safe_result.update(failure_guidance)
+            failure_compatibility = {"error_code": exc.code, **failure_guidance}
             sys.stdout.write(
                 json.dumps(
                     envelope(
@@ -3848,7 +3906,7 @@ def _main(actual_argv: Sequence[str]) -> int:
                         ok=False,
                         result=safe_result,
                         error=exc.summary,
-                        compatibility={"error_code": exc.code},
+                        compatibility=failure_compatibility,
                         secret_values=_configured_secret_values(),
                     ),
                     indent=2,
@@ -3890,6 +3948,8 @@ def _main(actual_argv: Sequence[str]) -> int:
                 else {}
             )
             safe_code, safe_summary = _unexpected_cli_error(exc)
+            safe_guidance = _unexpected_cli_error_guidance(safe_code)
+            safe_result.update(safe_guidance)
             sys.stdout.write(
                 json.dumps(
                     envelope(
@@ -3897,7 +3957,7 @@ def _main(actual_argv: Sequence[str]) -> int:
                         ok=False,
                         result=safe_result,
                         error=safe_summary,
-                        compatibility={"error_code": safe_code},
+                        compatibility={"error_code": safe_code, **safe_guidance},
                         secret_values=_configured_secret_values(),
                     ),
                     indent=2,
@@ -3915,6 +3975,8 @@ def _main(actual_argv: Sequence[str]) -> int:
                 else {}
             )
             safe_code, safe_summary = _unexpected_cli_error(exc)
+            safe_guidance = _unexpected_cli_error_guidance(safe_code)
+            safe_result.update(safe_guidance)
             sys.stdout.write(
                 json.dumps(
                     envelope(
@@ -3922,7 +3984,7 @@ def _main(actual_argv: Sequence[str]) -> int:
                         ok=False,
                         result=safe_result,
                         error=safe_summary,
-                        compatibility={"error_code": safe_code},
+                        compatibility={"error_code": safe_code, **safe_guidance},
                         secret_values=_configured_secret_values(),
                     ),
                     indent=2,
@@ -3935,6 +3997,9 @@ def _main(actual_argv: Sequence[str]) -> int:
 
 
 def _unexpected_cli_error(exc: BaseException) -> tuple[str, str]:
+    plugin_loading = _workflows_plugin_loading_error(exc)
+    if plugin_loading is not None:
+        return plugin_loading
     if isinstance(exc, PackError):
         code = "pack_invalid"
     elif isinstance(exc, SessionAccessError):
@@ -3948,6 +4013,38 @@ def _unexpected_cli_error(exc: BaseException) -> tuple[str, str]:
     else:
         code = "unexpected_cli_exception"
     return code, f"{type(exc).__name__}: {exc}"
+
+
+def _unexpected_cli_error_guidance(code: str) -> dict[str, str]:
+    if code == "workflows_plugin_import_failed":
+        return {
+            "suggested_fix": (
+                "Install the workflow plugin module and make it importable, or "
+                "remove it from WORKFLOWS_PLUGINS."
+            )
+        }
+    return {}
+
+
+def _workflows_plugin_loading_error(exc: BaseException) -> tuple[str, str] | None:
+    if type(exc).__name__ != "PluginLoadingError":
+        return None
+    message = str(getattr(exc, "public_message", None) or exc)
+    module = _plugin_name_from_loading_message(message)
+    hint = "Install the workflow plugin module and make it importable."
+    if module:
+        return (
+            "workflows_plugin_import_failed",
+            f"workflow plugin {module!r} could not be imported. {hint}",
+        )
+    return "workflows_plugin_import_failed", f"{message} {hint}"
+
+
+def _plugin_name_from_loading_message(message: str) -> str:
+    match = re.search(r"workflow plugin `([^`]+)`", message)
+    if match:
+        return match.group(1)
+    return ""
 
 
 def _requested_command(argv: Sequence[str]) -> str:

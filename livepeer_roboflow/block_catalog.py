@@ -7,6 +7,12 @@ from functools import lru_cache
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from .capabilities import ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER
+from .capabilities.bundles import (
+    GATEWAY_ADAPTER_APPLICATION_CLIENT,
+    CapabilityBundle,
+    capability_bundle_for_application,
+    capability_bundle_for_block,
+)
 from .finite_workflow import FiniteWorkflowError
 from .inference_environment import configure_workflow_only_inference
 from .runtime import runtime_driver_binding
@@ -23,19 +29,40 @@ LIVEPEER_RUNTIME_INIT_PARAMETER = "roboflow_livepeer_blocks.livepeer_runtime"
 LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER = "livepeer_runtime"
 
 _LIVEPEER_PROVIDERS = (ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER)
-_CONVERGED_BLOCK_CAPABILITIES = {
-    "roboflow_livepeer_blocks/livepeer_audio_asr@v1": "audio.asr",
-    "roboflow_livepeer_blocks/livepeer_audio_stem_separation@v1": "audio.stem_separation",
-    "roboflow_livepeer_blocks/livepeer_text_completion@v1": "text.completion",
-    "roboflow_livepeer_blocks/livepeer_text_to_speech@v1": "audio.text_to_speech",
-    "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1": "audio.transcription",
-    "roboflow_livepeer_blocks/livepeer_gateway_call@v1": "gateway.call",
-    "roboflow_livepeer_blocks/livepeer_image_background_removal@v1": "image.background_removal",
-    "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1": "image.analysis",
-    "roboflow_livepeer_blocks/livepeer_image_upscale@v1": "image.upscale",
-    "roboflow_livepeer_blocks/livepeer_text_to_image@v1": "image.text_to_image",
+_CAPABILITY_DIAGNOSTICS = {
+    "capability_bundle_missing": {
+        "summary": "Livepeer runtime block has no loaded capability bundle.",
+        "suggested_fix": (
+            "Install or enable the plugin capability hook, then rerun blocks or "
+            "describe-block."
+        ),
+    },
+    "capability_bundle_load_failed": {
+        "summary": "Installed Livepeer capability declarations could not be loaded.",
+        "suggested_fix": (
+            "Correct the installed plugin capability hook and restart the CLI process."
+        ),
+    },
+    "capability_profile_missing": {
+        "summary": "Loaded Livepeer capability bundle has no interface profile.",
+        "suggested_fix": (
+            "Package a reviewed interface profile and select a default application."
+        ),
+    },
+    "capability_driver_unbound": {
+        "summary": "Loaded Livepeer capability bundle has no executable driver factory.",
+        "suggested_fix": (
+            "Register the bundle's provider-neutral driver factory and reinstall the "
+            "plugin."
+        ),
+    },
+    "gateway_connection_unavailable": {
+        "summary": "The installed Gateway SDK cannot execute the selected connection type.",
+        "suggested_fix": (
+            "Install SDK support for the connection type or select a supported profile."
+        ),
+    },
 }
-_STATIC_RUNTIME_DISCRIMINATORS = frozenset(_CONVERGED_BLOCK_CAPABILITIES)
 _STATIC_RUNTIME_ALIASES = frozenset(
     {
         "LivepeerAudioTranscribe",
@@ -115,6 +142,9 @@ def is_livepeer_discriminator(block_type: str) -> bool:
     requested = str(block_type or "").strip()
     if not requested:
         return False
+    bundle, _failure = _installed_bundle_for_block(requested)
+    if bundle is not None:
+        return True
     discriminators = livepeer_discriminators()
     if discriminators:
         return requested in discriminators
@@ -127,6 +157,9 @@ def is_livepeer_runtime_discriminator(block_type: str) -> bool:
     requested = str(block_type or "").strip()
     if not requested:
         return False
+    bundle, _failure = _installed_bundle_for_block(requested)
+    if bundle is not None:
+        return bool(bundle.providers)
     try:
         blocks = list_installed_blocks()
     except (FiniteWorkflowError, ImportError, ModuleNotFoundError):
@@ -186,17 +219,27 @@ def workflow_needs_livepeer_runtime(workflow: Mapping[str, Any]) -> bool:
 
 
 def livepeer_runtime_init_parameters(runtime: Any) -> dict[str, Any]:
-    """Return the intentionally supported runtime init-parameter aliases."""
+    """Return runtime aliases requested by installed Roboflow plugin blocks."""
 
-    return {
-        LIVEPEER_RUNTIME_INIT_PARAMETER: runtime,
-        LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER: runtime,
-    }
+    parameters = {LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER: runtime}
+    for block in _describe_installed_blocks(dynamic_blocks=()):
+        if LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER not in _block_init_parameters(block):
+            continue
+        block_source = str(getattr(block, "block_source", "") or "").strip()
+        if block_source:
+            parameters[
+                f"{block_source}.{LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER}"
+            ] = runtime
+    return parameters
 
 
 def _is_static_runtime_discriminator(block_type: str) -> bool:
     requested = str(block_type or "").strip()
-    return requested in _STATIC_RUNTIME_DISCRIMINATORS or requested in _STATIC_RUNTIME_ALIASES
+    bundle, _failure = _installed_bundle_for_block(requested)
+    return (
+        bundle is not None
+        or requested in _STATIC_RUNTIME_ALIASES
+    )
 
 
 def _block_init_parameters(block: Any) -> frozenset[str]:
@@ -271,7 +314,12 @@ def _block_catalog_entry(block: Any) -> dict[str, Any]:
     discriminator = str(block.manifest_type_identifier)
     aliases = [str(item) for item in block.manifest_type_identifier_aliases]
     source = str(block.block_source)
-    livepeer_block = _is_livepeer_block(block)
+    bundle, bundle_failure = _installed_bundle_for_block(discriminator)
+    requests_runtime = (
+        LIVEPEER_RUNTIME_ALIAS_INIT_PARAMETER in _block_init_parameters(block)
+    )
+    package_owned = _is_package_livepeer_block(block)
+    livepeer_block = package_owned or requests_runtime or bundle is not None
     entry: dict[str, Any] = {
         "discriminator": discriminator,
         "version": str(schema.get("version") or ""),
@@ -294,10 +342,16 @@ def _block_catalog_entry(block: Any) -> dict[str, Any]:
     }
     if livepeer_block:
         local_execution = schema.get("local_execution")
-        if isinstance(local_execution, Mapping):
+        if isinstance(local_execution, Mapping) and not requests_runtime:
             entry["local_execution"] = deepcopy(dict(local_execution))
         else:
-            entry["livepeer"] = _livepeer_metadata(discriminator, schema)
+            entry["livepeer"] = _livepeer_metadata(
+                discriminator,
+                schema,
+                bundle=bundle,
+                bundle_failure=bundle_failure,
+                external_runtime_block=not package_owned and requests_runtime,
+            )
     return entry
 
 
@@ -391,8 +445,8 @@ def _contains(value: str, wanted: str) -> bool:
     return needle in normalized
 
 
-def _is_livepeer_block(block: Any) -> bool:
-    """Return true only for blocks shipped by this package-owned plugin."""
+def _is_package_livepeer_block(block: Any) -> bool:
+    """Return true only for blocks owned by the built-in Livepeer plugin."""
 
     class_name = str(getattr(block, "fully_qualified_block_class_name", ""))
     return (
@@ -473,30 +527,128 @@ def _output_schema(outputs_manifest: Iterable[Any]) -> dict[str, Any]:
     }
 
 
-def _livepeer_metadata(discriminator: str, schema: Mapping[str, Any]) -> dict[str, Any]:
+def _livepeer_metadata(
+    discriminator: str,
+    schema: Mapping[str, Any],
+    *,
+    bundle: CapabilityBundle | None,
+    bundle_failure: Mapping[str, str] | None,
+    external_runtime_block: bool,
+) -> dict[str, Any]:
     capability_id = _declared_capability_id(schema)
     if not capability_id:
-        capability_id = _CONVERGED_BLOCK_CAPABILITIES.get(discriminator, "")
-    binding = runtime_driver_binding(capability_id)
-    if binding is None:
+        capability_id = bundle.capability_id if bundle is not None else ""
+    diagnostic = dict(bundle_failure or {})
+    if not diagnostic and external_runtime_block:
+        diagnostic = _external_bundle_diagnostic(bundle)
+    try:
+        binding = runtime_driver_binding(capability_id)
+    except (ImportError, ModuleNotFoundError, TypeError, ValueError):
+        binding = None
+        diagnostic = diagnostic or capability_diagnostic(
+            "capability_bundle_load_failed"
+        )
+    if binding is None or diagnostic:
         capability_id = capability_id or _capability_from_discriminator(discriminator)
-        return {
+        reason = str(diagnostic.get("code") or "no_converged_driver_binding")
+        metadata: dict[str, Any] = {
             "origin_marker": LIVEPEER_ORIGIN,
             "capability_id": capability_id,
-            "driver_id": None,
-            "providers": [],
+            "driver_id": bundle.driver_id if bundle is not None else None,
+            "providers": list(bundle.providers) if bundle is not None else [],
             "executability": {
                 provider: {
                     "executable": False,
-                    "reason": "no_converged_driver_binding",
+                    "reason": reason,
                 }
                 for provider in _LIVEPEER_PROVIDERS
             },
         }
-    return {
+        if diagnostic:
+            metadata["diagnostic"] = diagnostic
+        _add_bundle_profile_metadata(metadata, bundle)
+        return metadata
+    metadata = {
         "origin_marker": LIVEPEER_ORIGIN,
         **binding.catalog_metadata(),
     }
+    _add_bundle_profile_metadata(metadata, bundle)
+    if external_runtime_block:
+        gateway_status = metadata.get("executability", {}).get(GATEWAY_SDK_PROVIDER)
+        if isinstance(gateway_status, Mapping) and gateway_status.get("executable") is False:
+            metadata["diagnostic"] = capability_diagnostic(
+                "gateway_connection_unavailable",
+                summary=str(
+                    gateway_status.get("message")
+                    or _CAPABILITY_DIAGNOSTICS[
+                        "gateway_connection_unavailable"
+                    ]["summary"]
+                ),
+            )
+    return metadata
+
+
+def _installed_bundle_for_block(
+    discriminator: str,
+) -> tuple[CapabilityBundle | None, Mapping[str, str] | None]:
+    try:
+        return capability_bundle_for_block(discriminator), None
+    except (ImportError, ModuleNotFoundError, TypeError, ValueError):
+        return None, capability_diagnostic("capability_bundle_load_failed")
+
+
+def _external_bundle_diagnostic(
+    bundle: CapabilityBundle | None,
+) -> dict[str, str]:
+    if bundle is None:
+        return capability_diagnostic("capability_bundle_missing") or {}
+    if (
+        bundle.application_client_binding == GATEWAY_ADAPTER_APPLICATION_CLIENT
+        and not bundle.profiles
+    ):
+        return capability_diagnostic("capability_profile_missing") or {}
+    if bundle.driver_factory is None:
+        return capability_diagnostic("capability_driver_unbound") or {}
+    return {}
+
+
+def _add_bundle_profile_metadata(
+    metadata: dict[str, Any], bundle: CapabilityBundle | None
+) -> None:
+    if bundle is None or not bundle.profiles:
+        return
+    metadata["interface_profiles"] = bundle.catalog_profiles()
+    profile = bundle.default_profile()
+    if profile is not None:
+        metadata["connection_type"] = str(profile.connection_type or "buffered_http")
+
+
+def capability_diagnostic(
+    code: str, *, summary: str | None = None
+) -> dict[str, str] | None:
+    template = _CAPABILITY_DIAGNOSTICS.get(code)
+    if template is None:
+        return None
+    return {
+        "code": code,
+        "summary": str(summary or template["summary"]),
+        "suggested_fix": template["suggested_fix"],
+    }
+
+
+def gateway_doctor_mode(application: str) -> str:
+    requested = str(application or "").strip()
+    bundle = capability_bundle_for_application(requested) if requested else None
+    profile = (
+        next((item for item in bundle.profiles if item.app == requested), None)
+        if bundle is not None
+        else None
+    )
+    return (
+        "reserved_session"
+        if profile is not None and profile.connection_type == "persistent_websocket"
+        else "single_shot"
+    )
 
 
 def _declared_capability_id(schema: Mapping[str, Any]) -> str:
@@ -518,8 +670,10 @@ __all__ = [
     "DISCRIMINATOR_CONVENTION",
     "LIVEPEER_BLOCK_SOURCE",
     "LIVEPEER_ORIGIN",
+    "capability_diagnostic",
     "catalog_document",
     "describe_installed_block",
+    "gateway_doctor_mode",
     "is_livepeer_discriminator",
     "is_livepeer_runtime_discriminator",
     "list_installed_blocks",

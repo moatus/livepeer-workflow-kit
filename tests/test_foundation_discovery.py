@@ -1032,7 +1032,7 @@ def test_cli_search_retains_supplemental_promoted_profile_records(
     assert item["coverage_status"] == "typed_block"
     assert item["interface_profile"]["app"] == "rembg-bg-remove"
     assert item["catalog_access"]["executable"] is False
-    assert item["catalog_access"]["reason"] == "discovery_unroutable"
+    assert item["catalog_access"]["reason"] == "provider_transport_failed"
     assert set(item["sources"]) == {"local_manifest", "roboflow_blocks"}
     assert output["advertised_gaps"] == []
 
