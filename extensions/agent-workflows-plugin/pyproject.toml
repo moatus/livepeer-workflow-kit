@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-workflows-plugin"
+version = "0.1.0"
+description = "Agent-step Roboflow workflow block with session and delegated harness fulfillment."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "jsonschema>=4.18",
+  "pydantic>=2",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["agent_workflows_plugin*"]
