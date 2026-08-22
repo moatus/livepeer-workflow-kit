@@ -14,6 +14,14 @@ import pytest
 
 from livepeer_roboflow import cli
 from livepeer_roboflow.capabilities.gateway_call import GenericGatewayCallDriver
+from livepeer_roboflow.capabilities.bundles import (
+    GATEWAY_JSON_APPLICATION_CLIENT,
+    CapabilityBundle,
+    InterfaceProfileDeclaration,
+    capability_bundle_for_block,
+    capability_bundles,
+    validate_bundle_profile_declarations,
+)
 from livepeer_roboflow.capabilities.image_promotions import (
     IMAGE_BACKGROUND_REMOVAL_APPLICATION,
     IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
@@ -119,13 +127,19 @@ class FakeGatewaySDK:
         return SimpleNamespace()
 
 
-def _runtime_with_sdk(monkeypatch: pytest.MonkeyPatch, sdk: FakeGatewaySDK) -> Any:
+def _runtime_with_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+    sdk: FakeGatewaySDK,
+    *,
+    extra_bundles: tuple[CapabilityBundle, ...] = (),
+) -> Any:
     monkeypatch.setattr(runtime_module, "load_gateway_sdk", lambda: sdk)
     return runtime_module.create_livepeer_runtime(
         provider="gateway_sdk",
         max_price_wei=None,
         timeout_seconds=30,
         environ=GATEWAY_ENV,
+        extra_bundles=extra_bundles,
     )
 
 
@@ -378,6 +392,7 @@ def test_image_typed_blocks_have_catalog_manifests_and_profile_cross_links(
     assert block["livepeer"]["capability_id"] == capability
     assert block["livepeer"]["driver_id"] == driver_id
     assert block["livepeer"]["providers"] == ["gateway_sdk"]
+    assert block["livepeer"]["interface_profiles"][0]["manifest"]
     assert block["livepeer"]["executability"]["gateway_sdk"] == {
         "executable": True,
         "reason": "provider_binding_available",
@@ -395,6 +410,107 @@ def test_image_typed_blocks_have_catalog_manifests_and_profile_cross_links(
     assert item["verification_status"] == "unverified"
     assert item["request_content_type"] == "application/json"
     assert item["response_content_type"] == "application/json"
+
+
+def test_builtin_bundle_profile_declarations_match_packaged_manifests() -> None:
+    validate_bundle_profile_declarations(ROOT / "capability-manifests")
+
+
+def test_compatible_background_removal_app_is_added_by_bundle_declaration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from roboflow_livepeer_blocks.image_promotions import (
+        LivepeerImageBackgroundRemovalV1,
+    )
+
+    profile = InterfaceProfileDeclaration(
+        manifest="fixture-rembg-compatible.interface-profile.json",
+        app="fixture-rembg-compatible",
+        api_profile_id=IMAGE_BACKGROUND_REMOVAL_PROFILE,
+        offering_id="fixture-rembg-compatible",
+    )
+    bundle = CapabilityBundle(
+        capability_id=IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
+        driver_id=BackgroundRemovalDriver.driver_id,
+        block_type=IMAGE_BACKGROUND_BLOCK,
+        providers=("gateway_sdk",),
+        profiles=(profile,),
+        default_profile_app=profile.app,
+        application_client_binding=GATEWAY_JSON_APPLICATION_CLIENT,
+    )
+    sdk = FakeGatewaySDK(
+        {
+            profile.app: {
+                "image_base64": _b64(b"fixture-compatible-output"),
+                "content_type": "image/png",
+            }
+        }
+    )
+    effective = capability_bundle_for_block(
+        IMAGE_BACKGROUND_BLOCK,
+        extra_bundles=(bundle,),
+    )
+    assert effective is not None
+    assert effective.capability_id == IMAGE_BACKGROUND_REMOVAL_CAPABILITY
+    assert effective.default_profile() == profile
+
+    runtime = _runtime_with_sdk(monkeypatch, sdk, extra_bundles=(bundle,))
+
+    try:
+        block_result = LivepeerImageBackgroundRemovalV1(livepeer_runtime=runtime).run(
+            image_path=str(_image_file(tmp_path)),
+            output_format="png",
+        )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    result = block_result["result"]
+    metadata = result["provider_metadata"]
+    assert result["status"] == "completed"
+    assert metadata["application"] == profile.app
+    assert metadata["protocol"] == IMAGE_BACKGROUND_REMOVAL_PROFILE
+    assert sdk.selector_calls[0]["app"] == profile.app
+    assert sdk.call_runner_calls[0]["payload"]["format"] == "png"
+
+
+def test_incompatible_duplicate_capability_bundle_fails_clearly() -> None:
+    bad = CapabilityBundle(
+        capability_id=IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
+        driver_id=ImageUpscaleDriver.driver_id,
+        block_type=IMAGE_UPSCALE_BLOCK,
+        providers=("gateway_sdk",),
+    )
+
+    with pytest.raises(ValueError, match="duplicate capability bundle"):
+        capability_bundles((bad,))
+
+
+def test_duplicate_block_type_and_profile_app_fail_clearly() -> None:
+    duplicate_block = CapabilityBundle(
+        capability_id="image.fixture.other",
+        driver_id="image.fixture.other@v1",
+        block_type=IMAGE_BACKGROUND_BLOCK,
+        providers=("gateway_sdk",),
+    )
+    duplicate_profile_app = CapabilityBundle(
+        capability_id=IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
+        driver_id=BackgroundRemovalDriver.driver_id,
+        block_type=IMAGE_BACKGROUND_BLOCK,
+        providers=("gateway_sdk",),
+        profiles=(
+            InterfaceProfileDeclaration(
+                manifest="fixture-rembg-compatible.interface-profile.json",
+                app=IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+                api_profile_id=IMAGE_BACKGROUND_REMOVAL_PROFILE,
+            ),
+        ),
+    )
+
+    with pytest.raises(ValueError, match="duplicate block_type"):
+        capability_bundles((duplicate_block,))
+    with pytest.raises(ValueError, match="duplicate profile app"):
+        capability_bundles((duplicate_profile_app,))
 
 
 def test_image_catalog_access_is_false_until_profiles_verify(
@@ -424,7 +540,7 @@ def test_image_catalog_access_is_false_until_profiles_verify(
     ] is False
     assert by_app[IMAGE_BACKGROUND_REMOVAL_APPLICATION]["catalog_access"][
         "reason"
-    ] == "discovery_unroutable"
+    ] == "provider_transport_failed"
     assert by_app[IMAGE_UPSCALE_APPLICATION]["catalog_access"]["executable"] is False
     assert by_app[IMAGE_UPSCALE_APPLICATION]["catalog_access"]["reason"] == (
         "discovery_unroutable"
@@ -456,7 +572,7 @@ def test_screen_understanding_gateway_blocker_remains_visible(
 
 def test_image_profiles_keep_live_smoke_unverified_until_success() -> None:
     expected = {
-        "rembg-bg-remove.interface-profile.json": "discovery_unroutable",
+        "rembg-bg-remove.interface-profile.json": "failed_provider_transport",
         "real-esrgan-upscale.interface-profile.json": "discovery_unroutable",
         "image-generation-black-forest-labs-flux.1-dev.interface-profile.json": (
             "route_contract_unresolved"
@@ -468,11 +584,17 @@ def test_image_profiles_keep_live_smoke_unverified_until_success() -> None:
         latest_probe = extra["latestProbe"]
         assert record["verification"] == {"status": "unverified"}
         assert record["sweep"]["networkUsed"] is True
-        assert "live sweep 2026-08-19T18:15Z" in record["sweep"]["source"]
+        if filename.startswith("rembg-"):
+            assert "sanitized read-only gateway_sdk doctor" in record["sweep"][
+                "source"
+            ]
+        else:
+            assert "live sweep 2026-08-19T18:15Z" in record["sweep"]["source"]
         assert latest_probe["date"] == "2026-08-20"
         assert latest_probe["outcome"] == outcome
-        assert latest_probe["authorizedWei"] == "0"
-        assert latest_probe["paidWei"] == "0"
+        expected_spend = "unknown" if filename.startswith("rembg-") else "0"
+        assert latest_probe["authorizedWei"] == expected_spend
+        assert latest_probe["paidWei"] == expected_spend
         assert any(
             item["method"] == "probe" and "Phase 5" in item["summary"]
             for item in record["provenance"]

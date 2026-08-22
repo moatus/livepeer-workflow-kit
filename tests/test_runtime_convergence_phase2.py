@@ -393,7 +393,9 @@ def test_run_limits_declares_only_section_5_4_fields() -> None:
         "deadline",
         "cancellation",
         "max_price_wei",
+        "allow_unpriced_gateway_spend",
         "authorized_wei",
+        "unpriced_authorization_count",
     ]
     with pytest.raises(AttributeError):
         limits.provider_client = object()  # type: ignore[attr-defined]

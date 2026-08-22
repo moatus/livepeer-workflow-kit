@@ -43,6 +43,9 @@ IMAGE_BACKGROUND_REMOVAL_BLOCK_TYPE = (
 )
 IMAGE_UPSCALE_BLOCK_TYPE = "roboflow_livepeer_blocks/livepeer_image_upscale@v1"
 IMAGE_TEXT_TO_IMAGE_BLOCK_TYPE = "roboflow_livepeer_blocks/livepeer_text_to_image@v1"
+IMAGE_BACKGROUND_REMOVAL_CAPABILITY_ID = "image.background_removal"
+IMAGE_UPSCALE_CAPABILITY_ID = "image.upscale"
+IMAGE_TEXT_TO_IMAGE_CAPABILITY_ID = "image.text_to_image"
 
 
 class LivepeerImageBackgroundRemovalManifest(WorkflowBlockManifest):
@@ -320,11 +323,9 @@ class LivepeerImageBackgroundRemovalV1(WorkflowBlock):
         output_format: str = "png",
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
-        from livepeer_roboflow.capabilities.image_promotions import BackgroundRemovalDriver
-
-        result = _execute_driver(
+        result = _execute_capability(
             self._runtime,
-            BackgroundRemovalDriver(),
+            IMAGE_BACKGROUND_REMOVAL_CAPABILITY_ID,
             {
                 "image_path": image_path,
                 "image_url": image_url,
@@ -361,11 +362,9 @@ class LivepeerImageUpscaleV1(WorkflowBlock):
         output_format: str = "png",
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
-        from livepeer_roboflow.capabilities.image_promotions import ImageUpscaleDriver
-
-        result = _execute_driver(
+        result = _execute_capability(
             self._runtime,
-            ImageUpscaleDriver(),
+            IMAGE_UPSCALE_CAPABILITY_ID,
             {
                 "image_path": image_path,
                 "image_url": image_url,
@@ -407,11 +406,9 @@ class LivepeerTextToImageV1(WorkflowBlock):
         guidance_scale: float | int | None = None,
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
-        from livepeer_roboflow.capabilities.image_promotions import TextToImageDriver
-
-        result = _execute_driver(
+        result = _execute_capability(
             self._runtime,
-            TextToImageDriver(),
+            IMAGE_TEXT_TO_IMAGE_CAPABILITY_ID,
             {
                 "prompt": prompt,
                 "width": width,
@@ -464,14 +461,14 @@ def _single_image_block_result(
     }
 
 
-def _execute_driver(
+def _execute_capability(
     runtime: Any,
-    driver: Any,
+    capability_id: str,
     inputs: Mapping[str, Any],
     *,
     capability: str,
 ) -> Dict[str, Any]:
-    if runtime is None or not callable(getattr(runtime, "execute", None)):
+    if runtime is None or not callable(getattr(runtime, "execute_capability", None)):
         from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
         raise FiniteWorkflowError(
@@ -480,7 +477,7 @@ def _execute_driver(
         )
     from livepeer_roboflow.runtime import run_async_sync
 
-    result = run_async_sync(runtime.execute(driver, inputs))
+    result = run_async_sync(runtime.execute_capability(capability_id, inputs))
     if not isinstance(result, dict):
         raise RuntimeError(f"{capability} runtime returned a non-object result")
     return result

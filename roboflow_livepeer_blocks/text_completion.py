@@ -165,19 +165,20 @@ class LivepeerTextCompletionV1(WorkflowBlock):
                 "livepeer_runtime_missing",
                 "Livepeer text completion requires an injected LivepeerRuntime",
             )
-        execute = getattr(self._runtime, "execute", None)
-        if not callable(execute):
+        execute_capability = getattr(self._runtime, "execute_capability", None)
+        if not callable(execute_capability):
             from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
             raise FiniteWorkflowError(
                 "livepeer_runtime_missing",
                 "Livepeer text completion requires an injected LivepeerRuntime",
             )
-        from livepeer_roboflow.runtime import OpenAITextCompletionDriver, run_async_sync
+        from livepeer_roboflow.capabilities.text_completion import TEXT_COMPLETION_TASK
+        from livepeer_roboflow.runtime import run_async_sync
 
         result = run_async_sync(
-            execute(
-                OpenAITextCompletionDriver(),
+            execute_capability(
+                TEXT_COMPLETION_TASK,
                 {
                     "prompt": prompt,
                     "max_tokens": max_tokens,

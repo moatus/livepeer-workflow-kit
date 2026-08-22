@@ -487,8 +487,8 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
                 "livepeer_runtime_missing",
                 "Livepeer image analysis requires an injected LivepeerRuntime",
             )
-        execute = getattr(self._runtime, "execute", None)
-        if not callable(execute):
+        execute_capability = getattr(self._runtime, "execute_capability", None)
+        if not callable(execute_capability):
             from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
             raise FiniteWorkflowError(
@@ -597,7 +597,7 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
             else Path(tempfile.mkdtemp(prefix="livepeer-vision-frame-"))
         )
         directory.mkdir(parents=True, exist_ok=True)
-        from livepeer_roboflow.capabilities.image_analysis import ImageAnalysisDriver
+        from livepeer_roboflow.capabilities.image_analysis import IMAGE_ANALYSIS_TASK
         from livepeer_roboflow.runtime import run_async_sync
 
         results = []
@@ -610,8 +610,8 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
             )
             self._paid_operations_opened += 1
             result = run_async_sync(
-                self._runtime.execute(
-                    ImageAnalysisDriver(),
+                self._runtime.execute_capability(
+                    IMAGE_ANALYSIS_TASK,
                     {
                         "image_path": str(image_path),
                         "capability": livepeer_capability or self._capability,

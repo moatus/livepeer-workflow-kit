@@ -60,6 +60,9 @@ class _DeferredLivepeerRuntime:
     async def execute(self, *args: Any, **kwargs: Any) -> Any:
         return await self._require_runtime().execute(*args, **kwargs)
 
+    async def execute_capability(self, *args: Any, **kwargs: Any) -> Any:
+        return await self._require_runtime().execute_capability(*args, **kwargs)
+
     async def aclose(self) -> None:
         runtime = self._runtime
         if runtime is not None:
@@ -86,6 +89,7 @@ def run_workflow(
     input_entries: Sequence[str] = (),
     provider: str | None = None,
     max_price_wei: str | int | None = None,
+    allow_unpriced_gateway_spend: bool = False,
     timeout_seconds: str | int | None = None,
     load_livepeer_plugin: bool = True,
     engine_factory: Callable[[Mapping[str, Any], Mapping[str, Any], bool], Any] | None = None,
@@ -102,6 +106,7 @@ def run_workflow(
         validate_livepeer_runtime_options(
             provider=provider,
             max_price_wei=max_price_wei,
+            allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
         )
         runtime_ref = _DeferredLivepeerRuntime()
         init_parameters.update(livepeer_runtime_init_parameters(runtime_ref))
@@ -112,6 +117,7 @@ def run_workflow(
             runtime = runtime_module.create_livepeer_runtime(
                 provider=provider,
                 max_price_wei=max_price_wei,
+                allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
                 timeout_seconds=timeout_seconds,
                 environ=livepeer_environ,
             )

@@ -157,10 +157,10 @@ def test_native_outputs_are_equivalent_with_livepeer_plugin_loaded_and_absent(
 
 
 class _RuntimeForPhase1:
-    async def execute(
-        self, driver: Any, inputs: Mapping[str, Any]
+    async def execute_capability(
+        self, capability_id: str, inputs: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        del driver
+        assert capability_id == "text.completion"
         return {
             "status": "completed",
             "data": {"text": f"livepeer:{inputs['prompt']}"},

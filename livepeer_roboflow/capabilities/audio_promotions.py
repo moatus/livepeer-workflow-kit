@@ -51,6 +51,7 @@ class PreparedAudioJSONCall:
     payload: dict[str, Any]
     timeout_seconds: float
     request_bounds: Mapping[str, Any]
+    protocol: str = ""
 
 
 class AudioJSONApplicationClient(Protocol):
@@ -68,6 +69,15 @@ class SingleShotASRDriver:
     """Driver for a JSON single-shot ASR app in the Whisper family."""
 
     driver_id = "audio.asr.single-shot-json@v1"
+
+    def __init__(
+        self,
+        *,
+        app: str = AUDIO_ASR_APPLICATION,
+        profile: str = AUDIO_ASR_PROFILE,
+    ) -> None:
+        self.app = str(app or AUDIO_ASR_APPLICATION)
+        self.profile = str(profile or AUDIO_ASR_PROFILE)
 
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
@@ -113,10 +123,11 @@ class SingleShotASRDriver:
             "timeout_seconds": timeout_seconds,
         }
         return PreparedAudioJSONCall(
-            app=AUDIO_ASR_APPLICATION,
+            app=self.app,
             payload=payload,
             timeout_seconds=timeout_seconds,
             request_bounds=request_bounds,
+            protocol=self.profile,
         )
 
     async def invoke(
@@ -162,7 +173,7 @@ class SingleShotASRDriver:
         return _completed_result(
             driver_id=self.driver_id,
             app=prepared.app,
-            protocol=AUDIO_ASR_PROFILE,
+            protocol=prepared.protocol or AUDIO_ASR_PROFILE,
             raw=raw,
             request_bounds=prepared.request_bounds,
             data={
@@ -180,6 +191,15 @@ class TextToSpeechDriver:
     """Driver for a JSON single-shot text-to-speech app."""
 
     driver_id = "audio.text-to-speech.single-shot-json@v1"
+
+    def __init__(
+        self,
+        *,
+        app: str = AUDIO_TTS_APPLICATION,
+        profile: str = AUDIO_TTS_PROFILE,
+    ) -> None:
+        self.app = str(app or AUDIO_TTS_APPLICATION)
+        self.profile = str(profile or AUDIO_TTS_PROFILE)
 
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
@@ -227,7 +247,7 @@ class TextToSpeechDriver:
             code="audio_tts_timeout_invalid",
         )
         return PreparedAudioJSONCall(
-            app=AUDIO_TTS_APPLICATION,
+            app=self.app,
             payload=payload,
             timeout_seconds=timeout_seconds,
             request_bounds={
@@ -238,6 +258,7 @@ class TextToSpeechDriver:
                 "payload_bytes": len(_canonical_json_bytes(payload)),
                 "timeout_seconds": timeout_seconds,
             },
+            protocol=self.profile,
         )
 
     async def invoke(
@@ -322,7 +343,7 @@ class TextToSpeechDriver:
         return _completed_result(
             driver_id=self.driver_id,
             app=prepared.app,
-            protocol=AUDIO_TTS_PROFILE,
+            protocol=prepared.protocol or AUDIO_TTS_PROFILE,
             raw=raw,
             request_bounds=prepared.request_bounds,
             data={
@@ -343,6 +364,15 @@ class StemSeparationDriver:
     """Driver for a JSON single-shot audio stem-separation app."""
 
     driver_id = "audio.stem-separation.single-shot-json@v1"
+
+    def __init__(
+        self,
+        *,
+        app: str = AUDIO_STEM_SEPARATION_APPLICATION,
+        profile: str = AUDIO_STEM_SEPARATION_PROFILE,
+    ) -> None:
+        self.app = str(app or AUDIO_STEM_SEPARATION_APPLICATION)
+        self.profile = str(profile or AUDIO_STEM_SEPARATION_PROFILE)
 
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
@@ -366,7 +396,7 @@ class StemSeparationDriver:
             code="audio_stem_timeout_invalid",
         )
         return PreparedAudioJSONCall(
-            app=AUDIO_STEM_SEPARATION_APPLICATION,
+            app=self.app,
             payload=payload,
             timeout_seconds=timeout_seconds,
             request_bounds={
@@ -376,6 +406,7 @@ class StemSeparationDriver:
                 "payload_bytes": len(_canonical_json_bytes(payload)),
                 "timeout_seconds": timeout_seconds,
             },
+            protocol=self.profile,
         )
 
     async def invoke(
@@ -440,7 +471,7 @@ class StemSeparationDriver:
         return _completed_result(
             driver_id=self.driver_id,
             app=prepared.app,
-            protocol=AUDIO_STEM_SEPARATION_PROFILE,
+            protocol=prepared.protocol or AUDIO_STEM_SEPARATION_PROFILE,
             raw=raw,
             request_bounds=prepared.request_bounds,
             data={

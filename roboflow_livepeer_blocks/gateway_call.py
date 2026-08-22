@@ -186,6 +186,7 @@ class LivepeerGatewayCallV1(WorkflowBlock):
             "request_path": request_path,
             "timeout_seconds": timeout_seconds,
         }
+        # Sanctioned generic path: the workflow input selects the Gateway app.
         result = run_async_sync(execute(GenericGatewayCallDriver(), inputs))
         return self._project_result(result)
 

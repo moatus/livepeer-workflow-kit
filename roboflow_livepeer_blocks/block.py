@@ -599,8 +599,8 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
                 "livepeer_runtime_missing",
                 "Livepeer audio transcription requires an injected LivepeerRuntime",
             )
-        execute = getattr(self._runtime, "execute", None)
-        if not callable(execute):
+        execute_capability = getattr(self._runtime, "execute_capability", None)
+        if not callable(execute_capability):
             from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
             raise FiniteWorkflowError(
@@ -614,14 +614,11 @@ class LivepeerAudioTranscribeV1(WorkflowBlock):
                 "workflow_provider_field_forbidden",
                 "Livepeer provider selection is a run option, not an audio block input",
             )
-        from livepeer_roboflow.capabilities.audio_transcription import (
-            AudioTranscriptionDriver,
-        )
         from livepeer_roboflow.runtime import run_async_sync
 
         result = run_async_sync(
-            execute(
-                AudioTranscriptionDriver(),
+            execute_capability(
+                "audio.transcription",
                 {
                     "audio_path": audio_path,
                     "chunk_size_seconds": chunk_size_seconds,

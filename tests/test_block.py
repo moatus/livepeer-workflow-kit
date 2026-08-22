@@ -265,7 +265,7 @@ class FakeFlorenceAnalyzer:
 
 def test_block_returns_named_aggregate_fields():
     class Runtime:
-        async def execute(self, *_args, **_kwargs):
+        async def execute_capability(self, *_args, **_kwargs):
             return {
                 "status": "completed",
                 "data": {

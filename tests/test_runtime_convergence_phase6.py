@@ -503,7 +503,9 @@ def test_image_runtime_rejects_multiple_frames_before_provider_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _Runtime:
-        async def execute(self, *_args: Any, **_kwargs: Any) -> Mapping[str, Any]:
+        async def execute_capability(
+            self, *_args: Any, **_kwargs: Any
+        ) -> Mapping[str, Any]:
             raise AssertionError("runtime provider work attempted")
 
     monkeypatch.setattr(
@@ -528,7 +530,9 @@ def test_image_runtime_allows_one_paid_operation_per_block_lifecycle(
     class _Runtime:
         calls = 0
 
-        async def execute(self, *_args: Any, **_kwargs: Any) -> Mapping[str, Any]:
+        async def execute_capability(
+            self, *_args: Any, **_kwargs: Any
+        ) -> Mapping[str, Any]:
             self.calls += 1
             return {
                 "status": "completed",

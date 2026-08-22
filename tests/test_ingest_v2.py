@@ -1212,8 +1212,10 @@ def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
     calls: list[dict[str, Any]] = []
 
     class FakeRuntime:
-        async def execute(self, driver: Any, inputs: dict[str, Any]) -> dict[str, Any]:
-            calls.append({"driver": driver, "inputs": dict(inputs)})
+        async def execute_capability(
+            self, capability_id: str, inputs: dict[str, Any]
+        ) -> dict[str, Any]:
+            calls.append({"capability_id": capability_id, "inputs": dict(inputs)})
             assert Path(inputs["image_path"]).is_file()
             return {
                 "status": "completed",
@@ -1244,6 +1246,7 @@ def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
     )
     assert result[0]["status"] == "completed"
     assert result[0]["events"][0]["event_type"] == "vision.frame"
+    assert calls[0]["capability_id"] == "image.analysis"
     assert calls[0]["inputs"]["image_path"].endswith("frame-0.jpg")
 
 
@@ -1254,8 +1257,10 @@ def test_portable_image_block_unpacks_roboflow_batch(
     calls: list[dict[str, Any]] = []
 
     class FakeRuntime:
-        async def execute(self, driver: Any, inputs: dict[str, Any]) -> dict[str, Any]:
-            calls.append({"driver": driver, "inputs": dict(inputs)})
+        async def execute_capability(
+            self, capability_id: str, inputs: dict[str, Any]
+        ) -> dict[str, Any]:
+            calls.append({"capability_id": capability_id, "inputs": dict(inputs)})
             return {"status": "completed", "data": {}, "events": [], "artifacts": []}
 
     block = LivepeerImageScreenUnderstandingV1(livepeer_runtime=FakeRuntime())

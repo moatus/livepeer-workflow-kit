@@ -133,6 +133,17 @@ from .registry import (
     CapabilityRegistry,
     build_capability_registry,
 )
+from .bundles import (
+    BUILTIN_CAPABILITY_BUNDLES,
+    CapabilityBundle,
+    InterfaceProfileDeclaration,
+    capability_bundle_for_block,
+    capability_bundle_index,
+    capability_bundles,
+    gateway_json_driver_ids,
+    merge_capability_bundles,
+    validate_bundle_profile_declarations,
+)
 from .foundation import (
     DEFAULT_FOUNDATION_DISCOVERY_TIMEOUT_SECONDS,
     FOUNDATION_DISCOVERY_TIMEOUT_ENV,
@@ -166,6 +177,15 @@ __all__ = [
     "CapabilityManifestEntry",
     "CapabilityRegistry",
     "build_capability_registry",
+    "BUILTIN_CAPABILITY_BUNDLES",
+    "CapabilityBundle",
+    "InterfaceProfileDeclaration",
+    "capability_bundle_for_block",
+    "capability_bundle_index",
+    "capability_bundles",
+    "gateway_json_driver_ids",
+    "merge_capability_bundles",
+    "validate_bundle_profile_declarations",
     "CAPABILITY_MANIFEST_SCHEMA_VERSION",
     "CAPABILITY_MERGE_POLICY",
     "INTERFACE_PROFILE_SCHEMA_VERSION",

@@ -1124,8 +1124,10 @@ def test_bounded_transcription_block_delegates_and_preserves_flat_outputs():
         def __init__(self) -> None:
             self.calls: list[dict[str, Any]] = []
 
-        async def execute(self, driver: Any, inputs: Mapping[str, Any]) -> Mapping[str, Any]:
-            self.calls.append({"driver": driver, "inputs": dict(inputs)})
+        async def execute_capability(
+            self, capability_id: str, inputs: Mapping[str, Any]
+        ) -> Mapping[str, Any]:
+            self.calls.append({"capability_id": capability_id, "inputs": dict(inputs)})
             return {
                 "status": "completed",
                 "data": dict(adapter_data),
@@ -1151,6 +1153,7 @@ def test_bounded_transcription_block_delegates_and_preserves_flat_outputs():
             "data": adapter_data,
         },
     }
+    assert runtime.calls[0]["capability_id"] == "audio.transcription"
     assert runtime.calls[0]["inputs"]["capability"] == "cap:audio"
     assert runtime.calls[0]["inputs"]["offering"] == "batch-offering"
 

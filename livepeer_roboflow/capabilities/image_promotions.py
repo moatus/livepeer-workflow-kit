@@ -68,6 +68,15 @@ class BackgroundRemovalDriver:
 
     driver_id = "image.background-removal.single-shot-json@v1"
 
+    def __init__(
+        self,
+        *,
+        app: str = IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+        profile: str = IMAGE_BACKGROUND_REMOVAL_PROFILE,
+    ) -> None:
+        self.app = str(app or IMAGE_BACKGROUND_REMOVAL_APPLICATION)
+        self.profile = str(profile or IMAGE_BACKGROUND_REMOVAL_PROFILE)
+
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
     ) -> PreparedImageJSONCall:
@@ -89,10 +98,10 @@ class BackgroundRemovalDriver:
             code="image_background_removal_timeout_invalid",
         )
         return PreparedImageJSONCall(
-            app=IMAGE_BACKGROUND_REMOVAL_APPLICATION,
+            app=self.app,
             payload=payload,
             timeout_seconds=timeout_seconds,
-            protocol=IMAGE_BACKGROUND_REMOVAL_PROFILE,
+            protocol=self.profile,
             request_bounds={
                 **image_bounds,
                 "output_format": output_format,
@@ -145,6 +154,15 @@ class ImageUpscaleDriver:
 
     driver_id = "image.upscale.single-shot-json@v1"
 
+    def __init__(
+        self,
+        *,
+        app: str = IMAGE_UPSCALE_APPLICATION,
+        profile: str = IMAGE_UPSCALE_PROFILE,
+    ) -> None:
+        self.app = str(app or IMAGE_UPSCALE_APPLICATION)
+        self.profile = str(profile or IMAGE_UPSCALE_PROFILE)
+
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
     ) -> PreparedImageJSONCall:
@@ -170,10 +188,10 @@ class ImageUpscaleDriver:
             code="image_upscale_timeout_invalid",
         )
         return PreparedImageJSONCall(
-            app=IMAGE_UPSCALE_APPLICATION,
+            app=self.app,
             payload=payload,
             timeout_seconds=timeout_seconds,
-            protocol=IMAGE_UPSCALE_PROFILE,
+            protocol=self.profile,
             request_bounds={
                 **image_bounds,
                 "scale": scale,
@@ -227,6 +245,15 @@ class TextToImageDriver:
     """Driver for a JSON single-shot text-to-image app in the FLUX family."""
 
     driver_id = "image.text-to-image.single-shot-json@v1"
+
+    def __init__(
+        self,
+        *,
+        app: str = IMAGE_TEXT_TO_IMAGE_APPLICATION,
+        profile: str = IMAGE_TEXT_TO_IMAGE_PROFILE,
+    ) -> None:
+        self.app = str(app or IMAGE_TEXT_TO_IMAGE_APPLICATION)
+        self.profile = str(profile or IMAGE_TEXT_TO_IMAGE_PROFILE)
 
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
@@ -286,10 +313,10 @@ class TextToImageDriver:
             code="image_text_to_image_timeout_invalid",
         )
         return PreparedImageJSONCall(
-            app=IMAGE_TEXT_TO_IMAGE_APPLICATION,
+            app=self.app,
             payload=payload,
             timeout_seconds=timeout_seconds,
-            protocol=IMAGE_TEXT_TO_IMAGE_PROFILE,
+            protocol=self.profile,
             request_bounds={
                 "prompt_utf8_bytes": len(prompt.encode("utf-8")),
                 "width": width,

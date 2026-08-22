@@ -43,6 +43,9 @@ AUDIO_TTS_BLOCK_TYPE = "roboflow_livepeer_blocks/livepeer_text_to_speech@v1"
 AUDIO_STEM_SEPARATION_BLOCK_TYPE = (
     "roboflow_livepeer_blocks/livepeer_audio_stem_separation@v1"
 )
+AUDIO_ASR_CAPABILITY_ID = "audio.asr"
+AUDIO_TTS_CAPABILITY_ID = "audio.text_to_speech"
+AUDIO_STEM_SEPARATION_CAPABILITY_ID = "audio.stem_separation"
 
 
 class LivepeerAudioASRManifest(WorkflowBlockManifest):
@@ -320,11 +323,9 @@ class LivepeerAudioASRV1(WorkflowBlock):
         response_format: str = "verbose_json",
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
-        from livepeer_roboflow.capabilities.audio_promotions import SingleShotASRDriver
-
-        result = _execute_driver(
+        result = _execute_capability(
             self._runtime,
-            SingleShotASRDriver(),
+            AUDIO_ASR_CAPABILITY_ID,
             {
                 "audio_path": audio_path,
                 "audio_url": audio_url,
@@ -369,11 +370,9 @@ class LivepeerTextToSpeechV1(WorkflowBlock):
         sample_rate: int | None = None,
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
-        from livepeer_roboflow.capabilities.audio_promotions import TextToSpeechDriver
-
-        result = _execute_driver(
+        result = _execute_capability(
             self._runtime,
-            TextToSpeechDriver(),
+            AUDIO_TTS_CAPABILITY_ID,
             {
                 "text": text,
                 "voice": voice,
@@ -416,11 +415,9 @@ class LivepeerAudioStemSeparationV1(WorkflowBlock):
         output_format: str = "wav",
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
-        from livepeer_roboflow.capabilities.audio_promotions import StemSeparationDriver
-
-        result = _execute_driver(
+        result = _execute_capability(
             self._runtime,
-            StemSeparationDriver(),
+            AUDIO_STEM_SEPARATION_CAPABILITY_ID,
             {
                 "audio_path": audio_path,
                 "audio_url": audio_url,
@@ -443,14 +440,14 @@ class LivepeerAudioStemSeparationV1(WorkflowBlock):
         }
 
 
-def _execute_driver(
+def _execute_capability(
     runtime: Any,
-    driver: Any,
+    capability_id: str,
     inputs: Mapping[str, Any],
     *,
     capability: str,
 ) -> Dict[str, Any]:
-    if runtime is None or not callable(getattr(runtime, "execute", None)):
+    if runtime is None or not callable(getattr(runtime, "execute_capability", None)):
         from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
         raise FiniteWorkflowError(
@@ -459,7 +456,7 @@ def _execute_driver(
         )
     from livepeer_roboflow.runtime import run_async_sync
 
-    result = run_async_sync(runtime.execute(driver, inputs))
+    result = run_async_sync(runtime.execute_capability(capability_id, inputs))
     if not isinstance(result, dict):
         raise RuntimeError(f"{capability} runtime returned a non-object result")
     return result

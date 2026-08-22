@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+import hashlib
 import inspect
 import os
 import re
@@ -13,24 +14,24 @@ import threading
 import time
 import weakref
 import wave
-from typing import Any, Callable, Literal, Mapping, Protocol
+from typing import Any, Callable, Literal, Mapping, Protocol, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
-from .finite_workflow import FiniteWorkflowError
+from .finite_workflow import FiniteWorkflowError, unknown_run_cost
+from .extensions import merge_workflows_plugins_environ
 from .capabilities import ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER
 from .capabilities.audio_transcription import (
     AudioTranscriptionApplicationClient,
     AudioTranscriptionDriver,
     GATEWAY_AUDIO_APPLICATION,
 )
-from .capabilities.audio_promotions import (
-    AUDIO_ASR_CAPABILITY,
-    AUDIO_STEM_SEPARATION_CAPABILITY,
-    AUDIO_TTS_CAPABILITY,
-    SingleShotASRDriver,
-    StemSeparationDriver,
-    TextToSpeechDriver,
-    gateway_single_shot_audio_driver_ids,
+from .capabilities.bundles import (
+    CapabilityApplicationBinding,
+    CapabilityBundle,
+    capability_bundle_index,
+    capability_bundles,
+    gateway_adapter_application_bindings,
+    gateway_json_driver_ids,
 )
 from .capabilities.adapters import (
     GatewaySDKConfig,
@@ -42,23 +43,25 @@ from .capabilities.gateway_sdk import (
     load_gateway_sdk,
 )
 from .capabilities.image_analysis import (
-    IMAGE_ANALYSIS_TASK,
     ImageAnalysisApplicationClient,
     ImageAnalysisDriver,
 )
-from .capabilities.image_promotions import (
-    IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
-    IMAGE_TEXT_TO_IMAGE_CAPABILITY,
-    IMAGE_UPSCALE_CAPABILITY,
-    BackgroundRemovalDriver,
-    ImageUpscaleDriver,
-    TextToImageDriver,
-    gateway_single_shot_image_driver_ids,
-)
 from .capabilities.gateway_call import (
-    GATEWAY_CALL_CAPABILITY,
     GenericGatewayCallDriver,
 )
+from .capabilities.gateway_http_adapters import (
+    BufferedHTTPAdapter,
+    GatewayHTTPAdapterError,
+    HTTPStreamAdapter,
+    MultipartHTTPAdapter,
+    gateway_http_sdk_support,
+)
+from .capabilities.gateway_session_adapters import (
+    GatewaySessionAdapterError,
+    GatewaySessionConfig,
+    ReservedWebSocketAdapter,
+)
+from .capabilities.registry import GATEWAY_CONNECTION_TYPES
 from .capabilities.text_completion import (
     TEXT_COMPLETION_REQUEST_PROFILE,
     TEXT_COMPLETION_TASK,
@@ -112,7 +115,9 @@ class RunLimits:
     deadline: float
     cancellation: CancellationState
     max_price_wei: int | None = None
+    allow_unpriced_gateway_spend: bool = False
     authorized_wei: int = 0
+    unpriced_authorization_count: int = 0
 
     def __post_init__(self) -> None:
         _RUN_LIMIT_LOCKS[self] = threading.Lock()
@@ -145,6 +150,19 @@ class RunLimits:
                 )
             self.authorized_wei = next_total
             return self.authorized_wei
+
+    def authorize_unpriced(self) -> int:
+        """Record one explicitly accepted Gateway attempt with no known price."""
+
+        if not self.allow_unpriced_gateway_spend:
+            raise FiniteWorkflowError(
+                "native_authorization_invalid",
+                "gateway payment attempt has no positive integer price; rerun with "
+                "--allow-unpriced-gateway-spend to opt in",
+            )
+        with _RUN_LIMIT_LOCKS[self]:
+            self.unpriced_authorization_count += 1
+            return self.unpriced_authorization_count
 
 
 _RUN_LIMIT_LOCKS: weakref.WeakKeyDictionary[RunLimits, threading.Lock] = (
@@ -286,147 +304,50 @@ class OpenAITextCompletionDriver:
             },
         }
 
-_BASE_RUNTIME_DRIVER_BINDINGS: Mapping[str, RuntimeDriverBinding] = {
-    TEXT_COMPLETION_TASK: RuntimeDriverBinding(
-        capability_id=TEXT_COMPLETION_TASK,
-        driver_id=OpenAITextCompletionDriver.driver_id,
-        providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
-        executability={
-            ENDPOINT_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    "audio.transcription": RuntimeDriverBinding(
-        capability_id="audio.transcription",
-        driver_id=AudioTranscriptionDriver.driver_id,
-        providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
-        executability={
-            ENDPOINT_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    GATEWAY_CALL_CAPABILITY: RuntimeDriverBinding(
-        capability_id=GATEWAY_CALL_CAPABILITY,
-        driver_id=GenericGatewayCallDriver.driver_id,
-        providers=(GATEWAY_SDK_PROVIDER,),
-        executability={
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    AUDIO_ASR_CAPABILITY: RuntimeDriverBinding(
-        capability_id=AUDIO_ASR_CAPABILITY,
-        driver_id=SingleShotASRDriver.driver_id,
-        providers=(GATEWAY_SDK_PROVIDER,),
-        executability={
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    AUDIO_TTS_CAPABILITY: RuntimeDriverBinding(
-        capability_id=AUDIO_TTS_CAPABILITY,
-        driver_id=TextToSpeechDriver.driver_id,
-        providers=(GATEWAY_SDK_PROVIDER,),
-        executability={
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    AUDIO_STEM_SEPARATION_CAPABILITY: RuntimeDriverBinding(
-        capability_id=AUDIO_STEM_SEPARATION_CAPABILITY,
-        driver_id=StemSeparationDriver.driver_id,
-        providers=(GATEWAY_SDK_PROVIDER,),
-        executability={
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    IMAGE_BACKGROUND_REMOVAL_CAPABILITY: RuntimeDriverBinding(
-        capability_id=IMAGE_BACKGROUND_REMOVAL_CAPABILITY,
-        driver_id=BackgroundRemovalDriver.driver_id,
-        providers=(GATEWAY_SDK_PROVIDER,),
-        executability={
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    IMAGE_UPSCALE_CAPABILITY: RuntimeDriverBinding(
-        capability_id=IMAGE_UPSCALE_CAPABILITY,
-        driver_id=ImageUpscaleDriver.driver_id,
-        providers=(GATEWAY_SDK_PROVIDER,),
-        executability={
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    IMAGE_TEXT_TO_IMAGE_CAPABILITY: RuntimeDriverBinding(
-        capability_id=IMAGE_TEXT_TO_IMAGE_CAPABILITY,
-        driver_id=TextToImageDriver.driver_id,
-        providers=(GATEWAY_SDK_PROVIDER,),
-        executability={
-            GATEWAY_SDK_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-        },
-    ),
-    IMAGE_ANALYSIS_TASK: RuntimeDriverBinding(
-        capability_id=IMAGE_ANALYSIS_TASK,
-        driver_id=ImageAnalysisDriver.driver_id,
-        providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
-        executability={
-            ENDPOINT_PROVIDER: {
-                "executable": True,
-                "reason": "provider_binding_available",
-            },
-            GATEWAY_SDK_PROVIDER: {
-                "executable": False,
-                "reason": "gateway_image_payload_unsupported",
-                "message": _GATEWAY_IMAGE_PAYLOAD_MESSAGE,
-            },
-        },
-    ),
-}
-
-
-def runtime_driver_binding(capability_id: str) -> RuntimeDriverBinding | None:
+def runtime_driver_binding(
+    capability_id: str,
+    *,
+    extra_bundles: Sequence[CapabilityBundle] = (),
+    environ: Mapping[str, str] | None = None,
+) -> RuntimeDriverBinding | None:
     """Return the runtime binding descriptor for an installed capability."""
 
-    binding = _BASE_RUNTIME_DRIVER_BINDINGS.get(str(capability_id or ""))
+    binding = runtime_driver_bindings(
+        extra_bundles=extra_bundles,
+        environ=environ,
+    ).get(str(capability_id or ""))
     if binding is None:
         return None
-    return _binding_with_gateway_executability(binding)
+    return binding
 
 
-def runtime_driver_bindings() -> Mapping[str, RuntimeDriverBinding]:
+def runtime_driver_bindings(
+    *,
+    extra_bundles: Sequence[CapabilityBundle] = (),
+    environ: Mapping[str, str] | None = None,
+) -> Mapping[str, RuntimeDriverBinding]:
     return {
-        capability: _binding_with_gateway_executability(binding)
-        for capability, binding in _BASE_RUNTIME_DRIVER_BINDINGS.items()
+        bundle.capability_id: _binding_with_gateway_executability(
+            _runtime_binding_from_bundle(bundle)
+        )
+        for bundle in capability_bundles(extra_bundles, environ=environ)
     }
+
+
+def _runtime_binding_from_bundle(bundle: CapabilityBundle) -> RuntimeDriverBinding:
+    default_executability = {
+        provider: {
+            "executable": True,
+            "reason": "provider_binding_available",
+        }
+        for provider in bundle.providers
+    }
+    return RuntimeDriverBinding(
+        capability_id=bundle.capability_id,
+        driver_id=bundle.driver_id,
+        providers=tuple(bundle.providers),
+        executability=dict(bundle.executability or default_executability),
+    )
 
 
 def detect_gateway_sdk_spend_controls(sdk: Any | None = None) -> GatewaySDKSpendControls:
@@ -473,6 +394,8 @@ def detect_gateway_sdk_spend_controls(sdk: Any | None = None) -> GatewaySDKSpend
 def _binding_with_gateway_executability(
     binding: RuntimeDriverBinding,
 ) -> RuntimeDriverBinding:
+    if GATEWAY_SDK_PROVIDER not in binding.providers:
+        return binding
     controls = detect_gateway_sdk_spend_controls()
     status = _gateway_sdk_executability(binding, controls)
     executability = dict(binding.executability)
@@ -490,12 +413,9 @@ def _gateway_sdk_executability(
     controls: GatewaySDKSpendControls,
 ) -> Mapping[str, Any]:
     del controls
-    if binding.capability_id == IMAGE_ANALYSIS_TASK:
-        return {
-            "executable": False,
-            "reason": "gateway_image_payload_unsupported",
-            "message": _GATEWAY_IMAGE_PAYLOAD_MESSAGE,
-        }
+    existing = binding.executability.get(GATEWAY_SDK_PROVIDER)
+    if isinstance(existing, Mapping) and existing.get("executable") is False:
+        return dict(existing)
     return {
         "executable": True,
         "reason": "provider_binding_available",
@@ -510,16 +430,15 @@ class _GatewayPaymentAuthorizer:
     async def __call__(self, attempt: Any) -> bool:
         self.refusal_error = None
         amount_wei = getattr(attempt, "max_price_wei", None)
-        if amount_wei == 0 and self._limits.max_price_wei is None:
+        if type(amount_wei) is int and amount_wei == 0:
             return True
         if type(amount_wei) is not int:
-            if self._limits.max_price_wei is None:
-                return True
-            self.refusal_error = FiniteWorkflowError(
-                "native_authorization_invalid",
-                "gateway payment attempt requires a positive integer max_price_wei",
-            )
-            return False
+            try:
+                self._limits.authorize_unpriced()
+            except FiniteWorkflowError as exc:
+                self.refusal_error = exc
+                return False
+            return True
         try:
             self._limits.authorize(amount_wei)
         except FiniteWorkflowError as exc:
@@ -532,6 +451,15 @@ def _gateway_payment_authorizer(limits: RunLimits) -> Callable[[Any], Any]:
     return _GatewayPaymentAuthorizer(limits)
 
 
+def _forward_gateway_price_ceiling(limits: RunLimits) -> bool:
+    """Whether the SDK may require every selected runner to publish a price."""
+
+    return (
+        limits.max_price_wei is not None
+        and not limits.allow_unpriced_gateway_spend
+    )
+
+
 def _require_spend_controls_for_ceiling(
     limits: RunLimits,
     controls: GatewaySDKSpendControls,
@@ -540,6 +468,28 @@ def _require_spend_controls_for_ceiling(
         raise FiniteWorkflowError(
             "sdk_spend_controls_unavailable",
             _GATEWAY_SPEND_CONTROLS_MESSAGE,
+        )
+
+
+def _require_gateway_surfaces_for_ceiling(
+    limits: RunLimits,
+    sdk: Any,
+    *surface_names: str,
+) -> None:
+    """Fail a capped call only when its selected SDK surfaces lack controls."""
+
+    if limits.max_price_wei is None:
+        return
+    missing = [
+        name
+        for name in surface_names
+        if not _gateway_surface_has_spend_controls(getattr(sdk, name, None))
+    ]
+    if missing:
+        raise FiniteWorkflowError(
+            "sdk_spend_controls_unavailable",
+            "requested --max-price-wei requires selected gateway_sdk surface(s) "
+            f"{', '.join(missing)} to accept max_price/payment_authorizer",
         )
 
 
@@ -931,8 +881,9 @@ class _GatewaySDKTextClient:
                 "provider_credentials_missing",
                 f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
             )
-        if not self._spend_controls.available:
-            _require_spend_controls_for_ceiling(self._limits, self._spend_controls)
+        _require_gateway_surfaces_for_ceiling(
+            self._limits, self._sdk, "runner_selector", "call_runner"
+        )
         if self._sdk is None:
             raise FiniteWorkflowError(
                 "sdk_unavailable",
@@ -1015,7 +966,7 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
                 f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
             )
         limits = self._require_limits()
-        _require_spend_controls_for_ceiling(limits, self._spend_controls)
+        _require_gateway_surfaces_for_ceiling(limits, self._sdk, "reserve_session")
         try:
             config = GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
             reservation_kwargs: dict[str, Any] = {
@@ -1031,7 +982,7 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
             }
             if self._spend_controls.available:
                 reservation_kwargs["payment_authorizer"] = self._payment_authorizer
-                if limits.max_price_wei is not None:
+                if _forward_gateway_price_ceiling(limits):
                     reservation_kwargs["max_price"] = limits.max_price_wei
             session = await asyncio.wait_for(
                 self._sdk.reserve_session(**reservation_kwargs),
@@ -1174,8 +1125,9 @@ class _GatewaySDKGatewayCallClient:
                 "provider_credentials_missing",
                 f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
             )
-        if not self._spend_controls.available:
-            _require_spend_controls_for_ceiling(self._limits, self._spend_controls)
+        _require_gateway_surfaces_for_ceiling(
+            self._limits, self._sdk, "runner_selector", "call_runner"
+        )
         if self._sdk is None:
             raise FiniteWorkflowError(
                 "sdk_unavailable",
@@ -1270,6 +1222,7 @@ async def _gateway_call_runner(
     payment_authorizer: Callable[[Any], Any],
     decode_result: Callable[[Any], Mapping[str, Any]],
     request_path: str = "",
+    call_runner: Callable[..., Any] | None = None,
 ) -> Mapping[str, Any]:
     limits.raise_if_inactive()
     selector_kwargs: dict[str, Any] = {
@@ -1287,7 +1240,7 @@ async def _gateway_call_runner(
         *_GATEWAY_SPEND_CONTROL_PARAMETERS,
     ):
         selector_kwargs["payment_authorizer"] = payment_authorizer
-        if limits.max_price_wei is not None:
+        if _forward_gateway_price_ceiling(limits):
             selector_kwargs["max_price"] = limits.max_price_wei
     cursor = await asyncio.wait_for(
         sdk.runner_selector(**selector_kwargs),
@@ -1329,10 +1282,11 @@ async def _gateway_call_runner(
                 *_GATEWAY_SPEND_CONTROL_PARAMETERS,
             ):
                 call_kwargs["payment_authorizer"] = payment_authorizer
-                if limits.max_price_wei is not None:
+                if _forward_gateway_price_ceiling(limits):
                     call_kwargs["max_price"] = limits.max_price_wei
+            selected_call_runner = call_runner or sdk.call_runner
             result = await asyncio.wait_for(
-                sdk.call_runner(**call_kwargs),
+                selected_call_runner(**call_kwargs),
                 timeout=remaining,
             )
             return decode_result(result)
@@ -1520,8 +1474,9 @@ class GatewaySDKPersistentApplicationClient:
                 "sdk_persistent_session_unavailable",
                 "gateway_sdk transcription requires an SDK reserve_session primitive",
             )
-        if not self._spend_controls.available:
-            _require_spend_controls_for_ceiling(self._limits, self._spend_controls)
+        _require_gateway_surfaces_for_ceiling(
+            self._limits, self._sdk, "reserve_session"
+        )
         self._config = config or GatewaySDKConfig.from_env(
             os.environ if environ is None else environ, sdk=self._sdk
         )
@@ -1555,7 +1510,7 @@ class GatewaySDKPersistentApplicationClient:
             }
             if self._spend_controls.available:
                 reservation_kwargs["payment_authorizer"] = self._payment_authorizer
-                if self._limits.max_price_wei is not None:
+                if _forward_gateway_price_ceiling(self._limits):
                     reservation_kwargs["max_price"] = self._limits.max_price_wei
             session = await asyncio.wait_for(
                 self._reserve_session(**reservation_kwargs),
@@ -1581,6 +1536,289 @@ class GatewaySDKPersistentApplicationClient:
         )
 
 
+class GatewaySDKAdapterFacade:
+    """Runtime-owned factory for profile-selected public SDK connections."""
+
+    def __init__(
+        self,
+        *,
+        sdk: Any,
+        limits: RunLimits,
+        environ: Mapping[str, str] | None = None,
+        payment_authorizer: Callable[[Any], Any] | None = None,
+    ) -> None:
+        self._sdk = sdk
+        self._limits = limits
+        self._environ = dict(os.environ if environ is None else environ)
+        self._payment_authorizer = payment_authorizer or _gateway_payment_authorizer(limits)
+
+    def status(self, connection_type: str) -> Mapping[str, Any]:
+        """Feature-detect one connection without discovery or signer I/O."""
+
+        connection = _gateway_connection_type(connection_type)
+        capped = self._limits.max_price_wei is not None
+        http = gateway_http_sdk_support(getattr(self._sdk, "call_runner", None))
+        if connection in {"buffered_http", "http_stream"}:
+            available = bool(http[connection]) and callable(
+                getattr(self._sdk, "runner_selector", None)
+            )
+            controls = _gateway_surface_has_spend_controls(
+                getattr(self._sdk, "call_runner", None)
+            ) and _gateway_surface_has_spend_controls(
+                getattr(self._sdk, "runner_selector", None)
+            )
+            executable = available and (not capped or controls)
+            return _gateway_connection_status(
+                connection,
+                executable=executable,
+                state=(
+                    "supported"
+                    if executable
+                    else "spend_controls_unavailable"
+                    if available and capped
+                    else "sdk_surface_unavailable"
+                ),
+                payment_controls=controls,
+            )
+        if connection == "multipart_http":
+            return _gateway_connection_status(
+                connection,
+                executable=False,
+                state="sdk_request_surface_unavailable",
+                payment_controls=False,
+                feature_detected=bool(http["multipart_http"]),
+            )
+        if connection in {"trickle_session", "live_media_session", "byoc_request", "async_job"}:
+            return _gateway_connection_status(
+                connection,
+                executable=False,
+                state="deferred_not_implemented_in_this_kit_version",
+                payment_controls=False,
+            )
+        reserve_session = getattr(self._sdk, "reserve_session", None)
+        available = callable(reserve_session)
+        controls = _gateway_surface_has_spend_controls(reserve_session)
+        executable = available and (not capped or controls)
+        return _gateway_connection_status(
+            connection,
+            executable=executable,
+            state=(
+                "supported_with_application_protocol"
+                if executable
+                else "spend_controls_unavailable"
+                if available
+                else "sdk_surface_unavailable"
+            ),
+            payment_controls=controls,
+        )
+
+    def application_client(
+        self, binding: CapabilityApplicationBinding
+    ) -> "GatewaySDKCapabilityApplicationClient":
+        return GatewaySDKCapabilityApplicationClient(self, binding)
+
+    async def execute(
+        self,
+        binding: CapabilityApplicationBinding,
+        *,
+        payload: Mapping[str, Any] | None = None,
+        request_path: str = "",
+        method: str = "POST",
+        framing: str = "auto",
+        protocol: Callable[[Any, float], Any] | None = None,
+        multipart_fields: Mapping[str, Any] | None = None,
+        multipart_files: Sequence[Any] = (),
+    ) -> Mapping[str, Any]:
+        connection = _gateway_connection_type(binding.connection_type)
+        status = self.status(connection)
+        if not status.get("executable"):
+            state = str(status["state"])
+            summary = (
+                f"gateway connection {connection} is deferred and not implemented in this kit version"
+                if state == "deferred_not_implemented_in_this_kit_version"
+                else f"gateway connection {connection} is unavailable: {state}"
+            )
+            raise FiniteWorkflowError(
+                "gateway_connection_unavailable",
+                summary,
+            )
+        try:
+            if connection in {"buffered_http", "http_stream"}:
+                return await self._execute_runner_http(
+                    binding=binding,
+                    payload=dict(payload or {}),
+                    request_path=request_path,
+                    method=method,
+                    framing=framing,
+                )
+            if connection == "multipart_http":
+                return await MultipartHTTPAdapter().execute(
+                    self._sdk.call_runner,
+                    fields=dict(multipart_fields or {}),
+                    files=tuple(multipart_files),
+                    limits=self._limits,
+                )
+            config = self._session_config()
+            if connection == "persistent_websocket":
+                return await ReservedWebSocketAdapter(sdk=self._sdk).execute(
+                    application=binding.app,
+                    config=config,
+                    protocol=_required_gateway_protocol(protocol),
+                )
+            raise FiniteWorkflowError(
+                "gateway_connection_unavailable",
+                f"gateway connection {connection} is deferred and not implemented in this kit version",
+            )
+        except (GatewayHTTPAdapterError, GatewaySessionAdapterError) as exc:
+            raise FiniteWorkflowError(exc.code, exc.summary) from exc
+
+    async def _execute_runner_http(
+        self,
+        *,
+        binding: CapabilityApplicationBinding,
+        payload: Mapping[str, Any],
+        request_path: str,
+        method: str,
+        framing: str,
+    ) -> Mapping[str, Any]:
+        async def adapter_call_runner(**call_kwargs: Any) -> Mapping[str, Any]:
+            adapter_payload = call_kwargs.pop("payload")
+            adapter_method = call_kwargs.pop("method")
+            if binding.connection_type == "http_stream":
+                return await HTTPStreamAdapter().execute(
+                    self._sdk.call_runner,
+                    payload=adapter_payload,
+                    limits=self._limits,
+                    framing=framing,  # type: ignore[arg-type]
+                    method=adapter_method,
+                    call_kwargs=call_kwargs,
+                )
+            return await BufferedHTTPAdapter().execute(
+                self._sdk.call_runner,
+                payload=adapter_payload,
+                limits=self._limits,
+                method=adapter_method,
+                call_kwargs=call_kwargs,
+            )
+
+        return await _gateway_call_runner(
+            sdk=self._sdk,
+            config=self._config(),
+            application=binding.app,
+            payload=payload,
+            request_path=request_path,
+            timeout_seconds=max(0.001, self._limits.remaining_seconds()),
+            limits=self._limits,
+            payment_authorizer=self._payment_authorizer,
+            decode_result=lambda result: dict(result),
+            call_runner=adapter_call_runner,
+        )
+
+    def _config(self) -> GatewaySDKConfig:
+        if not self._gateway_configured():
+            raise FiniteWorkflowError(
+                "provider_credentials_missing",
+                f"gateway_sdk requires {GATEWAY_TOKEN_ENV} or signer configuration",
+            )
+        try:
+            return GatewaySDKConfig.from_env(self._environ, sdk=self._sdk)
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            raise FiniteWorkflowError(
+                str(code or "provider_credentials_missing"),
+                "gateway_sdk configuration is invalid or incomplete",
+            ) from exc
+
+    def _gateway_configured(self) -> bool:
+        return bool(gateway_configuration_fields_present(self._environ))
+
+    def _session_config(self) -> GatewaySessionConfig:
+        config = self._config()
+        session_kwargs: dict[str, Any] = {
+            "signer_url": config.signer_url,
+            "signer_headers": dict(config.signer_headers),
+            "discovery_url": config.discovery_url,
+            "discovery_headers": dict(config.discovery_headers),
+            "orchestrators": tuple(config.orchestrators),
+            "max_price": (
+                self._limits.max_price_wei
+                if _forward_gateway_price_ceiling(self._limits)
+                else None
+            ),
+            "payment_authorizer": self._payment_authorizer,
+            "deadline": self._limits.deadline,
+            "allow_uncontrolled_sdk_spend": (
+                self._limits.max_price_wei is None
+                and self._limits.allow_unpriced_gateway_spend
+            ),
+        }
+        return GatewaySessionConfig(**session_kwargs)
+
+
+class GatewaySDKCapabilityApplicationClient:
+    """Profile-fixed application view exposed to an external driver."""
+
+    def __init__(
+        self,
+        facade: GatewaySDKAdapterFacade,
+        binding: CapabilityApplicationBinding,
+    ) -> None:
+        self._facade = facade
+        self.binding = binding
+        self.application = binding.app
+        self.connection_type = binding.connection_type
+
+    def status(self) -> Mapping[str, Any]:
+        return self._facade.status(self.connection_type)
+
+    async def execute(self, **kwargs: Any) -> Mapping[str, Any]:
+        return await self._facade.execute(self.binding, **kwargs)
+
+
+def _gateway_connection_type(value: Any) -> str:
+    connection = str(value or "").strip()
+    if connection not in GATEWAY_CONNECTION_TYPES:
+        raise FiniteWorkflowError(
+            "gateway_connection_type_invalid",
+            f"gateway connection type {connection!r} is unsupported",
+        )
+    return connection
+
+
+def _gateway_surface_has_spend_controls(surface: Any) -> bool:
+    return _callable_accepts_explicit_parameters(
+        surface, *_GATEWAY_SPEND_CONTROL_PARAMETERS
+    )
+
+
+def _gateway_connection_status(
+    connection_type: str,
+    *,
+    executable: bool,
+    state: str,
+    payment_controls: Any,
+    **extra: Any,
+) -> Mapping[str, Any]:
+    return {
+        "connection_type": connection_type,
+        "executable": executable,
+        "state": state,
+        "payment_controls": payment_controls,
+        **extra,
+    }
+
+
+def _required_gateway_protocol(
+    protocol: Callable[[Any, float], Any] | None,
+) -> Callable[[Any, float], Any]:
+    if not callable(protocol):
+        raise FiniteWorkflowError(
+            "gateway_protocol_missing",
+            "selected Gateway connection requires a bounded application protocol",
+        )
+    return protocol
+
+
 class LivepeerRuntime:
     provider: Literal["endpoint", "gateway_sdk"]
 
@@ -1594,17 +1832,20 @@ class LivepeerRuntime:
         image_analysis_client: ImageAnalysisApplicationClient | None = None,
         application_clients: Mapping[str, Any] | None = None,
         environ: Mapping[str, str] | None = None,
+        extra_bundles: Sequence[CapabilityBundle] = (),
     ) -> None:
         self.provider = provider
         self.limits = limits
-        self._environ = dict(os.environ if environ is None else environ)
+        self._environ = merge_workflows_plugins_environ(environ)
+        self._capability_bundles = capability_bundle_index(
+            extra_bundles,
+            environ=self._environ,
+        )
         gateway_spend_controls = (
             detect_gateway_sdk_spend_controls()
             if provider == GATEWAY_SDK_PROVIDER
             else None
         )
-        if provider == GATEWAY_SDK_PROVIDER and gateway_spend_controls is not None:
-            _require_spend_controls_for_ceiling(limits, gateway_spend_controls)
         gateway_payment_authorizer = (
             _gateway_payment_authorizer(limits)
             if provider == GATEWAY_SDK_PROVIDER
@@ -1645,8 +1886,47 @@ class LivepeerRuntime:
         if image_binding is not None:
             self._application_clients[ImageAnalysisDriver.driver_id] = image_binding
         self._application_clients.update(dict(application_clients or {}))
+        if (
+            provider == GATEWAY_SDK_PROVIDER
+            and gateway_spend_controls is not None
+            and gateway_spend_controls.sdk is not None
+        ):
+            adapter_bindings = gateway_adapter_application_bindings(
+                extra_bundles,
+                environ=self._environ,
+            )
+            if adapter_bindings:
+                adapter_facade = GatewaySDKAdapterFacade(
+                    sdk=gateway_spend_controls.sdk,
+                    limits=limits,
+                    environ=self._environ,
+                    payment_authorizer=gateway_payment_authorizer,
+                )
+                for binding in adapter_bindings:
+                    self._application_clients.setdefault(
+                        binding.driver_id,
+                        adapter_facade.application_client(binding),
+                    )
         self._close_lock = threading.Lock()
         self.close_count = 0
+
+    async def execute_capability(
+        self,
+        capability_id: str,
+        inputs: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        """Resolve and execute the installed driver for a semantic capability."""
+
+        capability = str(capability_id or "").strip()
+        bundle = self._capability_bundles.get(capability)
+        if bundle is None:
+            raise FiniteWorkflowError(
+                "capability_bundle_missing",
+                "Livepeer runtime block has no loaded capability bundle. "
+                "Install or enable the plugin capability hook.",
+            )
+        driver = bundle.create_driver()
+        return await self.execute(driver, inputs)
 
     async def execute(
         self,
@@ -1668,6 +1948,7 @@ class LivepeerRuntime:
                 "driver_unsupported", f"driver {driver.driver_id!r} is not bound"
             )
         authorized_before = self.limits.authorized_wei
+        unpriced_before = self.limits.unpriced_authorization_count
         try:
             raw = await _wait_for_deadline(
                 driver.invoke(application, prepared),
@@ -1685,6 +1966,8 @@ class LivepeerRuntime:
             provider=self.provider,
             authorized_before=authorized_before,
             authorized_after=self.limits.authorized_wei,
+            unpriced_before=unpriced_before,
+            unpriced_after=self.limits.unpriced_authorization_count,
         )
 
     async def aclose(self) -> None:
@@ -1850,52 +2133,56 @@ def create_livepeer_runtime(
     *,
     provider: str | None,
     max_price_wei: str | int | None,
+    allow_unpriced_gateway_spend: bool = False,
     timeout_seconds: str | int | None,
     application_clients: Mapping[str, Any] | None = None,
     environ: Mapping[str, str] | None = None,
+    extra_bundles: Sequence[CapabilityBundle] = (),
 ) -> LivepeerRuntime:
+    runtime_environ = merge_workflows_plugins_environ(environ)
     selected, native_budget = validate_livepeer_runtime_options(
         provider=provider,
         max_price_wei=max_price_wei,
+        allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
     )
     deadline = time.monotonic() + _parse_timeout_seconds(timeout_seconds)
     limits = RunLimits(
         deadline=deadline,
         cancellation=CancellationState(),
         max_price_wei=native_budget,
+        allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
     )
     bound_application_clients = dict(application_clients or {})
     if selected == GATEWAY_SDK_PROVIDER:
         gateway_json_client = bound_application_clients.get(
             GenericGatewayCallDriver.driver_id
         )
-        for driver_id in (
-            GenericGatewayCallDriver.driver_id,
-            *gateway_single_shot_audio_driver_ids(),
-            *gateway_single_shot_image_driver_ids(),
+        for driver_id in gateway_json_driver_ids(
+            extra_bundles,
+            environ=runtime_environ,
         ):
             if driver_id in bound_application_clients:
                 continue
             if gateway_json_client is None:
                 gateway_json_client = _GatewaySDKGatewayCallClient(
                     limits=limits,
-                    environ=environ,
+                    environ=runtime_environ,
                 )
             bound_application_clients[driver_id] = gateway_json_client
     return LivepeerRuntime(
         provider=selected,  # type: ignore[arg-type]
         limits=limits,
         application_clients=bound_application_clients,
-        environ=environ,
+        environ=runtime_environ,
+        extra_bundles=extra_bundles,
     )
-
-
 def execute_livepeer_capability(
     driver: CapabilityDriver,
     inputs: Mapping[str, Any],
     *,
     provider: str | None,
     max_price_wei: str | int | None = None,
+    allow_unpriced_gateway_spend: bool = False,
     timeout_seconds: str | int | None = None,
 ) -> Mapping[str, Any]:
     """Run one convenience capability through the same runtime factory as workflows."""
@@ -1903,6 +2190,7 @@ def execute_livepeer_capability(
     runtime = create_livepeer_runtime(
         provider=provider,
         max_price_wei=max_price_wei,
+        allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
         timeout_seconds=timeout_seconds,
     )
     try:
@@ -1915,6 +2203,7 @@ def validate_livepeer_runtime_options(
     *,
     provider: str | None,
     max_price_wei: str | int | None,
+    allow_unpriced_gateway_spend: bool = False,
 ) -> tuple[str, int | None]:
     """Validate run-wide provider and spend options without starting the deadline."""
 
@@ -1923,6 +2212,11 @@ def validate_livepeer_runtime_options(
         raise FiniteWorkflowError(
             "provider_required",
             "Livepeer workflows require --provider endpoint or --provider gateway_sdk",
+        )
+    if allow_unpriced_gateway_spend and selected != GATEWAY_SDK_PROVIDER:
+        raise FiniteWorkflowError(
+            "unpriced_gateway_spend_override_invalid",
+            "--allow-unpriced-gateway-spend requires --provider gateway_sdk",
         )
     native_budget = None
     if selected == GATEWAY_SDK_PROVIDER and max_price_wei is not None:
@@ -1995,6 +2289,15 @@ def _provider_error(error: Exception) -> Exception:
             "gateway_payment_not_authorized",
             "gateway_sdk payment authorizer refused the next spend tick",
         )
+    http_failure = _gateway_http_failure(error)
+    if http_failure is not None:
+        status = http_failure["http_status"]
+        return FiniteWorkflowError(
+            "provider_transport_failed",
+            f"Livepeer provider returned HTTP {status}",
+            gateway_execution_failure=http_failure,
+            cost=unknown_run_cost(),
+        )
     code = getattr(error, "code", None)
     summary = getattr(error, "summary", None)
     if isinstance(code, str) and code.strip() and isinstance(summary, str):
@@ -2002,7 +2305,38 @@ def _provider_error(error: Exception) -> Exception:
     return FiniteWorkflowError(
         "provider_transport_failed",
         f"Livepeer provider transport failed ({type(error).__name__})",
+        cost=unknown_run_cost(),
     )
+
+
+def _gateway_http_failure(error: BaseException) -> Mapping[str, Any] | None:
+    """Extract body-free, URL-free diagnostics from an SDK HTTP failure chain."""
+
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        status = getattr(current, "status_code", None)
+        if type(status) is int and 400 <= status <= 599:
+            raw_body = getattr(current, "body", "")
+            if isinstance(raw_body, str):
+                body = raw_body.encode("utf-8", errors="replace")
+            elif isinstance(raw_body, bytes):
+                body = raw_body
+            else:
+                body = b""
+            return {
+                "failure_stage": "provider_http_response",
+                "exception_class": type(current).__name__,
+                "http_status": status,
+                "retryable": status in {408, 425, 429, 500, 502, 503, 504},
+                "response_body_bytes": len(body),
+                "response_body_sha256": hashlib.sha256(body).hexdigest(),
+                "values_emitted": False,
+            }
+        cause = current.__cause__ or current.__context__
+        current = cause if isinstance(cause, BaseException) else None
+    return None
 
 
 def _exception_chain_type_names(error: BaseException) -> set[str]:
@@ -2094,6 +2428,8 @@ def _compose_capability_result(
     provider: Literal["endpoint", "gateway_sdk"],
     authorized_before: int,
     authorized_after: int,
+    unpriced_before: int,
+    unpriced_after: int,
 ) -> Mapping[str, Any]:
     result = {
         key: normalized[key]
@@ -2109,10 +2445,13 @@ def _compose_capability_result(
     metadata["provider"] = provider
     if provider == GATEWAY_SDK_PROVIDER:
         authorized_delta = max(0, authorized_after - authorized_before)
+        unpriced_delta = max(0, unpriced_after - unpriced_before)
         metadata["cost"] = {
             "native": {
                 "authorized_wei": str(authorized_delta),
                 "paid_wei": "unknown",
+                "unpriced_authorization_count": unpriced_delta,
+                "unpriced_spend_override_used": unpriced_delta > 0,
             },
             "usd": "unknown",
         }
