@@ -33,6 +33,16 @@ from .text_completion import (
 
 CAPABILITY_MANIFEST_SCHEMA_VERSION = "livepeer.capability_manifest.v1"
 INTERFACE_PROFILE_SCHEMA_VERSION = "livepeer.interface_profile.v1"
+GATEWAY_CONNECTION_TYPES = (
+    "buffered_http",
+    "multipart_http",
+    "http_stream",
+    "persistent_websocket",
+    "trickle_session",
+    "live_media_session",
+    "byoc_request",
+    "async_job",
+)
 CAPABILITY_MERGE_POLICY = {
     "identity": [
         "gateway_sdk.application/offering for local interface profiles, local Gateway metadata, installed block metadata, and advertised feed rows",
@@ -676,7 +686,7 @@ class CapabilityRegistry:
     @classmethod
     def from_local_manifests(
         cls,
-        root: Union[str, Path],
+        root: Any,
         *,
         environ: Optional[Mapping[str, str]] = None,
         gateway_configured: Optional[bool] = None,
@@ -685,10 +695,21 @@ class CapabilityRegistry:
 
         env = os.environ if environ is None else environ
         entries: list[CapabilityManifestEntry] = []
-        manifest_root = Path(root)
+        manifest_root = (
+            Path(root) if isinstance(root, (str, os.PathLike)) else root
+        )
         if not manifest_root.is_dir():
             return cls()
-        for path in sorted(manifest_root.glob("*.json")):
+        manifest_paths = sorted(
+            (
+                path
+                for path in manifest_root.iterdir()
+                if str(getattr(path, "name", "")).endswith(".json")
+                and path.is_file()
+            ),
+            key=lambda path: str(path.name),
+        )
+        for path in manifest_paths:
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
@@ -1161,6 +1182,12 @@ def _profile_manifest_entry(
     }
     request_content_type = str(request.get("contentType") or "").strip()
     response_content_type = str(response.get("contentType") or "").strip()
+    connection_type = resolve_gateway_connection_type(
+        network_binding.get("connectionType"),
+        mode=mode,
+        request_content_type=request_content_type,
+        response_content_type=response_content_type,
+    )
     try:
         request_path = validate_gateway_request_path(request.get("path"))
     except GatewayCallProtocolError as exc:
@@ -1200,10 +1227,12 @@ def _profile_manifest_entry(
             "operation": {
                 "contentType": request_content_type,
                 "responseContentType": response_content_type,
+                "connectionType": connection_type,
                 **({"requestPath": request_path} if request_path else {}),
             },
             "gateway_sdk": {
                 "application": app,
+                "connection_type": connection_type,
                 "expected_execution_mode": _gateway_execution_mode(mode),
                 "expected_price_unit": str(work_unit.get("name") or ""),
                 "application_contract": application_contract,
@@ -1370,6 +1399,57 @@ def _transport_for_profile(mode: str, content_type: str) -> str:
     return "single-shot"
 
 
+def resolve_gateway_connection_type(
+    value: Any,
+    *,
+    mode: str,
+    request_content_type: str,
+    response_content_type: str = "",
+) -> str:
+    """Resolve an explicit profile connection or conservatively infer legacy data."""
+
+    explicit = str(value or "").strip()
+    if explicit:
+        if explicit not in GATEWAY_CONNECTION_TYPES:
+            raise ValueError(
+                "interface profile networkBinding.connectionType is unsupported"
+            )
+        return explicit
+    request_media_type = str(request_content_type or "").strip().lower()
+    response_media_type = str(response_content_type or "").strip().lower()
+    if "multipart/form-data" in request_media_type:
+        return "multipart_http"
+    if mode == "persistent":
+        return "persistent_websocket"
+    if any(token in response_media_type for token in ("event-stream", "ndjson", "jsonl")):
+        return "http_stream"
+    return "buffered_http"
+
+
+def gateway_connection_type_for_entry(entry: CapabilityManifestEntry) -> str:
+    """Return the normalized SDK connection selected by a manifest entry."""
+
+    gateway = entry.metadata.get("gateway_sdk")
+    if isinstance(gateway, Mapping):
+        value = str(gateway.get("connection_type") or "").strip()
+        if value in GATEWAY_CONNECTION_TYPES:
+            return value
+    profile = entry.metadata.get("interface_profile")
+    profile = profile if isinstance(profile, Mapping) else {}
+    request = profile.get("request")
+    response = profile.get("response")
+    network = profile.get("networkBinding")
+    request = request if isinstance(request, Mapping) else {}
+    response = response if isinstance(response, Mapping) else {}
+    network = network if isinstance(network, Mapping) else {}
+    return resolve_gateway_connection_type(
+        network.get("connectionType"),
+        mode=str(profile.get("mode") or "single-shot"),
+        request_content_type=str(request.get("contentType") or "application/json"),
+        response_content_type=str(response.get("contentType") or ""),
+    )
+
+
 def build_capability_registry(
     *,
     loc_catalog: Optional[Mapping[str, Any]] = None,
@@ -1408,13 +1488,17 @@ def build_capability_registry(
         if capability_manifests_path is not None
         else asset_path("capability-manifests")
     )
-    entries.extend(
-        CapabilityRegistry.from_local_manifests(
-            manifests_root,
-            environ=env,
-            gateway_configured=gateway_configured,
-        ).entries
-    )
+    from ..extensions import load_installed_livepeer_capabilities
+
+    installed = load_installed_livepeer_capabilities(environ=env)
+    for manifest_root in (manifests_root, *installed.manifest_roots):
+        entries.extend(
+            CapabilityRegistry.from_local_manifests(
+                manifest_root,
+                environ=env,
+                gateway_configured=gateway_configured,
+            ).entries
+        )
     if include_block_metadata:
         entries.extend(CapabilityRegistry.from_registered_blocks().entries)
     return CapabilityRegistry(entries)
@@ -1764,7 +1848,10 @@ __all__ = [
     "CAPABILITY_MANIFEST_SCHEMA_VERSION",
     "CAPABILITY_MERGE_POLICY",
     "INTERFACE_PROFILE_SCHEMA_VERSION",
+    "GATEWAY_CONNECTION_TYPES",
     "CapabilityManifestEntry",
     "CapabilityRegistry",
     "build_capability_registry",
+    "gateway_connection_type_for_entry",
+    "resolve_gateway_connection_type",
 ]

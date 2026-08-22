@@ -114,6 +114,7 @@
     "capabilityId": "florence-2",
     "offeringId": "moatus/florence-2-large",
     "interactionMode": "single-shot",
+    "connectionType": "buffered_http",
     "workUnit": {
       "name": "seconds",
       "description": "Execution time reported by the Gateway route.",

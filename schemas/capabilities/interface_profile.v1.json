@@ -126,6 +126,19 @@
         "capabilityId": {"type": "string", "minLength": 1},
         "offeringId": {"type": "string", "minLength": 1},
         "interactionMode": {"type": "string", "minLength": 1},
+        "connectionType": {
+          "type": "string",
+          "enum": [
+            "buffered_http",
+            "multipart_http",
+            "http_stream",
+            "persistent_websocket",
+            "trickle_session",
+            "live_media_session",
+            "byoc_request",
+            "async_job"
+          ]
+        },
         "workUnit": {"$ref": "#/$defs/workUnit"},
         "pricePerUnitWei": {"type": "string", "pattern": "^[0-9]*$"},
         "pricingStatus": {"type": "string", "minLength": 1},

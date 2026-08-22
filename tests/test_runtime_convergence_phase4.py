@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import time
@@ -383,6 +384,34 @@ class HostileTransportClient:
         }
 
 
+class FailingTransportClient:
+    async def call(self, prepared: Mapping[str, Any]) -> Mapping[str, Any]:
+        del prepared
+        raise RuntimeError("provider invocation failed")
+
+
+def test_post_invoke_transport_failure_reports_unknown_cost() -> None:
+    runtime = LivepeerRuntime(
+        provider="gateway_sdk",
+        limits=RunLimits(
+            deadline=time.monotonic() + 30,
+            cancellation=CancellationState(),
+        ),
+        application_clients={
+            HostileCompositionDriver.driver_id: FailingTransportClient()
+        },
+    )
+
+    with pytest.raises(FiniteWorkflowError) as failure:
+        asyncio.run(runtime.execute(HostileCompositionDriver(), {"value": "domain"}))
+
+    assert failure.value.code == "provider_transport_failed"
+    cost = failure.value.safe_result["cost"]["native"]
+    assert cost["authorized_wei"] == {"status": "unknown", "value": None}
+    assert cost["paid_wei"] == {"status": "unknown", "value": None}
+    json.dumps(failure.value.safe_result, allow_nan=False)
+
+
 def test_runtime_composition_ignores_driver_provider_fields_and_transport_domain_fields() -> None:
     runtime = LivepeerRuntime(
         provider="endpoint",
@@ -561,7 +590,9 @@ def test_endpoint_factory_uses_lower_clients_and_forwards_runtime_bounds(
 def test_audio_runtime_rejects_workflow_provider_field() -> None:
     block = LivepeerAudioTranscribeV1(
         api_key=None,
-        livepeer_runtime=SimpleNamespace(execute=lambda *_args, **_kwargs: None),
+        livepeer_runtime=SimpleNamespace(
+            execute_capability=lambda *_args, **_kwargs: None
+        ),
     )
 
     with pytest.raises(FiniteWorkflowError) as exc_info:
@@ -711,6 +742,32 @@ def test_stock_wrapper_inner_error_preserves_provider_safe_code() -> None:
         )
 
     assert exc_info.value.code == "provider_transport_failed"
+
+
+def test_gateway_http_error_preserves_safe_status_and_body_fingerprint() -> None:
+    class LivepeerHTTPError(RuntimeError):
+        def __init__(self) -> None:
+            super().__init__("raw provider failure")
+            self.status_code = 422
+            self.url = "https://runner.invalid/private-path"
+            self.body = '{"detail":"sensitive provider detail"}'
+
+    mapped = runtime_module._provider_error(LivepeerHTTPError())
+
+    assert isinstance(mapped, FiniteWorkflowError)
+    assert mapped.code == "provider_transport_failed"
+    assert mapped.summary == "Livepeer provider returned HTTP 422"
+    failure = mapped.safe_result["gateway_execution_failure"]
+    assert failure["http_status"] == 422
+    assert failure["retryable"] is False
+    assert failure["response_body_bytes"] > 0
+    assert len(failure["response_body_sha256"]) == 64
+    cost = mapped.safe_result["cost"]["native"]
+    assert cost["authorized_wei"]["status"] == "unknown"
+    assert cost["paid_wei"]["status"] == "unknown"
+    encoded = str(mapped.safe_result)
+    assert "runner.invalid" not in encoded
+    assert "sensitive provider detail" not in encoded
 
 
 def _audio_workflow(audio_path: str) -> dict[str, Any]:

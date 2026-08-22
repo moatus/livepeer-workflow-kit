@@ -74,7 +74,8 @@
       "description": "Execution time reported by the Gateway route.",
       "usageField": "usage.seconds"
     },
-    "pricingStatus": "observed_supplemental_route_not_configured",
+    "pricePerUnitWei": "5970619854",
+    "pricingStatus": "observed_operator_override_route",
     "constraints": {
       "mode": "single-shot",
       "requestContentType": "application/json",
@@ -82,15 +83,22 @@
       "localFilesystemPaths": "forbidden_remote_payload"
     },
     "extra": {
-      "probeStatus": "not_routable_by_sdk",
+      "probeStatus": "failed_provider_transport",
       "latestProbe": {
         "date": "2026-08-20",
-        "probeType": "route_discovery_review",
-        "configuredDiscoveryStatus": "not_routable_by_sdk",
-        "outcome": "discovery_unroutable",
-        "authorizedWei": "0",
-        "paidWei": "0",
-        "summary": "Phase 5 retained the typed media contract but found no signer-origin route for a capped verification call."
+        "probeType": "stock_workflow_capped_canary",
+        "configuredDiscoveryStatus": "operator_override_exact_route",
+        "outcome": "failed_provider_transport",
+        "providerStatus": "provider_transport_failed",
+        "maxPriceWei": "60000000000",
+        "timeoutSeconds": 8,
+        "authorizedWei": "unknown",
+        "paidWei": "unknown",
+        "mayHaveBeenCharged": true,
+        "commandAttemptCount": 2,
+        "applicationAttemptCount": 1,
+        "artifactsRetained": false,
+        "summary": "The stock Roboflow block reached one exact priced single-shot route through the operator override, but the runner call failed at provider transport before any normalized response or artifact. The public failure envelope reported zero cost, but post-provider failure accounting cannot prove that value."
       }
     }
   },
@@ -115,7 +123,12 @@
     },
     {
       "method": "probe",
-      "summary": "Phase 5 did not run a capped workload because no signer-origin route was available for the configured Gateway SDK discovery path."
+      "summary": "Phase 5 originally did not run a capped workload because no signer-origin route was available for the configured Gateway SDK discovery path."
+    },
+    {
+      "method": "probe",
+      "sourcePath": "docs/advertised-capability-phase5-image-live-evidence.md",
+      "summary": "A later capped stock-workflow canary used the operator route override. Read-only discovery found one exact eligible single-shot route; the application attempt failed at provider transport, so the inferred request/response profile remains unverified."
     }
   ],
   "verification": {
@@ -123,7 +136,7 @@
   },
   "sweep": {
     "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936; supplemental apps.pon-eth.com /discovery records were hand-queried but are not part of the configured raw-feed denominator",
+    "source": "live sweep 2026-08-19T18:15Z; refreshed by a sanitized read-only gateway_sdk doctor with an exact rembg-bg-remove application filter and one operator orchestrator override; no application or payment operation was performed",
     "networkUsed": true
   }
 }
