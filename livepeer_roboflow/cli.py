@@ -3456,6 +3456,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="livepeer-roboflow",
         description="Livepeer task blocks for stock Roboflow workflows.",
     )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="dotenv path loaded before command execution without overriding process env",
+    )
     sub = parser.add_subparsers(dest="command", metavar="<command>")
 
     # capability discovery
@@ -3884,6 +3889,10 @@ def _main(actual_argv: Sequence[str]) -> int:
     parser = build_parser()
     try:
         args = parser.parse_args(actual_argv)
+        if getattr(args, "env_file", None):
+            from .entrypoint import load_project_dotenv
+
+            load_project_dotenv(args.env_file)
         if not getattr(args, "command", None):
             raise CLIUsageError("a command is required")
         if not hasattr(args, "func"):

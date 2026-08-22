@@ -11,6 +11,7 @@ from typing import Any, Mapping
 
 import pytest
 
+from livepeer_roboflow.block_catalog import capability_diagnostic
 from livepeer_roboflow.capabilities import audio_transcription
 import livepeer_roboflow.capabilities.adapters as adapters_module
 from livepeer_roboflow.capabilities.gateway_sdk import GATEWAY_CONFIGURATION_ENVS
@@ -769,6 +770,49 @@ def test_gateway_http_error_preserves_safe_status_and_body_fingerprint() -> None
     assert "runner.invalid" not in encoded
     assert "sensitive provider detail" not in encoded
 
+
+def test_gateway_no_runner_available_maps_to_stable_code() -> None:
+    class NoRunnerAvailableError(RuntimeError):
+        pass
+
+    class SDK:
+        pass
+
+    SDK.NoRunnerAvailableError = NoRunnerAvailableError
+
+    mapped = runtime_module._map_gateway_sdk_runtime_error(
+        SDK(),
+        NoRunnerAvailableError("none"),
+        application="vllm/test-app",
+    )
+
+    assert isinstance(mapped, FiniteWorkflowError)
+    assert mapped.code == "gateway_no_runner_available"
+    assert "vllm/test-app" in mapped.summary
+
+
+def test_gateway_no_runner_guidance_reaches_cli_failure_mapping() -> None:
+    class NoRunnerAvailableError(RuntimeError):
+        pass
+
+    try:
+        raise NoRunnerAvailableError("none")
+    except NoRunnerAvailableError as inner:
+        wrapped = RuntimeError("wrapped")
+        wrapped.__cause__ = inner
+
+    mapped = runtime_module._map_gateway_sdk_runtime_error(
+        SimpleNamespace(),
+        wrapped,
+        application="vllm/test-app",
+    )
+
+    assert isinstance(mapped, FiniteWorkflowError)
+    diagnostic = capability_diagnostic(mapped.code, summary=mapped.summary)
+    assert diagnostic is not None
+    assert diagnostic["code"] == "gateway_no_runner_available"
+    assert "vllm/test-app" in diagnostic["summary"]
+    assert "doctor --provider gateway_sdk --network-discovery" in diagnostic["suggested_fix"]
 
 def _audio_workflow(audio_path: str) -> dict[str, Any]:
     return {

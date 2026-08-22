@@ -39,6 +39,65 @@ def test_absent_dotenv_is_a_noop(
     assert "FINAL_EXCEPTION_ABSENT" not in os.environ
 
 
+def test_livepeer_env_file_loads_from_outside_project_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    app_dir = tmp_path / "app"
+    kit_dir = tmp_path / "kit"
+    app_dir.mkdir()
+    kit_dir.mkdir()
+    env_file = kit_dir / ".env"
+    env_file.write_text("FINAL_EXCEPTION_EXTERNAL=loaded\n", encoding="utf-8")
+    monkeypatch.chdir(app_dir)
+    monkeypatch.delenv("FINAL_EXCEPTION_EXTERNAL", raising=False)
+    monkeypatch.setenv("LIVEPEER_ENV_FILE", str(env_file))
+
+    assert entrypoint.load_project_dotenv() == env_file
+    assert os.environ["FINAL_EXCEPTION_EXTERNAL"] == "loaded"
+
+
+def test_explicit_env_file_does_not_override_process_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env_file = tmp_path / "explicit.env"
+    env_file.write_text("FINAL_EXCEPTION_PRECEDENCE=from-file\n", encoding="utf-8")
+    monkeypatch.setenv("FINAL_EXCEPTION_PRECEDENCE", "explicit")
+    monkeypatch.delenv("LIVEPEER_ENV_FILE", raising=False)
+
+    assert entrypoint.load_project_dotenv(env_file) == env_file
+    assert os.environ["FINAL_EXCEPTION_PRECEDENCE"] == "explicit"
+
+
+def test_cli_env_file_option_loads_from_outside_project_dir(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    env_file = tmp_path / "kit.env"
+    env_file.write_text("FINAL_EXCEPTION_CLI_ENV_FILE=loaded\n", encoding="utf-8")
+    monkeypatch.chdir(app_dir)
+    monkeypatch.delenv("LIVEPEER_ENV_FILE", raising=False)
+    monkeypatch.delenv("FINAL_EXCEPTION_CLI_ENV_FILE", raising=False)
+
+    rc = entrypoint.main(["--env-file", str(env_file), "version", "--json"])
+
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    assert os.environ["FINAL_EXCEPTION_CLI_ENV_FILE"] == "loaded"
+
+
+def test_missing_explicit_env_file_is_clear(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing.env"
+    monkeypatch.delenv("LIVEPEER_ENV_FILE", raising=False)
+
+    with pytest.raises(entrypoint.DotenvLoadError, match=f"env file not found: {missing}"):
+        entrypoint.load_project_dotenv(missing)
+
+
 def test_entrypoint_never_leaks_loaded_secret_on_local_validation_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

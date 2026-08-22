@@ -905,6 +905,7 @@ class _GatewaySDKTextClient:
             raise _map_gateway_sdk_runtime_error(
                 self._sdk,
                 exc,
+                application=self.application,
                 payment_authorizer=self._payment_authorizer,
             ) from exc
 
@@ -993,6 +994,7 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
             raise _map_gateway_sdk_runtime_error(
                 self._sdk,
                 exc,
+                application=self.application,
                 payment_authorizer=self._payment_authorizer,
             ) from exc
         self._sessions.append(session)
@@ -1149,6 +1151,7 @@ class _GatewaySDKGatewayCallClient:
             raise _map_gateway_sdk_runtime_error(
                 self._sdk,
                 exc,
+                application=app,
                 payment_authorizer=self._payment_authorizer,
             ) from exc
 
@@ -1296,6 +1299,7 @@ async def _gateway_call_runner(
             mapped = _map_gateway_sdk_runtime_error(
                 sdk,
                 exc,
+                application=application,
                 payment_authorizer=payment_authorizer,
             )
             if isinstance(mapped, FiniteWorkflowError) and mapped.code in {
@@ -1391,10 +1395,21 @@ def _map_gateway_sdk_runtime_error(
     sdk: Any,
     error: BaseException,
     *,
+    application: str = "",
     payment_authorizer: Callable[[Any], Any] | None = None,
 ) -> Exception:
     if isinstance(error, FiniteWorkflowError):
         return error
+    no_runner_error = getattr(sdk, "NoRunnerAvailableError", None)
+    if (
+        isinstance(no_runner_error, type)
+        and _exception_chain_contains(error, no_runner_error)
+    ) or "norunneravailableerror" in _exception_chain_type_names(error):
+        app = str(application or "requested Gateway application")
+        return FiniteWorkflowError(
+            "gateway_no_runner_available",
+            f"Gateway application {app!r} is advertised but has no live runner right now",
+        )
     price_error = getattr(sdk, "PriceCeilingExceeded", None)
     payment_error = getattr(sdk, "PaymentNotAuthorized", None)
     if isinstance(price_error, type) and _exception_chain_contains(error, price_error):
@@ -1521,6 +1536,7 @@ class GatewaySDKPersistentApplicationClient:
             raise _map_gateway_sdk_runtime_error(
                 self._sdk,
                 exc,
+                application=self.application,
                 payment_authorizer=self._payment_authorizer,
             ) from exc
         self._sessions.append(session)

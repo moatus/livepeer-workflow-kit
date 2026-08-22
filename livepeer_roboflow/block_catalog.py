@@ -62,6 +62,14 @@ _CAPABILITY_DIAGNOSTICS = {
             "Install SDK support for the connection type or select a supported profile."
         ),
     },
+    "gateway_no_runner_available": {
+        "summary": "The selected Gateway application has no live runner right now.",
+        "suggested_fix": (
+            "The app is advertised but has no live runner right now; preflight with "
+            "doctor --provider gateway_sdk --network-discovery "
+            "--gateway-application <app> or choose another offering."
+        ),
+    },
 }
 _STATIC_RUNTIME_ALIASES = frozenset(
     {
