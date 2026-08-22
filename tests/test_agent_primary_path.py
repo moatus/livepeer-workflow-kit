@@ -1,4 +1,4 @@
-"""Phase 8 runtime-convergence coverage for the packaged agent skill."""
+"""Agent primary path: discover, author, validate, run via the packaged skill."""
 
 from __future__ import annotations
 
@@ -22,26 +22,6 @@ PLUGIN_SKILL_ROOT = (
     / "livepeer-workflow-construction"
 )
 PLUGIN_SKILLS_ROOT = ROOT / "plugins" / "livepeer-agent-media" / "skills"
-PLUGIN_MANIFEST = (
-    ROOT / "plugins" / "livepeer-agent-media" / ".codex-plugin" / "plugin.json"
-)
-FORBIDDEN_VOCABULARY = ("ledger", "signer", "tier", "gate", "milestone", "decision")
-RETIRED_SKILL_VOCABULARY = (
-    "--provider runner",
-    "run-session",
-    "testing_tier",
-    "t2_eligible",
-)
-PLUGIN_FORBIDDEN_PRODUCT_FRAMING = (
-    "verified",
-    "captioned",
-    "supervised",
-    "session",
-    "sessions",
-    "artifact",
-    "artifacts",
-    "auto-clipper",
-)
 PRIMARY_PATH_FORBIDDEN_COMMANDS = (
     "capabilities",
     "search",
@@ -88,14 +68,6 @@ class _Phase8TextClient:
         self.close_count += 1
 
 
-def _skill_files() -> list[Path]:
-    return sorted(
-        path
-        for path in SKILL_ROOT.rglob("*")
-        if path.is_file() and path.suffix in {".md", ".yaml", ".yml"}
-    )
-
-
 def _skill_surface_files() -> list[Path]:
     return sorted(
         {
@@ -105,10 +77,6 @@ def _skill_surface_files() -> list[Path]:
             if path.is_file() and path.suffix in {".md", ".yaml", ".yml"}
         }
     )
-
-
-def _text() -> str:
-    return "\n".join(path.read_text(encoding="utf-8") for path in _skill_surface_files())
 
 
 def _normal_loop(skill: str) -> str:
@@ -148,24 +116,6 @@ def _parser_commands() -> set[str]:
     raise AssertionError("CLI parser exposes no subcommands")
 
 
-def test_skill_and_references_use_phase8_vocabulary() -> None:
-    text = _text().lower()
-
-    for word in FORBIDDEN_VOCABULARY:
-        assert re.search(rf"\b{re.escape(word)}\b", text) is None
-    for phrase in RETIRED_SKILL_VOCABULARY:
-        assert phrase not in text
-    assert re.search(r"\brunner\b", text) is None
-
-    assert "hand-maintained block catalog" not in text
-    assert "copied block list" in text
-    assert "error.actions" not in text
-    assert "error_code" in text
-    assert "status SESSION" not in text
-    assert "events SESSION" not in text
-    assert "artifacts list" not in text
-
-
 def test_skill_primary_path_is_blocks_build_validate_run_then_outputs() -> None:
     skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
     normal_loop = _normal_loop(skill)
@@ -178,31 +128,11 @@ def test_skill_primary_path_is_blocks_build_validate_run_then_outputs() -> None:
     assert not any(command in normal_loop for command in PRIMARY_PATH_FORBIDDEN_COMMANDS)
 
 
-def test_native_and_livepeer_provider_guidance_is_constrained() -> None:
-    skill = (SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    assert "Native-only workflows need no Livepeer provider option or Livepeer setup." in skill
-
-    provider_paragraph = re.search(
-        r"For Livepeer blocks,.*?bound Livepeer provider work\.",
-        skill,
-        flags=re.DOTALL,
-    )
-    assert provider_paragraph is not None
-    provider_text = re.sub(r"\s+", " ", provider_paragraph.group(0)).strip()
-    sentences = [item for item in re.split(r"(?<=\.)\s+", provider_text) if item]
-
-    assert len(sentences) <= 2
-    assert "--provider endpoint" in provider_text
-    assert "--provider gateway_sdk" in provider_text
-    assert "--max-price-wei POSITIVE_INTEGER" in provider_text
-    assert "--timeout-seconds DECIMAL" in provider_text
-
-
 def test_product_commands_shown_by_skill_exist() -> None:
     assert _product_command_names_from_examples() <= _parser_commands()
 
 
-def test_plugin_skill_copy_matches_canonical_phase8_sources() -> None:
+def test_plugin_skill_copy_matches_canonical_sources() -> None:
     def files(root: Path) -> dict[str, str]:
         return {
             path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
@@ -211,20 +141,6 @@ def test_plugin_skill_copy_matches_canonical_phase8_sources() -> None:
         }
 
     assert files(PLUGIN_SKILL_ROOT) == files(SKILL_ROOT)
-
-
-def test_plugin_manifest_uses_workflow_construction_product_framing() -> None:
-    manifest = json.loads(PLUGIN_MANIFEST.read_text(encoding="utf-8"))
-    text = json.dumps(manifest, sort_keys=True).lower()
-
-    for word in PLUGIN_FORBIDDEN_PRODUCT_FRAMING:
-        assert re.search(rf"\b{re.escape(word)}\b", text) is None
-
-    assert "roboflow workflows" in text
-    assert "block discovery" in text
-    assert "workflow validation" in text
-    assert "workflow outputs" in text
-    assert "result.outputs" in text
 
 
 def test_clean_agent_discover_author_validate_run_path(

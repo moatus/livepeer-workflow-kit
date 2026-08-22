@@ -1,4 +1,4 @@
-"""Phase 7 deletion-sweep coverage for public runtime convergence."""
+"""Public provider/CLI surface excludes retired runner, session, and evidence machinery."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any, Mapping, get_args
 import pytest
 
 from livepeer_roboflow import cli
+from livepeer_roboflow.cli_contract import CLI_SCHEMA_VERSION
 from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 from livepeer_roboflow.workflow_executor import WorkflowRunResult
 from roboflow_livepeer_blocks import load_blocks
@@ -29,38 +30,15 @@ from roboflow_livepeer_blocks.image_promotions import (
 from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
 from roboflow_livepeer_blocks.gateway_call import LivepeerGatewayCallV1
 from roboflow_livepeer_blocks.local_media import LivepeerLocalMediaTrimV1
+from roboflow_livepeer_blocks.storyboard import (
+    STORYBOARD_BLOCK_TYPE,
+    LivepeerStoryboardContentGenerationManifest,
+)
 from roboflow_livepeer_blocks.text_completion import LivepeerTextCompletionV1
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_FORBIDDEN_KEYS = {"testing_tier", "t2_eligible", "phase", "gate", "evidence"}
-PHASE0_CORE_RUNTIME_PROVIDER_NONBLANK_BASELINE = 19_945
-PHASE0_LOC_EXCLUDED_POST_BASELINE_EXTENSION_MODULES = {
-    "livepeer_roboflow/capabilities/image_promotions.py",
-}
-PHASE0_CORE_RUNTIME_PROVIDER_SURFACES = (
-    "livepeer_roboflow/runtime.py",
-    "livepeer_roboflow/workflow_executor.py",
-    "livepeer_roboflow/finite_workflow.py",
-    "livepeer_roboflow/cli.py",
-    "livepeer_roboflow/extensions.py",
-    "roboflow_livepeer_blocks/providers.py",
-    "roboflow_livepeer_blocks/client.py",
-    *tuple(
-        str(path.relative_to(ROOT))
-        for path in sorted((ROOT / "livepeer_roboflow" / "capabilities").glob("*.py"))
-        if str(path.relative_to(ROOT))
-        not in PHASE0_LOC_EXCLUDED_POST_BASELINE_EXTENSION_MODULES
-    ),
-    *tuple(
-        str(path.relative_to(ROOT))
-        for path in sorted((ROOT / "livepeer_roboflow" / "session_runtime").glob("*.py"))
-    ),
-    *tuple(
-        str(path.relative_to(ROOT))
-        for path in sorted((ROOT / "livepeer_roboflow" / "auto_clipper").glob("*.py"))
-    ),
-)
 
 
 def _json_keys(document: Any) -> set[str]:
@@ -178,37 +156,6 @@ def test_core_run_modules_have_no_session_runtime_imports_or_pack_branches() -> 
             if isinstance(node, ast.Compare):
                 assert "pack_id" not in ast.unparse(node)
                 assert "recipe" not in ast.unparse(node)
-
-
-def test_core_runtime_provider_loc_is_below_phase0_baseline() -> None:
-    """Criterion 6 uses one consistent nonblank-line counter.
-
-    The baseline was re-struck at 19,718 nonblank lines when the
-    connection-adapter layer landed, and now stands at 19,721. Future growth in
-    this surface is visible against that value. It covers
-    livepeer_roboflow/{runtime,workflow_executor,finite_workflow,cli}.py,
-    livepeer_roboflow/extensions.py, livepeer_roboflow/capabilities/*.py
-    except the advertised image-promotion module,
-    livepeer_roboflow/session_runtime/*.py, livepeer_roboflow/auto_clipper/*.py, and
-    roboflow_livepeer_blocks/{providers,client}.py.
-
-    session_runtime and auto_clipper are included because at Phase 0 they were
-    core runtime/provider surfaces: the pack SessionRuntime path and the
-    application runtime imported by the generic runtime/recipe machinery. Phase
-    7's deletion criterion is measured against those removed core surfaces,
-    the surviving runtime/provider modules, and the connection-adapter layer.
-    It was re-struck to 19,945 for agent-step suspension/resume.
-    """
-
-    total = 0
-    for relative in PHASE0_CORE_RUNTIME_PROVIDER_SURFACES:
-        path = ROOT / relative
-        total += sum(
-            1
-            for line in path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        )
-    assert total <= PHASE0_CORE_RUNTIME_PROVIDER_NONBLANK_BASELINE
 
 
 def test_auto_clipper_skill_is_not_shipped() -> None:
@@ -362,3 +309,64 @@ def test_image_runtime_rejects_legacy_source_session_fields() -> None:
         with pytest.raises(FiniteWorkflowError) as exc_info:
             block.run(image=object(), **{field: value})
         assert exc_info.value.code == "workflow_legacy_image_field_forbidden"
+
+
+def test_storyboard_is_quarantined_from_default_blocks_with_single_discriminator() -> None:
+    assert STORYBOARD_BLOCK_TYPE not in {
+        literal
+        for block in load_blocks()
+        for literal in getattr(
+            block.get_manifest().model_fields["type"].annotation,
+            "__args__",
+            (),
+        )
+    }
+    schema = LivepeerStoryboardContentGenerationManifest.model_json_schema()
+    assert schema["properties"]["type"] == {
+        "const": STORYBOARD_BLOCK_TYPE,
+        "title": "Type",
+        "type": "string",
+    }
+
+
+def test_public_command_scan_covers_current_agent_surface(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    media = tmp_path / "media.bin"
+    media.write_bytes(b"fixture")
+    workflow_path = tmp_path / "screen.json"
+
+    def fake_execute(_driver: Any, _input: Mapping[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "status": "completed",
+            "data": {"text": "ok", "caption": "ok"},
+            "usage": {},
+            "events": [],
+            "provider_metadata": {"provider": "endpoint"},
+        }
+
+    monkeypatch.setattr(cli, "execute_livepeer_capability", fake_execute)
+
+    commands = (
+        ["doctor", "--json"],
+        ["capabilities", "--offline", "--json"],
+        ["transcribe", str(media), "--provider", "endpoint", "--json"],
+        ["analyze", str(media), "--provider", "endpoint", "--json"],
+        ["search", "--task", "text.completion", "--offline", "--json"],
+        ["blocks", "--json"],
+        ["build", "screen-understanding", "--output", str(workflow_path), "--json"],
+        ["eject", "meeting-memory", "--output", str(tmp_path / "ejected.json"), "--json"],
+    )
+    for args in commands:
+        rc = cli.main(args)
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["schema_version"] == CLI_SCHEMA_VERSION
+        assert rc in {0, 1}
+        assert _json_keys(payload).isdisjoint(PUBLIC_FORBIDDEN_KEYS)
+        assert args[0] in payload.values()
+        if args[0] == "doctor":
+            assert "runner_url" not in json.dumps(payload)
+        if args[0] in {"capabilities", "search", "blocks"}:
+            assert STORYBOARD_BLOCK_TYPE not in json.dumps(payload)

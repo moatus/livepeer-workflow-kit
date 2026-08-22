@@ -1,4 +1,4 @@
-"""Phase 5 runtime-convergence coverage for the authoring surface."""
+"""Installed block catalog, describe-block schemas, and workflow validation."""
 
 from __future__ import annotations
 

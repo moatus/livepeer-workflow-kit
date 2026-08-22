@@ -1,4 +1,4 @@
-"""Phase 2 runtime-convergence coverage for mixed Livepeer workflows."""
+"""RunLimits budget/deadline enforcement and runtime lifecycle in mixed workflows."""
 
 from __future__ import annotations
 
@@ -244,7 +244,7 @@ def test_run_limits_authorization_is_concurrency_safe() -> None:
     for thread in threads:
         thread.join()
 
-    assert successes == [7] or successes == [7,]
+    assert successes == [7]
     assert failures == ["native_budget_exceeded"]
     assert limits.authorized_wei == 7
 

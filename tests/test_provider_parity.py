@@ -1,4 +1,4 @@
-"""Phase 4 runtime-convergence coverage for endpoint/Gateway parity."""
+"""Endpoint and Gateway SDK providers: result composition and failure-code parity."""
 
 from __future__ import annotations
 
@@ -602,15 +602,45 @@ def test_audio_runtime_rejects_workflow_provider_field() -> None:
     assert exc_info.value.code == "workflow_provider_field_forbidden"
 
 
-def test_phase4_route_and_gateway_fail_closed_debt_is_recorded() -> None:
-    backlog = (ROOT / "docs/deferred-findings.md").read_text(encoding="utf-8")
-    for token in (
-        "runtime provider clients still contain temporary application/route bindings",
-        "recorded Phase 5/6 debt, not a structural tracker",
-        "sdk_spend_controls_unavailable",
-        "endpoint transports now pass the runtime deadline as bounded request",
-    ):
-        assert token in backlog
+def test_provider_success_results_are_identical_outside_provider_metadata(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    audio_file = tmp_path / "audio.wav"
+    audio_file.write_bytes(b"fixture")
+    workflow = _mixed_audio_text_workflow(str(audio_file))
+    _assert_no_forbidden_workflow_controls(workflow)
+    monkeypatch.setattr(
+        audio_transcription,
+        "materialize_pcm16_mono_16khz",
+        lambda _path: b"\0\0" * 1600,
+    )
+    _install_parity_provider_clients(monkeypatch)
+
+    endpoint = workflow_executor.run_workflow(
+        workflow, provider="endpoint", timeout_seconds=30
+    )
+    gateway = workflow_executor.run_workflow(
+        workflow, provider="gateway_sdk", timeout_seconds=30
+    )
+
+    endpoint_output = dict(endpoint.outputs[0])
+    gateway_output = dict(gateway.outputs[0])
+
+    assert (
+        endpoint_output["transcript_result"]["provider_metadata"]["provider"]
+        == "endpoint"
+    )
+    assert (
+        gateway_output["transcript_result"]["provider_metadata"]["provider"]
+        == "gateway_sdk"
+    )
+    assert _without_provider_metadata(endpoint_output) == _without_provider_metadata(
+        gateway_output
+    )
+    assert _schema_without_provider_metadata(
+        endpoint_output
+    ) == _schema_without_provider_metadata(gateway_output)
 
 
 class MissingCredentialTextClient:

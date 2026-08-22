@@ -1,4 +1,4 @@
-"""Phase 6 runtime-convergence coverage for construction and direct helpers."""
+"""Direct CLI verbs match authored-workflow behavior; image block spend guards."""
 
 from __future__ import annotations
 

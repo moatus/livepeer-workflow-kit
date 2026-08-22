@@ -1,4 +1,4 @@
-"""Phase 10 Gateway SDK spend-control feature-detection coverage."""
+"""Gateway SDK spend-control feature detection and payment authorization."""
 
 from __future__ import annotations
 

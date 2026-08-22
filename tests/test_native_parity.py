@@ -1,4 +1,4 @@
-"""Phase 1 runtime-convergence coverage for native stock workflows."""
+"""Native-only workflows run pure stock Roboflow, untouched by the Livepeer runtime."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Phase 3 runtime-convergence coverage for transcription drivers."""
+"""Driver extensibility and transport neutrality of the Livepeer runtime."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Phase 11 Gateway SDK optional spend-ceiling acceptance coverage."""
+"""Spend-ceiling and unpriced-spend policy with stock and branch Gateway SDKs."""
 
 from __future__ import annotations
 
