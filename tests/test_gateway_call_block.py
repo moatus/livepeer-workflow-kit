@@ -1,4 +1,4 @@
-"""Phase 1 advertised-capability access coverage for the generic Gateway block."""
+"""The generic Gateway call block: passthrough contract, validation, and budgets."""
 
 from __future__ import annotations
 

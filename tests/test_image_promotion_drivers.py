@@ -1,4 +1,4 @@
-"""Phase 5 advertised-capability image typed block promotion coverage."""
+"""Typed image promotion drivers and capability bundle declarations."""
 
 from __future__ import annotations
 

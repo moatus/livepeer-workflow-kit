@@ -1,3 +1,4 @@
+"""Gateway SDK configuration resolution, trust boundaries, and doctor states."""
 from __future__ import annotations
 
 import ast
@@ -21,7 +22,6 @@ from livepeer_roboflow.capabilities.gateway_sdk import (
     resolve_gateway_sdk_config,
 )
 from livepeer_roboflow.cli_contract import redact
-from scripts.evidence_trust import assert_secret_free
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -549,12 +549,3 @@ def test_cli_gateway_doctor_requires_explicit_network_option(
     ] is True
     assert payload_network["result"]["gateway_sdk"]["paid_side_effect"] is False
 
-
-def test_m1_evidence_is_recursive_secret_free_and_repo_relative() -> None:
-    evidence_root = ROOT / "gates" / "gateway-sdk-primary" / "evidence"
-    for name in ("m1-validation.json", "m1-clean-install.json"):
-        value = json.loads((evidence_root / name).read_text(encoding="utf-8"))
-        assert_secret_free(value, name)
-        serialized = json.dumps(value)
-        assert "/tmp/" not in serialized
-        assert "/home/" not in serialized

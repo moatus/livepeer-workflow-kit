@@ -1,4 +1,4 @@
-"""Phase 4 advertised-capability audio typed block promotion coverage."""
+"""Typed audio promotion drivers over the Gateway SDK."""
 
 from __future__ import annotations
 

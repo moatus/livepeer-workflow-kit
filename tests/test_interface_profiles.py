@@ -1,4 +1,4 @@
-"""Phase 3 advertised-capability interface profile sweep coverage."""
+"""Interface profile loading, validation, and capability catalog projection."""
 
 from __future__ import annotations
 

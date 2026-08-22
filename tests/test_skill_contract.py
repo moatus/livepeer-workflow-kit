@@ -1,4 +1,4 @@
-"""Phase 6 advertised-capability skill coverage."""
+"""Packaged workflow-construction skill: sync, executable examples, vocabulary."""
 
 from __future__ import annotations
 

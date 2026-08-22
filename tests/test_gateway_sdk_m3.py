@@ -898,21 +898,23 @@ def test_cli_envelope_redacts_separator_case_and_acronym_credential_keys(
     assert value not in json.dumps(payload)
 
 
-@pytest.mark.parametrize("credential_key", REVIEWER_1020_KEY_VARIANTS)
-def test_cli_reviewer_equivalent_1020_variant_matrix(credential_key: str) -> None:
-    payload = envelope(
-        command="reviewer-1020-redaction-matrix",
-        ok=True,
-        result={"nestedRunnerData": {credential_key: "reviewer-matrix-leak"}},
-    )
-    assert payload["result"]["nestedRunnerData"][credential_key] == "[REDACTED]"
+def test_cli_reviewer_equivalent_credential_key_variant_matrix() -> None:
+    for credential_key in REVIEWER_1020_KEY_VARIANTS:
+        payload = envelope(
+            command="reviewer-redaction-matrix",
+            ok=True,
+            result={"nestedRunnerData": {credential_key: "reviewer-matrix-leak"}},
+        )
+        assert (
+            payload["result"]["nestedRunnerData"][credential_key] == "[REDACTED]"
+        ), credential_key
 
 
-@pytest.mark.parametrize("credential_key", REVIEWER_BARE_CREDENTIAL_NAMES)
-def test_cli_redacts_37_bare_compact_credential_names(credential_key: str) -> None:
+def test_cli_redacts_bare_compact_credential_names() -> None:
     assert len(REVIEWER_BARE_CREDENTIAL_NAMES) == 37
-    safe = redact({credential_key: "reviewer-bare-leak"})
-    assert safe[credential_key] == "[REDACTED]"
+    for credential_key in REVIEWER_BARE_CREDENTIAL_NAMES:
+        safe = redact({credential_key: "reviewer-bare-leak"})
+        assert safe[credential_key] == "[REDACTED]", credential_key
 
 
 def test_cli_redacts_inline_bare_jwt_assignment() -> None:

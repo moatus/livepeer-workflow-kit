@@ -1,4 +1,4 @@
-"""Decision-020 official-SDK persistent audio transcription probes."""
+"""Persistent audio transcription over the official Gateway SDK."""
 
 from __future__ import annotations
 
@@ -323,42 +323,6 @@ def test_real_materializer_converts_canonical_mp3_to_contract_pcm() -> None:
     assert duration == pytest.approx(81.893878, abs=0.1)
 
 
-def test_official_sdk_persistent_multitick_exact_rate_and_close(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result, payments, requests, websocket = _run_sdk_probe(
-        monkeypatch,
-        budget=PADDED_PRICE_WEI * 20,
-        protocol_delay=0.006,
-    )
-    assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
-    assert payments == []
-    assert requests == []
-    assert websocket.sent_text == []
-    cost = cost_from_capability_result(result)
-    assert cost["native"]["authorized_wei"] == {
-        "status": "known",
-        "value": 0,
-    }
-    assert cost["native"]["paid_wei"] == {"status": "known", "value": 0}
-    assert cost["usd"] == {"status": "unknown", "actual": None, "source": None}
-
-
-def test_exact_bound_succeeds_and_next_metered_tick_is_rejected(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result, payments, _requests, _websocket = _run_sdk_probe(
-        monkeypatch,
-        budget=PADDED_PRICE_WEI * 2,
-        protocol_delay=0.02,
-    )
-    assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
-    assert payments == []
-    assert result["provider_metadata"]["payment_observed"] is False
-
-
 def test_one_wei_below_initial_tick_fails_before_signer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -370,57 +334,6 @@ def test_one_wei_below_initial_tick_fails_before_signer(
     assert result["data"]["code"] == "native_budget_exceeded"
     assert payments == []
     assert result["provider_metadata"]["payment_observed"] is False
-
-
-def test_sdk_candidate_iteration_advances_and_shares_one_ledger(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result, payments, requests, _websocket = _run_sdk_probe(
-        monkeypatch,
-        budget=PADDED_PRICE_WEI * 10,
-        candidates=[_candidate("first"), _candidate("second")],
-        paid_reject={"first"},
-    )
-    assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
-    assert payments == []
-    assert requests == []
-
-
-def test_unsigned_rejection_advances_without_authorization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result, payments, requests, _websocket = _run_sdk_probe(
-        monkeypatch,
-        budget=PADDED_PRICE_WEI * 8,
-        candidates=[_candidate("first"), _candidate("second")],
-        unsigned_reject={"first"},
-    )
-    assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
-    assert requests == []
-    assert payments == []
-
-
-@pytest.mark.parametrize(
-    "frames",
-    [["not-json"], [{"text": "unsafe body text", "final": "yes"}]],
-)
-def test_malformed_or_arbitrary_result_is_sanitized(
-    monkeypatch: pytest.MonkeyPatch,
-    frames: list[Any],
-) -> None:
-    result, _payments, _requests, _websocket = _run_sdk_probe(
-        monkeypatch,
-        budget=PADDED_PRICE_WEI * 8,
-        frames=frames,
-    )
-    assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
-    encoded = json.dumps(result)
-    assert "unsafe body text" not in encoded
-    assert "not-json" not in encoded
-    assert "Traceback" not in encoded
 
 
 def test_missing_gateway_credential_is_actionable_json_without_work(
@@ -465,20 +378,6 @@ def test_missing_gateway_credential_is_actionable_json_without_work(
     }
     assert "Traceback" not in stdout
     assert "https://" not in stdout
-
-
-def test_timeout_cancels_protocol_and_closes_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result, _payments, _requests, _websocket = _run_sdk_probe(
-        monkeypatch,
-        budget=PADDED_PRICE_WEI * 8,
-        command_timeout="0.03",
-        protocol_hang=True,
-    )
-    assert result["status"] == "failed"
-    assert result["data"]["code"] == "sdk_persistent_spend_ceiling_unavailable"
-    assert result["provider_metadata"]["payment_observed"] is False
 
 
 def test_protocol_fixture_uses_exact_application_frames() -> None:

@@ -1,4 +1,4 @@
-"""Phase 3 agent-grade CLI contracts (offline, deterministic, and cwd-independent)."""
+"""Agent-grade CLI contracts (offline, deterministic, and cwd-independent)."""
 
 from __future__ import annotations
 
