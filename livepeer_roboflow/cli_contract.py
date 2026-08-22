@@ -145,6 +145,8 @@ def _is_secret_key(key: str, value: Any = None) -> bool:
     parts = _semantic_key_parts(key)
     if parts in _SAFE_BOOLEAN_KEYS:
         return type(value) is not bool
+    if parts in {("resume", "path"), ("resume", "token")}:
+        return False
     if parts in _SAFE_DIAGNOSTIC_KEYS:
         return False
     if not parts:

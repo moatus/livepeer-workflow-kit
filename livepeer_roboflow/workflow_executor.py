@@ -16,6 +16,7 @@ from .block_catalog import (
     livepeer_runtime_init_parameters,
     workflow_needs_livepeer_runtime,
 )
+from .agent_step import AgentInputRequired, agent_run_context
 from .cli_contract import redact
 from .finite_workflow import (
     FiniteWorkflowError,
@@ -92,6 +93,8 @@ def run_workflow(
     allow_unpriced_gateway_spend: bool = False,
     timeout_seconds: str | int | None = None,
     load_livepeer_plugin: bool = True,
+    agent_responses: Mapping[str, Any] | None = None,
+    paid_call_memo: Mapping[str, Any] | None = None,
     engine_factory: Callable[[Mapping[str, Any], Mapping[str, Any], bool], Any] | None = None,
 ) -> WorkflowRunResult:
     """Execute an authored workflow through stock Roboflow and return its outputs."""
@@ -112,20 +115,32 @@ def run_workflow(
         init_parameters.update(livepeer_runtime_init_parameters(runtime_ref))
     factory = engine_factory or _stock_engine
     try:
-        engine = factory(workflow, init_parameters, load_livepeer_plugin)
-        if uses_livepeer:
-            runtime = runtime_module.create_livepeer_runtime(
-                provider=provider,
-                max_price_wei=max_price_wei,
-                allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
-                timeout_seconds=timeout_seconds,
-                environ=livepeer_environ,
-            )
-            runtime_ref.bind(runtime)  # type: ignore[union-attr]
-        raw_outputs = engine.run(runtime_parameters=dict(inputs))
+        with agent_run_context(
+            responses=agent_responses,
+            paid_call_memo=paid_call_memo,
+        ) as agent_state:
+            engine = factory(workflow, init_parameters, load_livepeer_plugin)
+            if uses_livepeer:
+                runtime = runtime_module.create_livepeer_runtime(
+                    provider=provider,
+                    max_price_wei=max_price_wei,
+                    allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
+                    timeout_seconds=timeout_seconds,
+                    environ=livepeer_environ,
+                )
+                runtime_ref.bind(runtime)  # type: ignore[union-attr]
+            raw_outputs = engine.run(runtime_parameters=dict(inputs))
+    except AgentInputRequired as exc:
+        exc.responses = dict(agent_state.responses)
+        exc.paid_call_memo = dict(agent_state.paid_call_memo)
+        raise
     except FiniteWorkflowError:
         raise
     except Exception as exc:
+        if (agent_request := _find_agent_input_required(exc)) is not None:
+            agent_request.responses = dict(agent_state.responses)
+            agent_request.paid_call_memo = dict(agent_state.paid_call_memo)
+            raise agent_request
         raise _stable_stock_graph_error(exc) from exc
     except BaseException:
         raise
@@ -215,3 +230,21 @@ def _require_output_sets(value: Any) -> Sequence[Mapping[str, Any]]:
             "stock Roboflow workflow did not return output objects",
         )
     return [dict(item) for item in value]
+
+
+def _find_agent_input_required(exc: BaseException) -> AgentInputRequired | None:
+    seen: set[int] = set()
+    pending: list[Any] = [exc]
+    while pending:
+        current = pending.pop(0)
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, AgentInputRequired):
+            return current
+        pending.append(getattr(current, "inner_error", None))
+        pending.append(getattr(current, "__cause__", None))
+        pending.append(getattr(current, "__context__", None))
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+    return None

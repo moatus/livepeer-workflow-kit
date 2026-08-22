@@ -18,6 +18,7 @@ from typing import Any, Callable, Literal, Mapping, Protocol, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
 from .finite_workflow import FiniteWorkflowError, unknown_run_cost
+from .agent_step import paid_call_key, paid_call_memo_get, paid_call_memo_put
 from .extensions import merge_workflows_plugins_environ
 from .capabilities import ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER
 from .capabilities.audio_transcription import (
@@ -1965,6 +1966,15 @@ class LivepeerRuntime:
             )
         authorized_before = self.limits.authorized_wei
         unpriced_before = self.limits.unpriced_authorization_count
+        memo_key = paid_call_key(
+            provider=self.provider,
+            driver_id=driver.driver_id,
+            inputs=inputs,
+            prepared=prepared,
+        )
+        memoized = paid_call_memo_get(memo_key)
+        if isinstance(memoized, Mapping):
+            return dict(memoized)
         try:
             raw = await _wait_for_deadline(
                 driver.invoke(application, prepared),
@@ -1977,7 +1987,7 @@ class LivepeerRuntime:
             normalized = driver.normalize(raw)
         except Exception as exc:
             raise _driver_error(exc) from exc
-        return _compose_capability_result(
+        result = _compose_capability_result(
             normalized,
             provider=self.provider,
             authorized_before=authorized_before,
@@ -1985,6 +1995,8 @@ class LivepeerRuntime:
             unpriced_before=unpriced_before,
             unpriced_after=self.limits.unpriced_authorization_count,
         )
+        paid_call_memo_put(memo_key, result)
+        return result
 
     async def aclose(self) -> None:
         with self._close_lock:

@@ -17,6 +17,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Mapping, TypeAlias
 
+from .agent_step import AgentInputRequired, response_or_suspend
 from .capabilities.bundles import (
     BUILTIN_CAPABILITY_BUNDLES,
     CapabilityBundle,
@@ -151,8 +152,10 @@ def _load_plugin_capabilities(plugin_name: str) -> LivepeerCapabilities:
 
 
 __all__ = [
+    "AgentInputRequired",
     "CapabilityManifestRoot",
     "LivepeerCapabilities",
     "load_installed_livepeer_capabilities",
     "merge_workflows_plugins_environ",
+    "response_or_suspend",
 ]

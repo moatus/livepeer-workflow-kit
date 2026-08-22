@@ -34,7 +34,7 @@ from roboflow_livepeer_blocks.text_completion import LivepeerTextCompletionV1
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_FORBIDDEN_KEYS = {"testing_tier", "t2_eligible", "phase", "gate", "evidence"}
-PHASE0_CORE_RUNTIME_PROVIDER_NONBLANK_BASELINE = 19_745
+PHASE0_CORE_RUNTIME_PROVIDER_NONBLANK_BASELINE = 19_945
 PHASE0_LOC_EXCLUDED_POST_BASELINE_EXTENSION_MODULES = {
     "livepeer_roboflow/capabilities/image_promotions.py",
 }
@@ -197,7 +197,7 @@ def test_core_runtime_provider_loc_is_below_phase0_baseline() -> None:
     application runtime imported by the generic runtime/recipe machinery. Phase
     7's deletion criterion is measured against those removed core surfaces,
     the surviving runtime/provider modules, and the connection-adapter layer.
-    It was re-struck to 19,745 for env-file + no-runner diagnostics.
+    It was re-struck to 19,945 for agent-step suspension/resume.
     """
 
     total = 0

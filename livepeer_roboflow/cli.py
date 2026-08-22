@@ -25,6 +25,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import SESSION_RUNTIME_VERSION, __version__
+from .agent_step import (
+    AgentInputRequired,
+    load_checkpoint,
+    new_checkpoint_path,
+    write_checkpoint,
+)
 from .block_catalog import (
     capability_diagnostic,
     catalog_document,
@@ -100,6 +106,7 @@ PLUGIN_NAMESPACE = "roboflow_livepeer_blocks"
 
 # Default location for runtime session output.
 DEFAULT_SESSIONS_ROOT = "artifacts/sessions"
+DEFAULT_CHECKPOINTS_ROOT = "artifacts/checkpoints"
 
 
 # ======================================================================================
@@ -1634,18 +1641,35 @@ def cmd_run(args: argparse.Namespace) -> int:
             render=lambda p: f"run {p['pack']}: FAILED to load pack: {p['error']}",
         )
         return 1
-    result = run_workflow(
-        pack.workflow,
-        input_entries=_pack_workflow_input_entries(pack, args.input),
-        provider=args.provider,
-        max_price_wei=args.max_price_wei,
-        timeout_seconds=args.timeout_seconds,
-        **(
-            {"allow_unpriced_gateway_spend": True}
-            if args.allow_unpriced_gateway_spend
-            else {}
-        ),
-    )
+    input_entries = _pack_workflow_input_entries(pack, args.input)
+    try:
+        result = run_workflow(
+            pack.workflow,
+            input_entries=input_entries,
+            provider=args.provider,
+            max_price_wei=args.max_price_wei,
+            timeout_seconds=args.timeout_seconds,
+            **(
+                {"allow_unpriced_gateway_spend": True}
+                if args.allow_unpriced_gateway_spend
+                else {}
+            ),
+        )
+    except AgentInputRequired as exc:
+        return _emit_agent_input_required(
+            args,
+            exc,
+            {
+                "source": {"kind": "pack", "pack": pack.pack_id},
+                "workflow": pack.workflow,
+                "workflow_path": str(pack.workflow_path),
+                "input_entries": list(input_entries),
+                "provider": args.provider,
+                "max_price_wei": args.max_price_wei,
+                "allow_unpriced_gateway_spend": bool(args.allow_unpriced_gateway_spend),
+                "timeout_seconds": args.timeout_seconds,
+            },
+        )
     payload = {
         "command": args.command,
         "pack": pack.pack_id,
@@ -1683,18 +1707,35 @@ def _cmd_run_workflow(args: argparse.Namespace) -> int:
                 "gateway_sdk accepts --max-price-wei for native spend ceilings; "
                 "--max-cost-usd is unsupported",
             )
-    result = run_workflow(
-        workflow,
-        input_entries=getattr(args, "input", []) or [],
-        provider=args.provider,
-        max_price_wei=args.max_price_wei,
-        timeout_seconds=args.timeout_seconds,
-        **(
-            {"allow_unpriced_gateway_spend": True}
-            if args.allow_unpriced_gateway_spend
-            else {}
-        ),
-    )
+    input_entries = getattr(args, "input", []) or []
+    try:
+        result = run_workflow(
+            workflow,
+            input_entries=input_entries,
+            provider=args.provider,
+            max_price_wei=args.max_price_wei,
+            timeout_seconds=args.timeout_seconds,
+            **(
+                {"allow_unpriced_gateway_spend": True}
+                if args.allow_unpriced_gateway_spend
+                else {}
+            ),
+        )
+    except AgentInputRequired as exc:
+        return _emit_agent_input_required(
+            args,
+            exc,
+            {
+                "source": {"kind": "workflow"},
+                "workflow": workflow,
+                "workflow_path": str(Path(args.workflow)),
+                "input_entries": list(input_entries),
+                "provider": args.provider,
+                "max_price_wei": args.max_price_wei,
+                "allow_unpriced_gateway_spend": bool(args.allow_unpriced_gateway_spend),
+                "timeout_seconds": args.timeout_seconds,
+            },
+        )
     payload = {
         "command": "run",
         "workflow": str(Path(args.workflow)),
@@ -1711,6 +1752,115 @@ def _cmd_run_workflow(args: argparse.Namespace) -> int:
     }
     _emit(payload, as_json=args.json, render=_render_workflow_run)
     return 0
+
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    checkpoint_path = Path(args.token).expanduser()
+    checkpoint = load_checkpoint(checkpoint_path)
+    response = _parse_resume_input(args.input)
+    request_id = str(checkpoint.get("pending_request_id") or "")
+    if not request_id:
+        raise FiniteWorkflowError(
+            "checkpoint_invalid",
+            "resume checkpoint does not contain a pending request",
+        )
+    responses = dict(checkpoint.get("responses") or {})
+    responses[request_id] = response
+    try:
+        result = run_workflow(
+            checkpoint["workflow"],
+            input_entries=tuple(checkpoint.get("input_entries") or ()),
+            provider=checkpoint.get("provider"),
+            max_price_wei=checkpoint.get("max_price_wei"),
+            allow_unpriced_gateway_spend=bool(
+                checkpoint.get("allow_unpriced_gateway_spend")
+            ),
+            timeout_seconds=checkpoint.get("timeout_seconds"),
+            agent_responses=responses,
+            paid_call_memo=checkpoint.get("paid_call_memo") or {},
+        )
+    except AgentInputRequired as exc:
+        updated = {
+            **checkpoint,
+            "responses": dict(exc.responses or responses),
+            "paid_call_memo": dict(exc.paid_call_memo or {}),
+        }
+        return _emit_agent_input_required(args, exc, updated, checkpoint_path)
+    checkpoint_path.unlink(missing_ok=True)
+    payload = {
+        "command": "resume",
+        "workflow": str(checkpoint.get("workflow_path") or checkpoint_path),
+        "ok": True,
+        "state": "completed",
+        "outputs": list(result.outputs),
+        "contains_livepeer_blocks": result.contains_livepeer_blocks,
+        "workflow_sha256": result.workflow_sha256,
+        "inputs_sha256": result.inputs_sha256,
+    }
+    _emit(payload, as_json=args.json, render=_render_workflow_run)
+    return 0
+
+
+def _emit_agent_input_required(
+    args: argparse.Namespace,
+    exc: AgentInputRequired,
+    checkpoint: Mapping[str, Any],
+    checkpoint_path: Path | None = None,
+) -> int:
+    path = checkpoint_path or new_checkpoint_path(DEFAULT_CHECKPOINTS_ROOT)
+    now = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "schema_version": "livepeer.agent_checkpoint.v1",
+        **dict(checkpoint),
+        "responses": dict(exc.responses or checkpoint.get("responses") or {}),
+        "paid_call_memo": dict(
+            exc.paid_call_memo or checkpoint.get("paid_call_memo") or {}
+        ),
+        "pending_request_id": exc.request_id,
+        "pending_request": dict(exc.request),
+        "pending_response_schema": (
+            dict(exc.response_schema) if exc.response_schema is not None else None
+        ),
+        "created_at": str(checkpoint.get("created_at") or now),
+        "updated_at": now,
+    }
+    path = write_checkpoint(path, payload)
+    result = {
+        "status": "agent_input_required",
+        "error_code": "agent_input_required",
+        "request_id": exc.request_id,
+        "request": dict(exc.request),
+        "response_schema": exc.response_schema,
+        "resume_token": str(path),
+        "resume_path": str(path),
+    }
+    _emit(
+        {
+            "command": getattr(args, "command", "run"),
+            "ok": False, "error": "agent input required",
+            **result,
+        },
+        as_json=getattr(args, "json", False),
+        render=lambda item: (
+            f"{item['command']}: AGENT INPUT REQUIRED\n"
+            f"  request_id: {item['request_id']}\n"
+            f"  resume: livepeer-roboflow resume {item['resume_token']} --input JSON"
+        ),
+    )
+    return 3
+
+
+def _parse_resume_input(value: str) -> Any:
+    raw = str(value or "")
+    if raw.startswith("@"):
+        raw = Path(raw[1:]).expanduser().read_text(encoding="utf-8")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise FiniteWorkflowError(
+            "resume_input_invalid",
+            "resume --input requires JSON or @file containing JSON",
+        ) from exc
 
 
 def _render_workflow_run(payload: Dict[str, Any]) -> str:
@@ -3702,6 +3852,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common(p_run)
     p_run.set_defaults(func=cmd_run)
+
+    p_resume = sub.add_parser("resume", help="resume a suspended workflow")
+    p_resume.add_argument("token", help="checkpoint path from agent_input_required")
+    p_resume.add_argument(
+        "--input",
+        required=True,
+        metavar="JSON_OR_@FILE",
+        help="agent response JSON or @file containing JSON",
+    )
+    _add_common(p_resume)
+    p_resume.set_defaults(func=cmd_resume)
 
     # durable session reads
     p_status = sub.add_parser("status", help="read a durable session status")
