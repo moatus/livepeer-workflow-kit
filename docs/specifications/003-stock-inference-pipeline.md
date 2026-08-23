@@ -1,6 +1,7 @@
 # Stock Roboflow InferencePipeline Integration Specification
 
-Status: Proposed — requires an authorizing decision amending Decision 021  
+Status: Adopted — authorized by Decision 028 — Stock InferencePipeline Host
+(2026-08-22)
 Builds on: the Runtime Convergence Specification
 (`001-gateway-sdk-block-runtime-refactor.md`)  
 Scope: stock Roboflow `InferencePipeline` execution, Livepeer runtime injection,

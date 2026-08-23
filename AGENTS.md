@@ -1,16 +1,18 @@
 # AGENTS.md — livepeer-workflow-kit
 
 A stock-Roboflow application plus an additive Livepeer block plugin. Roboflow
-owns workflow semantics and execution; Livepeer blocks add media/AI
+owns workflow semantics and execution through finite stock `ExecutionEngine`
+and long-lived stock `InferencePipeline` hosts; Livepeer blocks add media/AI
 capabilities behind two providers. The normative target design is the runtime
 convergence specification at
 `docs/specifications/001-gateway-sdk-block-runtime-refactor.md`, authorized by
-`decisions/021-runtime-convergence.md`.
+`decisions/021-runtime-convergence.md` and amended by
+`decisions/028-stock-inference-pipeline-host.md`.
 
-Status: mid-convergence. The tree still contains superseded paths (one-block
-finite executor, pack `SessionRuntime` dispatch, recipe registry, `runner`
-provider, phase gates). Spec Section 3 lists them; migrate toward the spec and
-do not extend them.
+Status: converged on the two stock workflow hosts. The supported execution
+paths are finite `run` through Roboflow `ExecutionEngine` and streaming
+`stream` through Roboflow `InferencePipeline`; phase gates and historical
+evidence remain context only and are not product entrypoints.
 
 ## Boundaries
 

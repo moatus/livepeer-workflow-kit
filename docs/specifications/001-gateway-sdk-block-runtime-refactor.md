@@ -1,10 +1,12 @@
 # Livepeer Roboflow Runtime Convergence Specification
 
 Status: Adopted — authorized by Decision 021 — Runtime Convergence
-(2026-08-17)  
+(2026-08-17); amended by Decision 028 — Stock InferencePipeline Host
+(2026-08-22)
 Supersedes: the Gateway-SDK-only block-runtime refactor draft  
-Related decisions: Decision 015 — Proportional Rigor and Decision 020 — SDK
-Parity and Agent Spend Autonomy  
+Related decisions: Decision 015 — Proportional Rigor, Decision 020 — SDK
+Parity and Agent Spend Autonomy, and Decision 028 — Stock InferencePipeline
+Host
 Scope: `livepeer-workflow-kit` authoring, Roboflow execution, Livepeer blocks,
 provider transports, and the agent skill
 
@@ -45,8 +47,16 @@ aligned before this specification is treated as implemented product policy.
 The core product invariant is:
 
 ```text
-workflow + inputs [+ Livepeer runtime options when required]
+finite inputs + workflow [+ Livepeer runtime options when required]
+  -> stock Roboflow ExecutionEngine
   -> standard Roboflow outputs
+
+video source + workflow + stock pipeline options
+  [+ Livepeer runtime options when required]
+  -> stock Roboflow InferencePipeline
+       -> persistent stock Roboflow ExecutionEngine
+       -> sequential frame executions
+  -> standard Roboflow prediction outputs
 ```
 
 Installing or loading the Livepeer plugin is additive. It must not replace,

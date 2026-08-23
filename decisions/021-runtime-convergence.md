@@ -3,6 +3,9 @@
 Amended by Decision 023: `--max-price-wei` is an optional Gateway spend
 ceiling, not a prerequisite; absence means unlimited SDK execution.
 
+Amended by Decision 028: stock Roboflow `InferencePipeline` is the supported
+long-lived video host alongside finite stock `ExecutionEngine` execution.
+
 ## Context
 
 The kit drifted from "Livepeer capabilities as normal Roboflow blocks" into a
