@@ -93,5 +93,11 @@ include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*"]
 ]
 
 [tool.pytest.ini_options]
+strict_markers = true
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+  "unit: hermetic module-mapped tests (no sockets, no subprocess network)",
+  "contract: executable invariants pinned to a governing document",
+  "integration: loopback multi-component tests",
+]

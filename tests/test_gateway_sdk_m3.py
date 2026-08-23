@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import ipaddress
 import json
 import math
-import socket
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -41,6 +39,11 @@ from livepeer_roboflow.capabilities import (  # noqa: E402
 from scripts.evidence_trust import assert_secret_free  # noqa: E402
 from livepeer_roboflow import cli  # noqa: E402
 from livepeer_roboflow.cli_contract import envelope, redact  # noqa: E402
+from tests.support.loopback import (  # noqa: E402
+    LoopbackServer,
+    install_loopback_egress_guard,
+    run_loopback_app_sync,
+)
 
 APPLICATION = "vllm/qwen3-coder-30b"
 OBSERVATION_NOW = datetime(2026, 8, 16, 12, 0, 0, tzinfo=timezone.utc)
@@ -198,19 +201,10 @@ assert len(REVIEWER_1020_KEY_VARIANTS) == 1020
 
 @pytest.fixture(autouse=True)
 def _loopback_egress_guard(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_connect = socket.socket.connect
-
-    def guarded_connect(sock: socket.socket, address: Any) -> Any:
-        host = address[0] if isinstance(address, tuple) and address else ""
-        try:
-            loopback = ipaddress.ip_address(str(host)).is_loopback
-        except ValueError:
-            loopback = False
-        if not loopback:
-            raise AssertionError(f"M3 protocol fixture blocked non-loopback egress: {host}")
-        return real_connect(sock, address)
-
-    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    install_loopback_egress_guard(
+        monkeypatch,
+        failure_message_prefix="M3 protocol fixture blocked non-loopback egress",
+    )
 
 
 def _contract(application: str = APPLICATION) -> dict[str, Any]:
@@ -1156,24 +1150,17 @@ class _M3Protocol:
 def _run_protocol(
     scenario: Callable[[_M3Protocol], Awaitable[Any]],
 ) -> Any:
-    async def main() -> Any:
-        protocol = _M3Protocol()
-        app = web.Application()
-        app.router.add_get("/discovery", protocol.discovery)
-        app.router.add_post("/sign-orchestrator-info", protocol.signer_info)
-        app.router.add_post("/v1/chat/completions", protocol.completion)
-        runner = web.AppRunner(app)
-        await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0)
-        await site.start()
-        port = site._server.sockets[0].getsockname()[1]
-        protocol.base_url = f"http://127.0.0.1:{port}"
-        try:
-            return await scenario(protocol)
-        finally:
-            await runner.cleanup()
+    protocol = _M3Protocol()
+    app = web.Application()
+    app.router.add_get("/discovery", protocol.discovery)
+    app.router.add_post("/sign-orchestrator-info", protocol.signer_info)
+    app.router.add_post("/v1/chat/completions", protocol.completion)
 
-    return asyncio.run(main())
+    async def run_scenario(server: LoopbackServer) -> Any:
+        protocol.base_url = server.base_url
+        return await scenario(protocol)
+
+    return run_loopback_app_sync(app, run_scenario)
 
 
 def _sdk_adapter(protocol: _M3Protocol) -> TextCompletionCapabilityAdapter:
