@@ -28,6 +28,7 @@ configure_workflow_only_inference(plugin="roboflow_livepeer_blocks")
 
 from inference.core.workflows.execution_engine.entities.base import OutputDefinition
 from inference.core.workflows.execution_engine.entities.types import (  # noqa: E402
+    IMAGE_KIND,
     STRING_KIND,
     Selector,
 )
@@ -325,6 +326,43 @@ class ThirdPartyLivepeerSourceBlock(WorkflowBlock):
         return {"value": value}
 
 
+class SyntheticLivepeerFrameManifest(WorkflowBlockManifest):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "name": "Synthetic Livepeer Frame Probe",
+            "version": "v1",
+            "short_description": "Synthetic runtime block with a non-image frame field.",
+            "license": "Apache-2.0",
+            "block_type": "model",
+        }
+    )
+
+    type: Literal["synthetic_livepeer/frame_probe@v1"]
+    frame: Selector(kind=[IMAGE_KIND]) = Field(description="Workflow frame input.")
+
+    @classmethod
+    def get_parameters_accepting_batches(cls) -> list[str]:
+        return ["frame"]
+
+    @classmethod
+    def describe_outputs(cls) -> list[OutputDefinition]:
+        return [OutputDefinition(name="value", kind=[STRING_KIND])]
+
+
+class SyntheticLivepeerFrameBlock(WorkflowBlock):
+    @classmethod
+    def get_init_parameters(cls) -> list[str]:
+        return ["livepeer_runtime"]
+
+    @classmethod
+    def get_manifest(cls) -> Type[WorkflowBlockManifest]:
+        return SyntheticLivepeerFrameManifest
+
+    def run(self, frame: Any) -> BlockResult:
+        del frame
+        return {"value": "ok"}
+
+
 def test_synthetic_block_appears_without_catalog_specific_edit() -> None:
     synthetic = BlockSpecification(
         block_source="synthetic_catalog",
@@ -360,6 +398,28 @@ def test_third_party_livepeer_block_source_is_not_livepeer_origin() -> None:
     assert "livepeer" not in entry
     assert not is_livepeer_discriminator("livepeer/echo@v1")
     assert "livepeer/echo@v1" not in livepeer_discriminators()
+
+
+def test_pipeline_compatibility_uses_manifest_image_kind_not_literal_image_name() -> None:
+    synthetic = BlockSpecification(
+        block_source="synthetic_livepeer",
+        identifier="tests.test_block_catalog.SyntheticLivepeerFrameBlock",
+        block_class=SyntheticLivepeerFrameBlock,
+        manifest_class=SyntheticLivepeerFrameManifest,
+    )
+    catalog = list_installed_blocks(dynamic_blocks=[synthetic])
+    entry = next(
+        block
+        for block in catalog
+        if block["discriminator"] == "synthetic_livepeer/frame_probe@v1"
+    )
+
+    assert entry["origin"] == "livepeer"
+    assert entry["pipeline_compatibility"]["required_input"] == "per_frame_image"
+    assert entry["pipeline_compatibility"]["per_frame_image_fields"] == ["frame"]
+    assert entry["pipeline_compatibility"]["stock_supplied_inputs"] == [
+        "WorkflowImage"
+    ]
 
 
 def test_every_advertised_golden_builds_then_validates_without_runtime_flags(

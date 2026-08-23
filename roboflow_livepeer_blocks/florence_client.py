@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Optional
 
@@ -108,6 +109,7 @@ class LivepeerImageUnderstandingClient:
         self._job_ids: list[str] = []
         self._work_ids: list[str] = []
         self._paid_operations_opened = 0
+        self._analysis_lock = threading.Lock()
         self._model_input_metadata: Dict[str, Any] = {}
         self._catalog_selection_metadata: Dict[str, Any] = {}
         if selected_offering is not None:
@@ -153,6 +155,32 @@ class LivepeerImageUnderstandingClient:
         model_id: str = "",
         meeting_context_prompt: str = "",
         tasks: Iterable[str] = DEFAULT_IMAGE_UNDERSTANDING_TASKS,
+        timeout_seconds: float | None = None,
+        max_total_units: int | None = None,
+    ) -> Dict[str, Any]:
+        with self._analysis_lock:
+            self._paid_operations_opened = 0
+            try:
+                return self._analyze_image_once(
+                    image_path=image_path,
+                    model_id=model_id,
+                    meeting_context_prompt=meeting_context_prompt,
+                    tasks=tasks,
+                    timeout_seconds=timeout_seconds,
+                    max_total_units=max_total_units,
+                )
+            finally:
+                self._paid_operations_opened = 0
+
+    def _analyze_image_once(
+        self,
+        *,
+        image_path: str,
+        model_id: str = "",
+        meeting_context_prompt: str = "",
+        tasks: Iterable[str] = DEFAULT_IMAGE_UNDERSTANDING_TASKS,
+        timeout_seconds: float | None = None,
+        max_total_units: int | None = None,
     ) -> Dict[str, Any]:
         image = Path(image_path)
         if not image.is_file():
@@ -162,16 +190,17 @@ class LivepeerImageUnderstandingClient:
                 "image-understanding endpoint execution requires "
                 "LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY"
             )
+        invocation_max_total_units = self._invocation_max_total_units(max_total_units)
         requested_tasks = tuple(tasks)
         if not requested_tasks:
             raise ValueError("image understanding requires exactly one operation")
         requested_operations = len(requested_tasks) + (
             1 if meeting_context_prompt and not self.use_livepeer_gateway else 0
         )
-        if requested_operations > self.max_total_units:
+        if requested_operations > invocation_max_total_units:
             raise ValueError(
                 "image-understanding operation count exceeds max_total_units "
-                f"({requested_operations} > {self.max_total_units})"
+                f"({requested_operations} > {invocation_max_total_units})"
             )
         if self.use_livepeer_gateway:
             if self._paid_operations_opened:
@@ -187,7 +216,7 @@ class LivepeerImageUnderstandingClient:
             self._ensure_compatible_livepeer_offering()
             model_id = model_id or self.offering
         self.last_usage = {}
-        self._remaining_units = self.max_total_units
+        self._remaining_units = invocation_max_total_units
         self._total_actual_units = 0
         self._jobs_opened = 0
         self._job_ids = []
@@ -213,12 +242,15 @@ class LivepeerImageUnderstandingClient:
                 image_path=image_path,
                 model_id=model_id,
                 task_prompt=prompt,
+                timeout_seconds=timeout_seconds,
+                max_total_units=invocation_max_total_units,
             )
             if not self.use_livepeer_gateway and response.status_code in COMPATIBILITY_STATUS_CODES:
                 response = self._post_compat(
                     image_path=image_path,
                     model_id=model_id,
                     task_prompt=task_prompt,
+                    timeout_seconds=timeout_seconds,
                 )
             body = _json_or_text(response)
             if response.status_code >= 400:
@@ -246,6 +278,8 @@ class LivepeerImageUnderstandingClient:
                 task_prompt=meeting_context_prompt,
                 task="custom",
                 text=meeting_context_prompt,
+                timeout_seconds=timeout_seconds,
+                max_total_units=invocation_max_total_units,
             )
             body = _json_or_text(response)
             if response.status_code >= 400:
@@ -268,6 +302,21 @@ class LivepeerImageUnderstandingClient:
         if self.last_usage:
             normalized["usage"] = dict(self.last_usage)
         return normalized
+
+    def _invocation_max_total_units(self, value: int | None) -> int:
+        if value is None:
+            return self.max_total_units
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("max_total_units must be greater than zero") from exc
+        if parsed <= 0:
+            raise ValueError("max_total_units must be greater than zero")
+        if self.use_livepeer_gateway and parsed != 1:
+            raise ValueError(
+                "paid image understanding requires max_total_units exactly 1"
+            )
+        return parsed
 
     def _record_self_hosted_usage(self, response: Any, body: Any) -> None:
         """Preserve runner-reported work units for auditable direct execution."""
@@ -353,6 +402,8 @@ class LivepeerImageUnderstandingClient:
         task_prompt: str,
         task: Optional[str] = None,
         text: str = "",
+        timeout_seconds: float | None = None,
+        max_total_units: int | None = None,
     ) -> Any:
         payload: Dict[str, Any] = {
             "model": model_id,
@@ -365,17 +416,20 @@ class LivepeerImageUnderstandingClient:
             payload["text"] = text
         if self.use_livepeer_gateway:
             response = self._post_livepeer(
-                _chat_completions_payload(
+                payload=_chat_completions_payload(
                     image_path=image_path,
                     model_id=model_id,
                     prompt=text or task_prompt,
-                )
+                ),
+                timeout_seconds=timeout_seconds,
+                max_total_units=max_total_units or self.max_total_units,
             )
             self.last_endpoint = LIVEPEER_CHAT_COMPLETIONS_ENDPOINT
         else:
             response = self._client.post(
                 f"{self.base_url}{PRIMARY_VISION_ANALYZE_ENDPOINT}",
                 json=payload,
+                **({"timeout": timeout_seconds} if timeout_seconds is not None else {}),
             )
             self.last_endpoint = PRIMARY_VISION_ANALYZE_ENDPOINT
         return response
@@ -386,17 +440,28 @@ class LivepeerImageUnderstandingClient:
         image_path: str,
         model_id: str,
         task_prompt: str,
+        timeout_seconds: float | None = None,
     ) -> Any:
         payload = {
             "image": {"type": "base64", "value": _image_base64(image_path)},
             "model_id": model_id,
             "prompt": task_prompt,
         }
-        response = self._client.post(f"{self.base_url}{COMPAT_LMM_INFER_ENDPOINT}", json=payload)
+        response = self._client.post(
+            f"{self.base_url}{COMPAT_LMM_INFER_ENDPOINT}",
+            json=payload,
+            **({"timeout": timeout_seconds} if timeout_seconds is not None else {}),
+        )
         self.last_endpoint = COMPAT_LMM_INFER_ENDPOINT
         return response
 
-    def _post_livepeer(self, payload: Dict[str, Any]) -> Any:
+    def _post_livepeer(
+        self,
+        *,
+        payload: Dict[str, Any],
+        timeout_seconds: float | None,
+        max_total_units: int,
+    ) -> Any:
         if not self.livepeer_api_key:
             raise ValueError(
                 "vision_backend=livepeer_remote requires LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY "
@@ -427,8 +492,10 @@ class LivepeerImageUnderstandingClient:
                 f"{broker_url.rstrip('/')}/v1/cap",
                 headers=headers,
                 json=payload,
+                **({"timeout": timeout_seconds} if timeout_seconds is not None else {}),
             ),
             on_open=self.job_open_callback,
+            timeout_seconds=timeout_seconds,
         )
         actual_units = paid.actual_units
         self._remaining_units -= actual_units
@@ -446,7 +513,7 @@ class LivepeerImageUnderstandingClient:
             "capability": self.capability,
             "offering": self.offering,
             "actual_units": self._total_actual_units,
-            "max_total_units": self.max_total_units,
+            "max_total_units": max_total_units,
             "remaining_units": self._remaining_units,
             "jobs_opened": self._jobs_opened,
             "job_ids": list(self._job_ids),
@@ -498,12 +565,16 @@ class Florence2VisionRunnerClient(LivepeerImageUnderstandingClient):
         model_id: str = "",
         meeting_context_prompt: str = "",
         tasks: Iterable[str] = DEFAULT_FLORENCE2_TASKS,
+        timeout_seconds: float | None = None,
+        max_total_units: int | None = None,
     ) -> Dict[str, Any]:
         return super().analyze_image(
             image_path=image_path,
             model_id=model_id,
             meeting_context_prompt=meeting_context_prompt,
             tasks=tasks,
+            timeout_seconds=timeout_seconds,
+            max_total_units=max_total_units,
         )
 
 

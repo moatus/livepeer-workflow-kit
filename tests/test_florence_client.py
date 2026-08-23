@@ -69,9 +69,16 @@ class FakeHttpClient:
         self.responses = list(responses)
         self.requests = []
 
-    def post(self, url, data=None, files=None, json=None, headers=None):
+    def post(self, url, data=None, files=None, json=None, headers=None, timeout=None):
         self.requests.append(
-            {"url": url, "data": data, "files": files, "json": json, "headers": headers}
+            {
+                "url": url,
+                "data": data,
+                "files": files,
+                "json": json,
+                "headers": headers,
+                "timeout": timeout,
+            }
         )
         return self.responses.pop(0)
 
@@ -326,6 +333,88 @@ def test_paid_client_reuses_preselected_offering_without_catalog_refetch(tmp_pat
     assert result["usage"]["catalog_selection"]["selected_offering"] == (
         GENERIC_VISION_OFFERING
     )
+
+
+def test_paid_image_understanding_cached_client_allows_sequential_invocations(
+    tmp_path,
+):
+    first_image = write_tiny_raster(tmp_path, "frame-1.png")
+    second_image = write_tiny_raster(tmp_path, "frame-2.png")
+    http_client = FakeHttpClient(
+        [
+            FakeResponse(
+                200,
+                {
+                    "job_id": "vision-job-1",
+                    "work_id": "vision-work-1",
+                    "broker_url": "https://broker.example",
+                    "payment_envelope": {"test": True},
+                    "mode": "http-reqresp@v0",
+                    "settle_endpoint": "/v1/jobs/vision-job-1/settle",
+                },
+            ),
+            FakeResponse(
+                200,
+                {"choices": [{"message": {"content": "first frame"}}]},
+                headers={"X-Livepeer-Work-Units": "1"},
+            ),
+            FakeResponse(200, {"ok": True}),
+            FakeResponse(
+                200,
+                {
+                    "job_id": "vision-job-2",
+                    "work_id": "vision-work-2",
+                    "broker_url": "https://broker.example",
+                    "payment_envelope": {"test": True},
+                    "mode": "http-reqresp@v0",
+                    "settle_endpoint": "/v1/jobs/vision-job-2/settle",
+                },
+            ),
+            FakeResponse(
+                200,
+                {"choices": [{"message": {"content": "second frame"}}]},
+                headers={"X-Livepeer-Work-Units": "1"},
+            ),
+            FakeResponse(200, {"ok": True}),
+        ]
+    )
+    modules_provider = FakeModulesProvider()
+    client = LivepeerImageUnderstandingClient(
+        livepeer_api_key="lp-key",
+        livepeer_base_url="https://loc.example",
+        use_livepeer_gateway=True,
+        http_client=http_client,
+        modules_provider=modules_provider,
+    )
+
+    first = client.analyze_image(
+        image_path=str(first_image),
+        timeout_seconds=1.25,
+        max_total_units=1,
+    )
+    second = client.analyze_image(
+        image_path=str(second_image),
+        timeout_seconds=2.5,
+        max_total_units=1,
+    )
+
+    assert first["caption"] == "first frame"
+    assert second["caption"] == "second frame"
+    assert modules_provider.requests == [{"capability": None, "offering": None}]
+    assert [request["json"]["max_total_units"] for request in http_client.requests[::3]] == [
+        1,
+        1,
+    ]
+    assert [request["timeout"] for request in http_client.requests] == [
+        1.25,
+        1.25,
+        1.25,
+        2.5,
+        2.5,
+        2.5,
+    ]
+    assert first["usage"]["job_ids"] == ["vision-job-1"]
+    assert second["usage"]["job_ids"] == ["vision-job-2"]
 
 
 def test_paid_image_understanding_callback_reports_one_bounded_job(tmp_path):

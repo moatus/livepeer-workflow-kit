@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import fields
+import inspect
 import json
+import math
 from pathlib import Path
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 import pytest
@@ -310,6 +313,107 @@ class PlainClient:
         }
 
 
+class NoopGatewayTextClient(PlainClient):
+    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
+        super().__init__()
+
+
+class DeadlineProbeDriver:
+    driver_id = "test.deadline-probe@v1"
+
+    def __init__(self) -> None:
+        self.prepares: list[Mapping[str, Any]] = []
+
+    async def prepare(
+        self, inputs: Mapping[str, Any], *, deadline: float
+    ) -> Mapping[str, Any]:
+        self.prepares.append(
+            {
+                "name": inputs["name"],
+                "deadline": deadline,
+                "remaining": deadline - runtime_module.time.monotonic(),
+            }
+        )
+        return {
+            "name": inputs["name"],
+            "amount": inputs.get("amount", 0),
+            "deadline": deadline,
+        }
+
+    async def invoke(
+        self, application: Any, prepared: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        return await application.call(prepared)
+
+    def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
+        return {
+            "status": "completed",
+            "data": {"name": result["name"]},
+            "usage": {},
+            "events": [],
+            "provider_metadata": {"driver_id": self.driver_id},
+        }
+
+
+class ScopedDeadlineProbeDriver:
+    driver_id = "test.scoped-deadline-probe@v1"
+
+    def __init__(self, other_limits: RunLimits) -> None:
+        self.other_limits = other_limits
+        self.prepares: list[Mapping[str, Any]] = []
+
+    async def prepare(
+        self, inputs: Mapping[str, Any], *, deadline: float
+    ) -> Mapping[str, Any]:
+        self.prepares.append(
+            {
+                "deadline": deadline,
+                "remaining": deadline - runtime_module.time.monotonic(),
+                "other_remaining": self.other_limits.remaining_seconds(),
+            }
+        )
+        return {"name": inputs["name"], "amount": 0, "deadline": deadline}
+
+    async def invoke(
+        self, application: Any, prepared: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        return await application.call(prepared)
+
+    def normalize(self, result: Mapping[str, Any]) -> Mapping[str, Any]:
+        return {
+            "status": "completed",
+            "data": {"name": result["name"]},
+            "usage": {},
+            "events": [],
+            "provider_metadata": {"driver_id": self.driver_id},
+        }
+
+
+class DeadlineProbeClient:
+    application = "test/deadline-probe"
+
+    def __init__(self) -> None:
+        self.limits: RunLimits | None = None
+
+    async def call(self, prepared: Mapping[str, Any]) -> Mapping[str, Any]:
+        await asyncio.sleep(0.1)
+        if self.limits is None:
+            raise AssertionError("test did not bind limits")
+        amount = prepared.get("amount")
+        if amount:
+            self.limits.authorize(int(amount))
+        return dict(prepared)
+
+
+class RecordingCachedImageClient:
+    def __init__(self) -> None:
+        self.calls: list[Mapping[str, Any]] = []
+
+    def analyze_image(self, **kwargs: Any) -> Mapping[str, Any]:
+        self.calls.append(dict(kwargs))
+        return {"caption": f"image-{len(self.calls)}"}
+
+
 def test_concurrent_runtime_executions_share_one_run_limits() -> None:
     limits = RunLimits(
         deadline=time.monotonic() + 10,
@@ -336,6 +440,202 @@ def test_concurrent_runtime_executions_share_one_run_limits() -> None:
     assert len(errors) == 1
     assert errors[0].code == "native_budget_exceeded"
     assert limits.authorized_wei == 7
+
+
+def test_endpoint_image_client_forwards_per_call_bounds_to_cached_client(
+    tmp_path: Path,
+) -> None:
+    image_path = tmp_path / "frame.png"
+    image_path.write_bytes(b"not decoded by this fake")
+    cached = RecordingCachedImageClient()
+    client = runtime_module.EndpointImageAnalysisApplicationClient(
+        api_key="lp-key",
+        client=cached,
+    )
+
+    first = asyncio.run(
+        client.analyze_image(
+            image_path=str(image_path),
+            timeout_seconds=0.1,
+            max_total_units=1,
+        )
+    )
+    second = asyncio.run(
+        client.analyze_image(
+            image_path=str(image_path),
+            timeout_seconds=0.25,
+            max_total_units=2,
+        )
+    )
+
+    assert first["caption"] == "image-1"
+    assert second["caption"] == "image-2"
+    assert [
+        (call["timeout_seconds"], call["max_total_units"]) for call in cached.calls
+    ] == [(0.1, 1), (0.25, 2)]
+
+
+def test_pipeline_runtime_concurrent_calls_get_independent_deadlines_and_shared_spend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = DeadlineProbeClient()
+    driver = DeadlineProbeDriver()
+    monkeypatch.setattr(runtime_module, "_GatewaySDKTextClient", NoopGatewayTextClient)
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="gateway_sdk",
+        max_price_wei=10,
+        timeout_seconds=None,
+        execution_mode="pipeline",
+        operation_timeout_seconds=0.25,
+        application_clients={DeadlineProbeDriver.driver_id: client},
+    )
+    client.limits = runtime.limits
+
+    async def run_two() -> list[Mapping[str, Any]]:
+        first = asyncio.create_task(
+            runtime.execute(driver, {"name": "first", "amount": 5})
+        )
+        await asyncio.sleep(0.05)
+        second = asyncio.create_task(
+            runtime.execute(driver, {"name": "second", "amount": 5})
+        )
+        return list(await asyncio.gather(first, second))
+
+    try:
+        results = asyncio.run(run_two())
+    finally:
+        asyncio.run(runtime.aclose())
+
+    deadlines = {str(item["name"]): float(item["deadline"]) for item in driver.prepares}
+    remaining = {str(item["name"]): float(item["remaining"]) for item in driver.prepares}
+    assert [result["data"]["name"] for result in results] == ["first", "second"]
+    assert math.isinf(runtime.limits.deadline)
+    assert deadlines["second"] - deadlines["first"] >= 0.04
+    assert remaining["first"] == pytest.approx(0.25, abs=0.03)
+    assert remaining["second"] == pytest.approx(0.25, abs=0.03)
+    assert runtime.limits.authorized_wei == 10
+    assert [
+        result["provider_metadata"]["cost"]["native"]["authorized_wei"]
+        for result in results
+    ] == ["5", "5"]
+    assert runtime.close_count == 1
+
+
+def test_pipeline_operation_deadline_context_is_scoped_to_own_run_limits() -> None:
+    client = DeadlineProbeClient()
+    other_limits = RunLimits(
+        deadline=time.monotonic() + 10,
+        cancellation=CancellationState(),
+    )
+    driver = ScopedDeadlineProbeDriver(other_limits)
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="endpoint",
+        max_price_wei=None,
+        timeout_seconds=None,
+        execution_mode="pipeline",
+        operation_timeout_seconds=0.2,
+        application_clients={ScopedDeadlineProbeDriver.driver_id: client},
+    )
+    client.limits = runtime.limits
+
+    try:
+        result = asyncio.run(runtime.execute(driver, {"name": "scoped"}))
+    finally:
+        asyncio.run(runtime.aclose())
+
+    assert result["data"]["name"] == "scoped"
+    assert driver.prepares[0]["remaining"] == pytest.approx(0.2, abs=0.03)
+    assert driver.prepares[0]["other_remaining"] > 5.0
+    assert runtime.close_count == 1
+
+
+def test_pipeline_default_operation_timeout_is_fresh_after_runtime_age(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = {"value": 1000.0}
+    monkeypatch.setattr(
+        runtime_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: now["value"]),
+    )
+    client = DeadlineProbeClient()
+    driver = DeadlineProbeDriver()
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="endpoint",
+        max_price_wei=None,
+        timeout_seconds=None,
+        execution_mode="pipeline",
+        application_clients={DeadlineProbeDriver.driver_id: client},
+    )
+    client.limits = runtime.limits
+    now["value"] += 7.0
+
+    try:
+        result = asyncio.run(runtime.execute(driver, {"name": "late", "amount": 0}))
+    finally:
+        asyncio.run(runtime.aclose())
+
+    assert result["data"]["name"] == "late"
+    assert driver.prepares[0]["remaining"] == pytest.approx(5.0)
+    assert runtime.close_count == 1
+
+
+def test_pipeline_runtime_aclose_clears_loop_and_rejects_late_execute() -> None:
+    client = DeadlineProbeClient()
+    driver = DeadlineProbeDriver()
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="endpoint",
+        max_price_wei=None,
+        timeout_seconds=None,
+        execution_mode="pipeline",
+        operation_timeout_seconds=0.2,
+        application_clients={DeadlineProbeDriver.driver_id: client},
+    )
+    client.limits = runtime.limits
+
+    result = asyncio.run(runtime.execute(driver, {"name": "first"}))
+    runtime_thread = runtime._runtime_loop_thread
+    assert result["data"]["name"] == "first"
+    assert runtime_thread is not None
+    assert runtime_thread.is_alive()
+
+    asyncio.run(runtime.aclose())
+
+    assert runtime.close_count == 1
+    assert runtime._runtime_loop is None
+    assert runtime._runtime_loop_thread is None
+    assert not runtime_thread.is_alive()
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        asyncio.run(runtime.execute(driver, {"name": "late"}))
+    assert exc_info.value.code == "livepeer_runtime_closed"
+    assert runtime._runtime_loop is None
+
+
+def test_create_livepeer_runtime_requires_timeout_seconds_keyword() -> None:
+    signature = inspect.signature(runtime_module.create_livepeer_runtime)
+
+    assert signature.parameters["timeout_seconds"].default is inspect.Parameter.empty
+    with pytest.raises(TypeError):
+        runtime_module.create_livepeer_runtime(
+            provider="endpoint",
+            max_price_wei=None,
+        )
+
+
+def test_pipeline_operation_timeout_error_names_operation_option() -> None:
+    with pytest.raises(FiniteWorkflowError) as exc_info:
+        runtime_module.create_livepeer_runtime(
+            provider="endpoint",
+            max_price_wei=None,
+            timeout_seconds=None,
+            execution_mode="pipeline",
+            operation_timeout_seconds="bad",
+        )
+
+    assert exc_info.value.code == "gateway_timeout_invalid"
+    assert str(exc_info.value) == (
+        "--operation-timeout-seconds must be a positive decimal"
+    )
 
 
 @pytest.mark.parametrize("mode", ["success", "block_failure", "timeout", "cancellation"])

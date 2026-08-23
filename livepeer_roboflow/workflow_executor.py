@@ -24,7 +24,10 @@ from .finite_workflow import (
     _stable_stock_graph_error,
     load_finite_workflow,
 )
-from .inference_environment import configure_workflow_only_inference
+from .inference_environment import (
+    DEFAULT_WORKFLOWS_PLUGIN,
+    configure_workflow_only_inference,
+)
 from . import runtime as runtime_module
 from .runtime import close_runtime_sync
 from .runtime import validate_livepeer_runtime_options
@@ -64,6 +67,23 @@ class _DeferredLivepeerRuntime:
     async def execute_capability(self, *args: Any, **kwargs: Any) -> Any:
         return await self._require_runtime().execute_capability(*args, **kwargs)
 
+    def first_safe_error(self) -> FiniteWorkflowError | None:
+        runtime = self._runtime
+        if runtime is None:
+            return None
+        getter = getattr(runtime, "first_safe_error", None)
+        if not callable(getter):
+            return None
+        error = getter()
+        return error if isinstance(error, FiniteWorkflowError) else None
+
+    def cancel(self) -> None:
+        runtime = self._runtime
+        if runtime is not None:
+            cancel = getattr(runtime, "cancel", None)
+            if callable(cancel):
+                cancel()
+
     async def aclose(self) -> None:
         runtime = self._runtime
         if runtime is not None:
@@ -82,6 +102,29 @@ def load_workflow_json(path: str | Path) -> Mapping[str, Any]:
 
 def workflow_contains_livepeer_block(workflow: Mapping[str, Any]) -> bool:
     return workflow_needs_livepeer_runtime(workflow)
+
+
+def create_cli_livepeer_runtime(
+    *,
+    provider: str | None,
+    max_price_wei: str | int | None,
+    allow_unpriced_gateway_spend: bool,
+    timeout_seconds: str | int | float | None = None,
+    operation_timeout_seconds: str | int | float | None = None,
+    execution_mode: str = "finite",
+    environ: Mapping[str, str] | None = None,
+) -> Any:
+    """Construct the one shared Livepeer runtime for CLI-owned stock hosts."""
+
+    return runtime_module.create_livepeer_runtime(
+        provider=provider,
+        max_price_wei=max_price_wei,
+        allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
+        timeout_seconds=timeout_seconds,
+        operation_timeout_seconds=operation_timeout_seconds,
+        execution_mode=execution_mode,
+        environ=environ,
+    )
 
 
 def run_workflow(
@@ -121,11 +164,12 @@ def run_workflow(
         ) as agent_state:
             engine = factory(workflow, init_parameters, load_livepeer_plugin)
             if uses_livepeer:
-                runtime = runtime_module.create_livepeer_runtime(
+                runtime = create_cli_livepeer_runtime(
                     provider=provider,
                     max_price_wei=max_price_wei,
                     allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
                     timeout_seconds=timeout_seconds,
+                    execution_mode="finite",
                     environ=livepeer_environ,
                 )
                 runtime_ref.bind(runtime)  # type: ignore[union-attr]
@@ -166,7 +210,7 @@ def _stock_engine(
     load_livepeer_plugin: bool,
 ) -> Any:
     configure_workflow_only_inference(
-        plugin="roboflow_livepeer_blocks" if load_livepeer_plugin else None
+        plugin=DEFAULT_WORKFLOWS_PLUGIN if load_livepeer_plugin else None
     )
     from inference.core.workflows.execution_engine.core import ExecutionEngine
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import tempfile
 import json
 import os
@@ -370,7 +371,6 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
         self._analyzer_cls = analyzer_cls
         self._capability_adapter = capability_adapter
         self._runtime = livepeer_runtime
-        self._paid_operations_opened = 0
 
     @classmethod
     def get_init_parameters(cls) -> List[str]:
@@ -586,63 +586,59 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
             raise ValueError(
                 "bounded image understanding accepts exactly one extracted frame"
             )
-        if self._paid_operations_opened:
-            raise RuntimeError(
-                "bounded image understanding refuses more than one operation "
-                "per block lifecycle"
-            )
-        directory = (
-            Path(output_dir) / "vision-frames"
-            if output_dir
-            else Path(tempfile.mkdtemp(prefix="livepeer-vision-frame-"))
-        )
-        directory.mkdir(parents=True, exist_ok=True)
         from livepeer_roboflow.capabilities.image_analysis import IMAGE_ANALYSIS_TASK
         from livepeer_roboflow.runtime import run_async_sync
 
         results = []
-        for index, frame in enumerate(images):
-            image_path = self._write_image(
-                frame,
-                directory,
-                index,
-                bound_for_paid=True,
-            )
-            self._paid_operations_opened += 1
-            result = run_async_sync(
-                self._runtime.execute_capability(
-                    IMAGE_ANALYSIS_TASK,
-                    {
-                        "image_path": str(image_path),
-                        "capability": livepeer_capability or self._capability,
-                        "offering": livepeer_offering or self._offering,
-                        "tasks": analysis_tasks,
-                        "max_total_units": bounded_units,
-                    },
+        with _temporary_frame_directory(output_dir) as directory:
+            for index, frame in enumerate(images):
+                image_path = self._write_image(
+                    frame,
+                    directory,
+                    index,
+                    bound_for_paid=True,
                 )
-            )
-            if not isinstance(result, dict):
-                raise RuntimeError("image analysis runtime returned a non-object result")
-            if result.get("status") != "completed":
-                from livepeer_roboflow.finite_workflow import FiniteWorkflowError
+                result = run_async_sync(
+                    self._runtime.execute_capability(
+                        IMAGE_ANALYSIS_TASK,
+                        {
+                            "image_path": str(image_path),
+                            "capability": livepeer_capability or self._capability,
+                            "offering": livepeer_offering or self._offering,
+                            "tasks": analysis_tasks,
+                            "max_total_units": bounded_units,
+                        },
+                    )
+                )
+                if not isinstance(result, dict):
+                    raise RuntimeError("image analysis runtime returned a non-object result")
+                if result.get("status") != "completed":
+                    from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 
-                data = result.get("data")
-                code = data.get("code") if isinstance(data, dict) else None
-                summary = data.get("error") if isinstance(data, dict) else None
-                raise FiniteWorkflowError(
-                    str(code or "image_analysis_failed"),
-                    str(summary or "image analysis operation failed"),
+                    data = result.get("data")
+                    code = data.get("code") if isinstance(data, dict) else None
+                    summary = data.get("error") if isinstance(data, dict) else None
+                    raise FiniteWorkflowError(
+                        str(code or "image_analysis_failed"),
+                        str(summary or "image analysis operation failed"),
+                    )
+                results.append(
+                    {
+                        "result": result,
+                        "events": result.get("events", []),
+                        "artifacts": [],
+                        "usage": result.get("usage", {}),
+                        "status": result.get("status", "completed"),
+                    }
                 )
-            results.append(
-                {
-                    "result": result,
-                    "events": result.get("events", []),
-                    "artifacts": [],
-                    "usage": result.get("usage", {}),
-                    "status": result.get("status", "completed"),
-                }
-            )
         return results
+
+
+@contextmanager
+def _temporary_frame_directory(output_dir: str) -> Any:
+    del output_dir
+    with tempfile.TemporaryDirectory(prefix="livepeer-vision-frame-") as directory:
+        yield Path(directory)
 
 
 __all__ = [

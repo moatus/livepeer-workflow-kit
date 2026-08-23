@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from typing import Optional
 
+DEFAULT_WORKFLOWS_PLUGIN = "roboflow_livepeer_blocks"
 
 OPTIONAL_MODEL_FLAGS = (
     "USE_INFERENCE_MODELS",
@@ -44,7 +45,7 @@ OPTIONAL_MODEL_FLAGS = (
 
 def configure_workflow_only_inference(
     *,
-    plugin: Optional[str] = "roboflow_livepeer_blocks",
+    plugin: Optional[str] = DEFAULT_WORKFLOWS_PLUGIN,
 ) -> None:
     """Select stock Workflow/plugin execution before importing ``inference``.
 
@@ -54,14 +55,23 @@ def configure_workflow_only_inference(
     """
 
     os.environ.setdefault("WORKFLOWS_PLUGIN_ONLY_CORE", "true")
-    configured_plugins = [
-        item.strip()
-        for item in os.environ.get("WORKFLOWS_PLUGINS", "").split(",")
-        if item.strip()
-    ]
-    if plugin and plugin not in configured_plugins:
-        configured_plugins.append(plugin)
-    os.environ["WORKFLOWS_PLUGINS"] = ",".join(configured_plugins)
+    configured_plugins: list[str] = []
+    for raw_item in os.environ.get("WORKFLOWS_PLUGINS", "").split(","):
+        item = raw_item.strip()
+        if item and item not in configured_plugins:
+            configured_plugins.append(item)
+    if plugin is None:
+        configured_plugins = [
+            item for item in configured_plugins if item != DEFAULT_WORKFLOWS_PLUGIN
+        ]
+    else:
+        requested_plugin = plugin.strip()
+        if requested_plugin and requested_plugin not in configured_plugins:
+            configured_plugins.append(requested_plugin)
+    if configured_plugins:
+        os.environ["WORKFLOWS_PLUGINS"] = ",".join(configured_plugins)
+    else:
+        os.environ.pop("WORKFLOWS_PLUGINS", None)
     # Validation and graph compilation are local product prerequisites, not
     # an occasion for stock Inference to query release metadata.
     os.environ["DISABLE_VERSION_CHECK"] = "True"
@@ -69,4 +79,8 @@ def configure_workflow_only_inference(
         os.environ.setdefault(name, "False")
 
 
-__all__ = ["OPTIONAL_MODEL_FLAGS", "configure_workflow_only_inference"]
+__all__ = [
+    "DEFAULT_WORKFLOWS_PLUGIN",
+    "OPTIONAL_MODEL_FLAGS",
+    "configure_workflow_only_inference",
+]

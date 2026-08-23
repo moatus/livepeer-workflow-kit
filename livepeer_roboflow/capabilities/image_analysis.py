@@ -28,6 +28,8 @@ class ImageAnalysisProtocolError(ValueError):
 @dataclass(frozen=True)
 class PreparedImageAnalysisCall:
     image_path: str
+    image_sha256: str
+    image_bytes: int
     meeting_context_prompt: str
     tasks: tuple[str, ...]
     timeout_seconds: float
@@ -70,6 +72,12 @@ class ImageAnalysisDriver:
             raise ImageAnalysisProtocolError(
                 "image_input_invalid", "image input is not a readable local file"
             )
+        try:
+            image_bytes = path.read_bytes()
+        except OSError as exc:
+            raise ImageAnalysisProtocolError(
+                "image_input_invalid", "image input is not a readable local file"
+            ) from exc
         tasks = _tasks(inputs.get("tasks", IMAGE_ANALYSIS_DEFAULT_TASKS))
         max_total_units = _optional_positive_int(
             inputs.get("max_total_units"),
@@ -88,6 +96,8 @@ class ImageAnalysisDriver:
             )
         return PreparedImageAnalysisCall(
             image_path=str(path),
+            image_sha256=hashlib.sha256(image_bytes).hexdigest(),
+            image_bytes=len(image_bytes),
             meeting_context_prompt=str(inputs.get("meeting_context_prompt") or ""),
             tasks=tasks,
             timeout_seconds=max(0.001, deadline - time.monotonic()),
@@ -159,6 +169,8 @@ class ImageAnalysisDriver:
                 "offering": prepared.offering,
                 "max_total_units": prepared.max_total_units,
                 "timeout_seconds": prepared.timeout_seconds,
+                "image_sha256": prepared.image_sha256,
+                "image_bytes": prepared.image_bytes,
             }
         metadata: dict[str, Any] = {
             "driver_id": self.driver_id,

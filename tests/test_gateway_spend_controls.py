@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import threading
 from types import SimpleNamespace
 import time
 from typing import Any, Mapping
@@ -222,6 +223,84 @@ class BranchSpendSDK:
             timeout,
         )
         return SimpleNamespace()
+
+
+class ThreadedAuthorizerBranchSDK(BranchSpendSDK):
+    async def call_runner(
+        self,
+        *,
+        runner: Any,
+        payload: Mapping[str, Any],
+        method: str = "POST",
+        runner_url: str = "",
+        signer_url: str | None = None,
+        signer_headers: Mapping[str, str] | None = None,
+        max_price: int | None = None,
+        payment_authorizer: Any = None,
+        timeout: float = 5.0,
+    ) -> Any:
+        del runner, method, runner_url, signer_url, signer_headers, timeout
+        self.call_runner_calls.append(
+            {
+                "payload": dict(payload),
+                "max_price": max_price,
+                "payment_authorizer": payment_authorizer,
+            }
+        )
+        self.authorizer_ids.append(id(payment_authorizer))
+        attempt = SimpleNamespace(
+            max_price_wei=self.attempt_price_wei
+            if self.attempt_price_wei is not _DEFAULT_ATTEMPT_PRICE
+            else max_price,
+            max_price=max_price,
+            currency="wei" if max_price is not None else "",
+            unit="seconds",
+            is_initial=True,
+        )
+        if payment_authorizer is not None:
+            authorizer_result: dict[str, Any] = {}
+
+            def authorize_from_plain_thread() -> None:
+                try:
+                    authorizer_result["authorized"] = asyncio.run(
+                        payment_authorizer(attempt)
+                    )
+                except BaseException as exc:  # noqa: BLE001
+                    authorizer_result["error"] = exc
+
+            thread = threading.Thread(target=authorize_from_plain_thread)
+            thread.start()
+            thread.join()
+            error = authorizer_result.get("error")
+            if isinstance(error, BaseException):
+                raise error
+            if authorizer_result.get("authorized") is not True:
+                raise self.PaymentNotAuthorized("refused before signer I/O")
+        self.signer_io_count += 1
+        prompt = str(payload["messages"][0]["content"])
+        return self.LiveRunnerCallResult(
+            {
+                "id": "chatcmpl-threaded-authorizer",
+                "object": "chat.completion",
+                "created": 1,
+                "model": payload["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": f"completion:{prompt}",
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1,
+                    "completion_tokens": 1,
+                    "total_tokens": 2,
+                },
+            }
+        )
 
 
 class StockSDK:
@@ -518,6 +597,111 @@ def test_detection_on_text_workflow_uses_one_authorizer_and_refuses_before_signe
     assert len(set(sdk.authorizer_ids)) == 1
     assert sdk.signer_io_count == 1
     assert len(sdk.call_runner_calls) == 2
+
+
+def test_pipeline_mode_first_over_ceiling_operation_refuses_before_signer_io(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=11)
+    _install_gateway_fixture(monkeypatch, sdk)
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="gateway_sdk",
+        max_price_wei=10,
+        timeout_seconds=None,
+        execution_mode="pipeline",
+        operation_timeout_seconds=30,
+    )
+
+    try:
+        with pytest.raises(FiniteWorkflowError) as exc_info:
+            asyncio.run(
+                runtime.execute(
+                    runtime_module.OpenAITextCompletionDriver(),
+                    {
+                        "prompt": "hello",
+                        "max_tokens": 1,
+                        "temperature": 0.0,
+                    },
+                )
+            )
+    finally:
+        asyncio.run(runtime.aclose())
+
+    assert exc_info.value.code == "native_budget_exceeded"
+    assert sdk.signer_io_count == 0
+    assert len(sdk.call_runner_calls) == 1
+    assert sdk.call_runner_calls[0]["max_price"] == 10
+    assert runtime.limits.authorized_wei == 0
+    assert runtime.close_count == 1
+
+
+def test_pipeline_mode_omitted_gateway_ceiling_remains_unlimited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = BranchSpendSDK(attempt_price_wei=11)
+    _install_gateway_fixture(monkeypatch, sdk)
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="gateway_sdk",
+        max_price_wei=None,
+        timeout_seconds=None,
+        execution_mode="pipeline",
+        operation_timeout_seconds=30,
+    )
+
+    try:
+        result = asyncio.run(
+            runtime.execute(
+                runtime_module.OpenAITextCompletionDriver(),
+                {
+                    "prompt": "hello",
+                    "max_tokens": 1,
+                    "temperature": 0.0,
+                },
+            )
+        )
+    finally:
+        asyncio.run(runtime.aclose())
+
+    assert result["status"] == "completed"
+    assert sdk.signer_io_count == 1
+    assert sdk.call_runner_calls[0]["max_price"] is None
+    assert runtime.limits.authorized_wei == 11
+    assert result["provider_metadata"]["cost"]["native"]["authorized_wei"] == "11"
+    assert runtime.close_count == 1
+
+
+def test_pipeline_mode_threaded_authorizer_reports_shared_spend_delta(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = ThreadedAuthorizerBranchSDK(attempt_price_wei=4)
+    _install_gateway_fixture(monkeypatch, sdk)
+    runtime = runtime_module.create_livepeer_runtime(
+        provider="gateway_sdk",
+        max_price_wei=10,
+        timeout_seconds=None,
+        execution_mode="pipeline",
+        operation_timeout_seconds=30,
+    )
+
+    try:
+        result = asyncio.run(
+            runtime.execute(
+                runtime_module.OpenAITextCompletionDriver(),
+                {
+                    "prompt": "hello",
+                    "max_tokens": 1,
+                    "temperature": 0.0,
+                },
+            )
+        )
+    finally:
+        asyncio.run(runtime.aclose())
+
+    assert result["status"] == "completed"
+    assert sdk.signer_io_count == 1
+    assert runtime.limits.authorized_wei == 4
+    assert result["provider_metadata"]["cost"]["native"]["authorized_wei"] == "4"
+    assert runtime.close_count == 1
 
 
 def test_gateway_text_runtime_routes_by_app_but_sends_served_model(

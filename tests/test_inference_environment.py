@@ -49,6 +49,29 @@ def test_explicit_operator_model_flags_are_not_overridden(monkeypatch) -> None:
     assert os.environ["DISABLE_VERSION_CHECK"] == "True"
 
 
+def test_plugin_none_removes_default_livepeer_plugin_and_preserves_customs(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv(
+        "WORKFLOWS_PLUGINS",
+        " custom_plugin,roboflow_livepeer_blocks,,custom_plugin,custom.nested ",
+    )
+
+    configure_workflow_only_inference(plugin=None)
+
+    assert os.environ["WORKFLOWS_PLUGINS"] == "custom_plugin,custom.nested"
+
+
+def test_empty_plugin_configuration_does_not_leave_blank_environment_value(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("WORKFLOWS_PLUGINS", "roboflow_livepeer_blocks,,")
+
+    configure_workflow_only_inference(plugin=None)
+
+    assert "WORKFLOWS_PLUGINS" not in os.environ
+
+
 def test_module_and_generated_console_bootstrap_before_cli_import(tmp_path) -> None:
     guard = tmp_path / "guard"
     guard.mkdir()

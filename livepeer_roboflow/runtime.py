@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import hashlib
 import inspect
+import math
 import os
 import re
 import tempfile
@@ -123,8 +125,14 @@ class RunLimits:
     def __post_init__(self) -> None:
         _RUN_LIMIT_LOCKS[self] = threading.Lock()
 
+    def current_deadline(self) -> float:
+        deadline = _ACTIVE_OPERATION_DEADLINES.get().get(id(self))
+        if deadline is not None:
+            return deadline
+        return self.deadline
+
     def remaining_seconds(self) -> float:
-        return max(0.0, self.deadline - time.monotonic())
+        return max(0.0, self.current_deadline() - time.monotonic())
 
     def raise_if_inactive(self) -> None:
         if self.cancellation.cancelled:
@@ -150,6 +158,9 @@ class RunLimits:
                     "the next gateway authorization exceeds --max-price-wei",
                 )
             self.authorized_wei = next_total
+            operation_spend = _ACTIVE_OPERATION_SPEND.get().get(id(self))
+            if operation_spend is not None:
+                operation_spend.authorized_wei += amount_wei
             return self.authorized_wei
 
     def authorize_unpriced(self) -> int:
@@ -163,11 +174,32 @@ class RunLimits:
             )
         with _RUN_LIMIT_LOCKS[self]:
             self.unpriced_authorization_count += 1
+            operation_spend = _ACTIVE_OPERATION_SPEND.get().get(id(self))
+            if operation_spend is not None:
+                operation_spend.unpriced_authorization_count += 1
             return self.unpriced_authorization_count
+
+    def authorization_snapshot(self) -> tuple[int, int]:
+        with _RUN_LIMIT_LOCKS[self]:
+            return self.authorized_wei, self.unpriced_authorization_count
 
 
 _RUN_LIMIT_LOCKS: weakref.WeakKeyDictionary[RunLimits, threading.Lock] = (
     weakref.WeakKeyDictionary()
+)
+_ACTIVE_OPERATION_DEADLINES: contextvars.ContextVar[Mapping[int, float]] = (
+    contextvars.ContextVar("livepeer_operation_deadlines", default={})
+)
+
+
+class _OperationSpend:
+    def __init__(self) -> None:
+        self.authorized_wei = 0
+        self.unpriced_authorization_count = 0
+
+
+_ACTIVE_OPERATION_SPEND: contextvars.ContextVar[Mapping[int, _OperationSpend]] = (
+    contextvars.ContextVar("livepeer_operation_spend", default={})
 )
 
 
@@ -817,6 +849,8 @@ class EndpointImageAnalysisApplicationClient:
             image_path=image_path,
             meeting_context_prompt=meeting_context_prompt,
             tasks=tasks,
+            timeout_seconds=timeout_seconds,
+            max_total_units=max_total_units,
         )
         if not isinstance(result, Mapping):
             raise FiniteWorkflowError(
@@ -1763,7 +1797,7 @@ class GatewaySDKAdapterFacade:
                 else None
             ),
             "payment_authorizer": self._payment_authorizer,
-            "deadline": self._limits.deadline,
+            "deadline": self._limits.current_deadline(),
             "allow_uncontrolled_sdk_spend": (
                 self._limits.max_price_wei is None
                 and self._limits.allow_unpriced_gateway_spend
@@ -1844,6 +1878,8 @@ class LivepeerRuntime:
         *,
         provider: Literal["endpoint", "gateway_sdk"],
         limits: RunLimits,
+        execution_mode: Literal["finite", "pipeline"] = "finite",
+        operation_timeout_seconds: float | None = None,
         text_client: TextCompletionApplicationClient | None = None,
         audio_transcription_client: AudioTranscriptionApplicationClient | None = None,
         image_analysis_client: ImageAnalysisApplicationClient | None = None,
@@ -1853,6 +1889,21 @@ class LivepeerRuntime:
     ) -> None:
         self.provider = provider
         self.limits = limits
+        self.execution_mode = _execution_mode(execution_mode)
+        if self.execution_mode == "pipeline":
+            if (
+                not isinstance(operation_timeout_seconds, (int, float))
+                or isinstance(operation_timeout_seconds, bool)
+                or not math.isfinite(float(operation_timeout_seconds))
+                or operation_timeout_seconds <= 0
+            ):
+                raise FiniteWorkflowError(
+                    "gateway_timeout_invalid",
+                    "pipeline operation timeout must be a positive decimal",
+                )
+            self.operation_timeout_seconds = float(operation_timeout_seconds)
+        else:
+            self.operation_timeout_seconds = None
         self._environ = merge_workflows_plugins_environ(environ)
         self._capability_bundles = capability_bundle_index(
             extra_bundles,
@@ -1925,6 +1976,11 @@ class LivepeerRuntime:
                         adapter_facade.application_client(binding),
                     )
         self._close_lock = threading.Lock()
+        self._loop_lock = threading.Lock()
+        self._failure_lock = threading.Lock()
+        self._first_safe_error: FiniteWorkflowError | None = None
+        self._runtime_loop: asyncio.AbstractEventLoop | None = None
+        self._runtime_loop_thread: threading.Thread | None = None
         self.close_count = 0
 
     async def execute_capability(
@@ -1934,6 +1990,22 @@ class LivepeerRuntime:
     ) -> Mapping[str, Any]:
         """Resolve and execute the installed driver for a semantic capability."""
 
+        try:
+            self._raise_if_closed()
+            if self._should_use_runtime_loop():
+                return await self._run_on_runtime_loop(
+                    self._execute_capability_inline(capability_id, inputs)
+                )
+            return await self._execute_capability_inline(capability_id, inputs)
+        except FiniteWorkflowError as exc:
+            self._record_safe_error(exc)
+            raise
+
+    async def _execute_capability_inline(
+        self,
+        capability_id: str,
+        inputs: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
         capability = str(capability_id or "").strip()
         bundle = self._capability_bundles.get(capability)
         if bundle is None:
@@ -1950,10 +2022,64 @@ class LivepeerRuntime:
         driver: CapabilityDriver,
         inputs: Mapping[str, Any],
     ) -> Mapping[str, Any]:
+        try:
+            self._raise_if_closed()
+            if self._should_use_runtime_loop():
+                return await self._run_on_runtime_loop(
+                    self._execute_inline(driver, inputs)
+                )
+            return await self._execute_inline(driver, inputs)
+        except FiniteWorkflowError as exc:
+            self._record_safe_error(exc)
+            raise
+
+    def first_safe_error(self) -> FiniteWorkflowError | None:
+        """Return the first stable product error raised by this runtime."""
+
+        with self._failure_lock:
+            return self._first_safe_error
+
+    def _record_safe_error(self, error: FiniteWorkflowError) -> None:
+        with self._failure_lock:
+            if self._first_safe_error is None:
+                self._first_safe_error = error
+
+    async def _execute_inline(
+        self,
+        driver: CapabilityDriver,
+        inputs: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        operation_deadline = self._operation_deadline()
+        operation_spend = _OperationSpend()
+        active_deadlines = dict(_ACTIVE_OPERATION_DEADLINES.get())
+        active_deadlines[id(self.limits)] = operation_deadline
+        active_spend = dict(_ACTIVE_OPERATION_SPEND.get())
+        active_spend[id(self.limits)] = operation_spend
+        deadline_token = _ACTIVE_OPERATION_DEADLINES.set(active_deadlines)
+        spend_token = _ACTIVE_OPERATION_SPEND.set(active_spend)
+        try:
+            return await self._execute_with_deadline(
+                driver,
+                inputs,
+                operation_deadline=operation_deadline,
+                operation_spend=operation_spend,
+            )
+        finally:
+            _ACTIVE_OPERATION_SPEND.reset(spend_token)
+            _ACTIVE_OPERATION_DEADLINES.reset(deadline_token)
+
+    async def _execute_with_deadline(
+        self,
+        driver: CapabilityDriver,
+        inputs: Mapping[str, Any],
+        *,
+        operation_deadline: float,
+        operation_spend: _OperationSpend,
+    ) -> Mapping[str, Any]:
         self.limits.raise_if_inactive()
         try:
             prepared = await _wait_for_deadline(
-                driver.prepare(inputs, deadline=self.limits.deadline),
+                driver.prepare(inputs, deadline=operation_deadline),
                 self.limits,
             )
         except Exception as exc:
@@ -1964,8 +2090,7 @@ class LivepeerRuntime:
             raise FiniteWorkflowError(
                 "driver_unsupported", f"driver {driver.driver_id!r} is not bound"
             )
-        authorized_before = self.limits.authorized_wei
-        unpriced_before = self.limits.unpriced_authorization_count
+        authorized_before, unpriced_before = self.limits.authorization_snapshot()
         memo_key = paid_call_key(
             provider=self.provider,
             driver_id=driver.driver_id,
@@ -1987,18 +2112,55 @@ class LivepeerRuntime:
             normalized = driver.normalize(raw)
         except Exception as exc:
             raise _driver_error(exc) from exc
+        authorized_after, unpriced_after = self.limits.authorization_snapshot()
+        authorized_delta = operation_spend.authorized_wei
+        unpriced_delta = operation_spend.unpriced_authorization_count
+        if authorized_delta == 0 and unpriced_delta == 0:
+            authorized_delta = max(0, authorized_after - authorized_before)
+            unpriced_delta = max(0, unpriced_after - unpriced_before)
         result = _compose_capability_result(
             normalized,
             provider=self.provider,
-            authorized_before=authorized_before,
-            authorized_after=self.limits.authorized_wei,
-            unpriced_before=unpriced_before,
-            unpriced_after=self.limits.unpriced_authorization_count,
+            authorized_before=0,
+            authorized_after=authorized_delta,
+            unpriced_before=0,
+            unpriced_after=unpriced_delta,
         )
         paid_call_memo_put(memo_key, result)
         return result
 
+    def _operation_deadline(self) -> float:
+        if self.execution_mode == "pipeline":
+            return time.monotonic() + float(self.operation_timeout_seconds)
+        return self.limits.deadline
+
+    def cancel(self) -> None:
+        self.limits.cancellation.cancel()
+
     async def aclose(self) -> None:
+        runtime_loop = self._runtime_loop
+        runtime_thread = self._runtime_loop_thread
+        if (
+            runtime_loop is not None
+            and runtime_loop.is_running()
+            and threading.current_thread() is not runtime_thread
+        ):
+            future = asyncio.run_coroutine_threadsafe(
+                self._aclose_inline(),
+                runtime_loop,
+            )
+            await asyncio.wrap_future(future)
+            runtime_loop.call_soon_threadsafe(runtime_loop.stop)
+            if runtime_thread is not None:
+                runtime_thread.join(timeout=1.0)
+            with self._loop_lock:
+                if self._runtime_loop is runtime_loop:
+                    self._runtime_loop = None
+                    self._runtime_loop_thread = None
+            return
+        await self._aclose_inline()
+
+    async def _aclose_inline(self) -> None:
         with self._close_lock:
             if self.close_count:
                 return
@@ -2013,6 +2175,63 @@ class LivepeerRuntime:
                 result = closer()
                 if inspect.isawaitable(result):
                     await result
+
+    def _should_use_runtime_loop(self) -> bool:
+        return (
+            self.execution_mode == "pipeline"
+            and threading.current_thread() is not self._runtime_loop_thread
+        )
+
+    async def _run_on_runtime_loop(self, awaitable: Any) -> Any:
+        loop = self._ensure_runtime_loop()
+        future = asyncio.run_coroutine_threadsafe(awaitable, loop)
+        return await asyncio.wrap_future(future)
+
+    def _ensure_runtime_loop(self) -> asyncio.AbstractEventLoop:
+        with self._loop_lock:
+            self._raise_if_closed()
+            if self._runtime_loop is not None and self._runtime_loop.is_running():
+                return self._runtime_loop
+            ready = threading.Event()
+            holder: dict[str, asyncio.AbstractEventLoop] = {}
+
+            def runner() -> None:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                holder["loop"] = loop
+                ready.set()
+                try:
+                    loop.run_forever()
+                finally:
+                    pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+                    for task in pending:
+                        task.cancel()
+                    if pending:
+                        loop.run_until_complete(
+                            asyncio.gather(*pending, return_exceptions=True)
+                        )
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                    loop.close()
+
+            thread = threading.Thread(
+                target=runner,
+                name="livepeer-runtime-pipeline-loop",
+                daemon=True,
+            )
+            thread.start()
+            ready.wait()
+            self._runtime_loop = holder["loop"]
+            self._runtime_loop_thread = thread
+            return self._runtime_loop
+
+    def _raise_if_closed(self) -> None:
+        with self._close_lock:
+            closed = bool(self.close_count)
+        if closed:
+            raise FiniteWorkflowError(
+                "livepeer_runtime_closed",
+                "Livepeer runtime is already closed",
+            )
 
 
 def _default_text_client(
@@ -2161,19 +2380,40 @@ def create_livepeer_runtime(
     *,
     provider: str | None,
     max_price_wei: str | int | None,
+    timeout_seconds: str | int | float | None,
     allow_unpriced_gateway_spend: bool = False,
-    timeout_seconds: str | int | None,
+    operation_timeout_seconds: str | int | float | None = None,
+    execution_mode: str = "finite",
     application_clients: Mapping[str, Any] | None = None,
     environ: Mapping[str, str] | None = None,
     extra_bundles: Sequence[CapabilityBundle] = (),
 ) -> LivepeerRuntime:
     runtime_environ = merge_workflows_plugins_environ(environ)
+    mode = _execution_mode(execution_mode)
     selected, native_budget = validate_livepeer_runtime_options(
         provider=provider,
         max_price_wei=max_price_wei,
         allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
     )
-    deadline = time.monotonic() + _parse_timeout_seconds(timeout_seconds)
+    timeout_source = (
+        operation_timeout_seconds
+        if mode == "pipeline" and operation_timeout_seconds is not None
+        else timeout_seconds
+    )
+    timeout_option_name = (
+        "--operation-timeout-seconds"
+        if mode == "pipeline" and operation_timeout_seconds is not None
+        else "--timeout-seconds"
+    )
+    parsed_timeout_seconds = _parse_timeout_seconds_for_option(
+        timeout_source,
+        option_name=timeout_option_name,
+    )
+    deadline = (
+        float("inf")
+        if mode == "pipeline"
+        else time.monotonic() + parsed_timeout_seconds
+    )
     limits = RunLimits(
         deadline=deadline,
         cancellation=CancellationState(),
@@ -2200,10 +2440,16 @@ def create_livepeer_runtime(
     return LivepeerRuntime(
         provider=selected,  # type: ignore[arg-type]
         limits=limits,
+        execution_mode=mode,
+        operation_timeout_seconds=(
+            parsed_timeout_seconds if mode == "pipeline" else None
+        ),
         application_clients=bound_application_clients,
         environ=runtime_environ,
         extra_bundles=extra_bundles,
     )
+
+
 def execute_livepeer_capability(
     driver: CapabilityDriver,
     inputs: Mapping[str, Any],
@@ -2252,6 +2498,16 @@ def validate_livepeer_runtime_options(
     return selected, native_budget
 
 
+def _execution_mode(value: str) -> Literal["finite", "pipeline"]:
+    mode = str(value or "").strip()
+    if mode not in {"finite", "pipeline"}:
+        raise FiniteWorkflowError(
+            "runtime_execution_mode_invalid",
+            "Livepeer runtime execution mode must be finite or pipeline",
+        )
+    return mode  # type: ignore[return-value]
+
+
 def run_async_sync(awaitable: Any) -> Any:
     try:
         asyncio.get_running_loop()
@@ -2282,15 +2538,41 @@ def close_runtime_sync(runtime: Any) -> None:
 
 
 async def _wait_for_deadline(awaitable: Any, limits: RunLimits) -> Any:
+    task = asyncio.ensure_future(awaitable)
     try:
-        return await asyncio.wait_for(
-            awaitable,
-            timeout=max(0.001, limits.remaining_seconds()),
-        )
-    except TimeoutError as exc:
-        raise FiniteWorkflowError(
-            "livepeer_runtime_timeout", "Livepeer runtime deadline expired"
-        ) from exc
+        while True:
+            if limits.cancellation.cancelled:
+                task.cancel()
+                await _swallow_cancelled_task(task)
+                raise FiniteWorkflowError(
+                    "livepeer_runtime_cancelled",
+                    "Livepeer runtime execution was cancelled",
+                )
+            remaining = limits.remaining_seconds()
+            if remaining <= 0:
+                task.cancel()
+                await _swallow_cancelled_task(task)
+                raise FiniteWorkflowError(
+                    "livepeer_runtime_timeout",
+                    "Livepeer runtime deadline expired",
+                )
+            timeout = min(0.05, remaining) if math.isfinite(remaining) else 0.05
+            done, _pending = await asyncio.wait({task}, timeout=timeout)
+            if task in done:
+                return await task
+    except asyncio.CancelledError:
+        task.cancel()
+        await _swallow_cancelled_task(task)
+        raise
+
+
+async def _swallow_cancelled_task(task: asyncio.Future[Any]) -> None:
+    try:
+        await task
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        return
 
 
 def _driver_error(error: Exception) -> Exception:
@@ -2402,19 +2684,28 @@ def _parse_positive_wei(value: str | int | None) -> int:
     return parsed
 
 
-def _parse_timeout_seconds(value: str | int | None) -> float:
+def _parse_timeout_seconds(value: str | int | float | None) -> float:
+    return _parse_timeout_seconds_for_option(value, option_name="--timeout-seconds")
+
+
+def _parse_timeout_seconds_for_option(
+    value: str | int | float | None,
+    *,
+    option_name: str,
+) -> float:
     if value is None:
         return 5.0
     try:
         parsed = Decimal(str(value))
     except (InvalidOperation, ValueError) as exc:
         raise FiniteWorkflowError(
-            "gateway_timeout_invalid", "--timeout-seconds must be a positive decimal"
+            "gateway_timeout_invalid",
+            f"{option_name} must be a positive decimal",
         ) from exc
     if not parsed.is_finite() or parsed <= 0 or parsed > Decimal("3600"):
         raise FiniteWorkflowError(
             "gateway_timeout_invalid",
-            "--timeout-seconds must be a decimal in (0, 3600]",
+            f"{option_name} must be a decimal in (0, 3600]",
         )
     return float(parsed)
 

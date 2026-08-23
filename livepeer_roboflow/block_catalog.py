@@ -349,6 +349,7 @@ def _block_catalog_entry(block: Any) -> dict[str, Any]:
         "output_schema": _output_schema(block.outputs_manifest),
     }
     if livepeer_block:
+        entry["pipeline_compatibility"] = _pipeline_compatibility(schema, block)
         local_execution = schema.get("local_execution")
         if isinstance(local_execution, Mapping) and not requests_runtime:
             entry["local_execution"] = deepcopy(dict(local_execution))
@@ -377,6 +378,10 @@ def _block_summary(entry: Mapping[str, Any]) -> dict[str, Any]:
             summary["livepeer"] = deepcopy(dict(entry.get("livepeer", {})))
         if isinstance(entry.get("local_execution"), Mapping):
             summary["local_execution"] = deepcopy(dict(entry.get("local_execution", {})))
+        if isinstance(entry.get("pipeline_compatibility"), Mapping):
+            summary["pipeline_compatibility"] = deepcopy(
+                dict(entry.get("pipeline_compatibility", {}))
+            )
     return summary
 
 
@@ -510,6 +515,143 @@ def _input_defaults(schema: Mapping[str, Any]) -> dict[str, Any]:
         if "default" in property_schema:
             defaults[str(name)] = deepcopy(property_schema["default"])
     return defaults
+
+
+def _pipeline_compatibility(
+    schema: Mapping[str, Any],
+    block: Any | None = None,
+) -> dict[str, Any]:
+    properties = {
+        str(name): value
+        for name, value in dict(schema.get("properties") or {}).items()
+        if name not in {"type", "name"}
+    }
+    property_names = set(properties)
+    per_frame_image_fields = _per_frame_image_fields(properties, block)
+    if per_frame_image_fields:
+        return {
+            "stock_inference_pipeline": True,
+            "required_input": "per_frame_image",
+            "meaningful_per_frame": True,
+            "stock_supplied_inputs": ["WorkflowImage"],
+            "per_frame_image_fields": per_frame_image_fields,
+            "notes": (
+                "Consumes the stock InferencePipeline WorkflowImage input once per "
+                f"video frame through {_field_list(per_frame_image_fields)}."
+            ),
+        }
+    bounded_fields = sorted(
+        name for name in property_names if _is_bounded_media_field(name)
+    )
+    if bounded_fields:
+        if any(name.startswith("audio_") for name in bounded_fields):
+            notes = (
+                "Requires bounded audio input via "
+                f"{_field_list(bounded_fields)}. Stock InferencePipeline does not "
+                "supply a live audio track."
+            )
+        else:
+            notes = (
+                "Requires bounded media input via "
+                f"{_field_list(bounded_fields)}; stock InferencePipeline does not "
+                "convert video frames for this block."
+            )
+        return {
+            "stock_inference_pipeline": True,
+            "required_input": "bounded_media_path",
+            "meaningful_per_frame": False,
+            "stock_supplied_inputs": [],
+            "bounded_media_fields": bounded_fields,
+            "notes": notes,
+        }
+    return {
+        "stock_inference_pipeline": True,
+        "required_input": "constant_workflow_parameter",
+        "meaningful_per_frame": False,
+        "stock_supplied_inputs": [],
+        "notes": (
+            "Provide required values as WorkflowParameter inputs or upstream block "
+            "outputs; stock gates or rate limiters should guard expensive calls."
+        ),
+    }
+
+
+def _per_frame_image_fields(
+    properties: Mapping[str, Any],
+    block: Any | None,
+) -> list[str]:
+    image_kind_fields = sorted(
+        name for name, schema in properties.items() if _declares_workflow_image(schema)
+    )
+    batch_fields = _batch_accepting_fields(block)
+    if batch_fields:
+        batched_image_fields = [
+            name for name in image_kind_fields if name in batch_fields
+        ]
+        if batched_image_fields:
+            return batched_image_fields
+    if image_kind_fields:
+        return image_kind_fields
+    if "image" in properties:
+        return ["image"]
+    return []
+
+
+def _batch_accepting_fields(block: Any | None) -> frozenset[str]:
+    if block is None:
+        return frozenset()
+    block_class = getattr(block, "block_class", None)
+    manifest_getter = getattr(block_class, "get_manifest", None)
+    if not callable(manifest_getter):
+        return frozenset()
+    try:
+        manifest = manifest_getter()
+    except Exception:
+        return frozenset()
+    getter = getattr(manifest, "get_parameters_accepting_batches", None)
+    if not callable(getter):
+        return frozenset()
+    try:
+        fields = getter()
+    except Exception:
+        return frozenset()
+    if not isinstance(fields, Sequence) or isinstance(fields, (str, bytes)):
+        return frozenset()
+    return frozenset(str(field) for field in fields)
+
+
+def _declares_workflow_image(schema: Any) -> bool:
+    if isinstance(schema, Mapping):
+        kind = schema.get("kind")
+        if isinstance(kind, Sequence) and not isinstance(kind, (str, bytes)):
+            for item in kind:
+                if not isinstance(item, Mapping):
+                    continue
+                if str(item.get("name") or "").casefold() == "image":
+                    return True
+                if str(item.get("internal_data_type") or "") == "WorkflowImageData":
+                    return True
+        return any(_declares_workflow_image(value) for value in schema.values())
+    if isinstance(schema, Sequence) and not isinstance(schema, (str, bytes)):
+        return any(_declares_workflow_image(item) for item in schema)
+    return False
+
+
+def _is_bounded_media_field(name: str) -> bool:
+    return name.endswith(("_path", "_url", "_base64")) and name.startswith(
+        ("audio_", "image_", "media_", "video_")
+    )
+
+
+def _field_list(fields: Sequence[str]) -> str:
+    values = [str(field) for field in fields]
+    if not values:
+        return ""
+    if len(values) == 1:
+        return values[0]
+    if len(values) == 2:
+        return f"{values[0]} or {values[1]}"
+    return f"{', '.join(values[:-1])}, or {values[-1]}"
 
 
 def _output_schema(outputs_manifest: Iterable[Any]) -> dict[str, Any]:
