@@ -157,6 +157,8 @@ copies of infrastructure currently duplicated per file:
   method surface must track the real interface it doubles; when a driver or
   transport interface changes, the fake changes in the same commit.
 - `loopback.py` — the aiohttp loopback server harness and the egress guard.
+- `paths.py` — repository-root/path helpers used by moved tests that need
+  fixture or project files outside their tier directory.
 - `workflows.py` — builders for minimal native, mixed, and invalid workflow
   JSON documents.
 
