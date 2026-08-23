@@ -9,6 +9,10 @@ references/*
 /artifacts/
 
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
 __pycache__/
 *.py[cod]
 

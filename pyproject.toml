@@ -22,6 +22,11 @@ dependencies = [
   "livepeer-gateway>=1.0,<2",
 ]
 
+[project.optional-dependencies]
+test = [
+  "pytest-cov>=5,<8",
+]
+
 [project.scripts]
 livepeer-roboflow = "livepeer_roboflow.entrypoint:main"
 
@@ -100,4 +105,14 @@ markers = [
   "unit: hermetic module-mapped tests (no sockets, no subprocess network)",
   "contract: executable invariants pinned to a governing document",
   "integration: loopback multi-component tests",
+]
+
+[tool.coverage.run]
+source = [
+  "livepeer_roboflow",
+  "roboflow_livepeer_blocks",
+]
+omit = [
+  "references/*",
+  "*/references/*",
 ]

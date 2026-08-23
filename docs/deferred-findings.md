@@ -10,6 +10,14 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
 
 ## Open
 
+- [SPEC 006 phase 6 fixer, 2026-08-23] Product-surface cleanup —
+  `roboflow_livepeer_blocks/framework.py` is currently unreferenced outside
+  mapped unit tests, and `roboflow_livepeer_blocks/streaming.py` mixes the
+  reachable VDO audio segment source used by current block/session code with
+  an apparently unreferenced standalone `LivepeerStreamingSessionRunner`
+  surface. Phase 6's mapped tests pin present behavior for suite-structure
+  accounting only; do not treat them as a permanent product contract. Reassess
+  removal or consolidation during scheduled product-surface cleanup.
 - [SPEC 006 phase 3 review, 2026-08-23] Test infrastructure follow-up —
   `tests.support.fakes.FakeGatewaySDK` covers only the no-ceiling
   promotion-driver `runner_selector`/`call_runner` surface currently shared by
