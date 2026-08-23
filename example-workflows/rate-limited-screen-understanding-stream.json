@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowImage",
+      "name": "image"
+    },
+    {
+      "type": "WorkflowVideoMetadata",
+      "name": "video_metadata"
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_core/property_definition@v1",
+      "name": "frame_number",
+      "data": "$inputs.image",
+      "operations": [
+        {
+          "type": "ExtractFrameMetadata",
+          "property_name": "frame_number"
+        }
+      ]
+    },
+    {
+      "type": "roboflow_core/rate_limiter@v1",
+      "name": "limit_screen_calls",
+      "depends_on": "$steps.frame_number.output",
+      "next_steps": [
+        "$steps.screen_understanding"
+      ],
+      "cooldown_seconds": 1.0,
+      "video_reference_image": "$inputs.image"
+    },
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1",
+      "name": "screen_understanding",
+      "image": "$inputs.image",
+      "analysis_mode": "image_understanding",
+      "max_total_units": 1
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "frame_number",
+      "selector": "$steps.frame_number.output"
+    },
+    {
+      "type": "JsonField",
+      "name": "status",
+      "selector": "$steps.screen_understanding.status"
+    },
+    {
+      "type": "JsonField",
+      "name": "result",
+      "selector": "$steps.screen_understanding.result"
+    },
+    {
+      "type": "JsonField",
+      "name": "usage",
+      "selector": "$steps.screen_understanding.usage"
+    }
+  ]
+}

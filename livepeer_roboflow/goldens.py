@@ -1,9 +1,8 @@
 """Golden workflow catalog and deterministic materialization.
 
-The catalog contains ordinary, source-agnostic Roboflow workflow JSON.  Media
-source resolution and audio transcription recipes are metadata consumed by
-the session runtime and CLI; they are never expanded into source or audio
-capture blocks inside portable workflow graphs.
+The catalog contains ordinary, source-agnostic Roboflow workflow JSON. Source
+normalization is an optional CLI preflight step and is never expanded into
+source or audio capture blocks inside portable workflow graphs.
 """
 
 from __future__ import annotations
@@ -16,8 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, Union
 
-from roboflow_livepeer_blocks.authoring import validate_workflow_dict
-
+from .finite_workflow import validate_public_workflow
 from .resources import asset_path
 
 PathLike = Union[str, Path]
@@ -59,7 +57,6 @@ class GoldenWorkflowSpec:
     production_path: Optional[str]
     audiences: tuple[str, ...]
     tags: tuple[str, ...]
-    runtime_recipe: Mapping[str, Any]
     step_source_map: Mapping[str, Mapping[str, str]]
 
     def to_dict(self) -> dict[str, Any]:
@@ -74,7 +71,6 @@ class GoldenWorkflowSpec:
             "sha256": self.sha256,
             "audiences": list(self.audiences),
             "tags": list(self.tags),
-            "runtime_recipe": deepcopy(dict(self.runtime_recipe)),
             "source_map": {"steps": deepcopy(dict(self.step_source_map))},
         }
         if self.canonical_source is not None:
@@ -142,11 +138,9 @@ def validate_portable_workflow(workflow: Mapping[str, Any]) -> None:
     """Validate the stock-Roboflow graph and reject runtime-owned media work.
 
     Portable graphs consume ``WorkflowImage``/``WorkflowVideoMetadata`` plus
-    ordinary parameters.  Source adapters and audio/transcription stay in the
-    supervised runtime or direct CLI helpers.
+    ordinary parameters. Source adapters are optional preflight utilities, and
+    bounded audio/transcription remains outside stock ``InferencePipeline``.
     """
-
-    validate_workflow_dict(workflow)
 
     forbidden_inputs: list[str] = []
     for workflow_input in workflow.get("inputs", []):
@@ -175,6 +169,8 @@ def validate_portable_workflow(workflow: Mapping[str, Any]) -> None:
             "portable workflow must not contain media-source/audio capture or "
             "transcription graph surfaces; " + "; ".join(detail)
         )
+
+    validate_public_workflow(workflow, require_stock_parser=True)
 
 
 def _load_workflow(spec: GoldenWorkflowSpec) -> tuple[dict[str, Any], bytes]:
@@ -233,7 +229,6 @@ def _parse_spec(raw: Mapping[str, Any]) -> GoldenWorkflowSpec:
 
     audiences = raw.get("audiences", [])
     tags = raw.get("tags", [])
-    runtime_recipe = raw.get("runtime_recipe", {})
     source_map = raw.get("source_map", {})
     step_source_map = source_map.get("steps") if isinstance(source_map, Mapping) else None
     if not isinstance(audiences, list) or not all(
@@ -246,9 +241,9 @@ def _parse_spec(raw: Mapping[str, Any]) -> GoldenWorkflowSpec:
         raise GoldenWorkflowError(
             f"golden pattern {pattern_id!r} tags must be a list of strings"
         )
-    if not isinstance(runtime_recipe, Mapping):
+    if "runtime_recipe" in raw:
         raise GoldenWorkflowError(
-            f"golden pattern {pattern_id!r} runtime_recipe must be an object"
+            f"golden pattern {pattern_id!r} must not declare runtime_recipe"
         )
     if not isinstance(step_source_map, Mapping):
         raise GoldenWorkflowError(
@@ -278,34 +273,32 @@ def _parse_spec(raw: Mapping[str, Any]) -> GoldenWorkflowSpec:
         ),
         audiences=tuple(audiences),
         tags=tuple(tags),
-        runtime_recipe=deepcopy(dict(runtime_recipe)),
         step_source_map=deepcopy(dict(step_source_map)),
     )
 
+    return spec
+
+
+def _validate_spec_workflow(spec: GoldenWorkflowSpec) -> GoldenWorkflowSpec:
     workflow, workflow_bytes = _load_workflow(spec)
     steps_by_name = {str(step["name"]): step for step in workflow["steps"]}
     if set(spec.step_source_map) != set(steps_by_name):
         raise GoldenWorkflowError(
-            f"golden pattern {pattern_id!r} source map must cover every workflow step; "
+            f"golden pattern {spec.pattern_id!r} source map must cover every workflow step; "
             f"expected {sorted(steps_by_name)}, got {sorted(spec.step_source_map)}"
         )
     for name, entry in spec.step_source_map.items():
         if not isinstance(entry, Mapping) or not entry.get("role") or not entry.get("source"):
             raise GoldenWorkflowError(
-                f"golden pattern {pattern_id!r} source map entry {name!r} "
+                f"golden pattern {spec.pattern_id!r} source map entry {name!r} "
                 "must include role and source"
             )
         if entry["source"] != steps_by_name[name]["type"]:
             raise GoldenWorkflowError(
-                f"golden pattern {pattern_id!r} source map entry {name!r} "
+                f"golden pattern {spec.pattern_id!r} source map entry {name!r} "
                 f"must identify block type {steps_by_name[name]['type']!r}"
             )
 
-    audio_recipe = spec.runtime_recipe.get("audio")
-    if isinstance(audio_recipe, Mapping) and audio_recipe.get("workflow_graph") is not False:
-        raise GoldenWorkflowError(
-            f"golden pattern {pattern_id!r} audio recipe must declare workflow_graph=false"
-        )
     for linked_path in (spec.canonical_source, spec.production_path):
         if linked_path is not None:
             _validate_linked_copy(spec, linked_path, workflow_bytes)
@@ -365,7 +358,7 @@ def get_golden_workflow(pattern_id: str) -> GoldenWorkflowSpec:
 
     for spec in load_golden_index():
         if spec.pattern_id == pattern_id:
-            return spec
+            return _validate_spec_workflow(spec)
     available = ", ".join(spec.pattern_id for spec in load_golden_index())
     raise GoldenWorkflowError(
         f"unknown golden workflow {pattern_id!r}; available patterns: {available}"
@@ -385,7 +378,6 @@ def build_golden_workflow(pattern_id: str) -> GoldenWorkflowBuild:
         "workflow_sha256": spec.sha256,
         "workflow_source": spec.workflow_path,
         "steps": deepcopy(dict(spec.step_source_map)),
-        "runtime_recipe": deepcopy(dict(spec.runtime_recipe)),
     }
     if spec.canonical_source is not None:
         source_map["canonical_source"] = spec.canonical_source

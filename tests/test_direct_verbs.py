@@ -523,7 +523,7 @@ def test_image_runtime_rejects_multiple_frames_before_provider_work(
         )
 
 
-def test_image_runtime_allows_one_paid_operation_per_block_lifecycle(
+def test_image_runtime_reuses_block_instance_without_lifecycle_limit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -536,7 +536,7 @@ def test_image_runtime_allows_one_paid_operation_per_block_lifecycle(
             self.calls += 1
             return {
                 "status": "completed",
-                "data": {"caption": "once"},
+                "data": {"caption": f"frame-{self.calls}"},
                 "usage": {"images": 1},
                 "events": [],
                 "provider_metadata": {"provider": "endpoint"},
@@ -550,21 +550,20 @@ def test_image_runtime_allows_one_paid_operation_per_block_lifecycle(
     runtime = _Runtime()
     block = LivepeerImageScreenUnderstandingV1(livepeer_runtime=runtime)
 
-    first = block.run(
-        image=object(),
-        output_dir=str(tmp_path),
-        max_total_units=1,
-    )
-
-    assert first[0]["status"] == "completed"
-    assert runtime.calls == 1
-    with pytest.raises(RuntimeError, match="more than one operation"):
+    results = [
         block.run(
             image=object(),
             output_dir=str(tmp_path),
             max_total_units=1,
         )
-    assert runtime.calls == 1
+        for _index in range(2)
+    ]
+
+    assert [item[0]["result"]["data"]["caption"] for item in results] == [
+        "frame-1",
+        "frame-2",
+    ]
+    assert runtime.calls == 2
 
 
 def test_missing_provider_configuration_and_driver_binding_have_distinct_safe_codes() -> None:

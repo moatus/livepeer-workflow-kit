@@ -23,7 +23,8 @@ ordinary adjacent software. `references/roboflow-pipeline-patterns.md` owns
 that boundary and the load-bearing stock-block patterns.
 
 ```text
-workflow + inputs [+ Livepeer runtime options] = Roboflow outputs
+finite inputs + workflow [+ Livepeer runtime options] = Roboflow outputs
+video source + workflow [+ Livepeer runtime options] = Roboflow prediction JSON Lines
 ```
 
 Use `livepeer-roboflow` from `PATH`. If it is absent and this skill came from
@@ -74,16 +75,25 @@ extension.
    livepeer-roboflow validate workflow.json --json
    ```
 
-4. Run the workflow:
+4. Choose the stock host and run the workflow. Use `run` for finite inputs
+   and `stream` for video sources:
 
    ```bash
    livepeer-roboflow run --workflow workflow.json --json
    livepeer-roboflow run --workflow workflow.json --input prompt='"Reply with OK."' --provider endpoint --json
+   livepeer-roboflow stream --workflow workflow.json --source SOURCE --json
+   livepeer-roboflow stream --workflow workflow.json --source SOURCE --provider endpoint --operation-timeout-seconds 5 --json
    ```
 
-5. Read `result.outputs` from the `run` envelope. On failure, keep the
-   redacted envelope and use scalar `error`, top-level `error_code` when
-   present, and any command-specific `result` or `suggested_fix` fields.
+5. Read `result.outputs` from the `run` envelope. For `stream --json`, read
+   one JSON object per line: handle `prediction` records as they arrive and
+   finish on the terminal `summary` record. On failure, keep the redacted
+   envelope or stream error record and use scalar `error`, top-level
+   `error_code` when present, and any command-specific `result` or
+   `suggested_fix` fields.
+   Stock gates and rate limiters may still produce `prediction` records for
+   skipped frames; declared outputs from the gated branch can be `null`.
+   Treat those as skipped/gated frames, not terminal failures.
 
 ## Agent Steps
 
@@ -122,7 +132,9 @@ is configured; run with `--provider gateway_sdk` when Gateway SDK access is
 configured; add optional `--max-price-wei POSITIVE_INTEGER` when the user
 wants to hard-cap Gateway SDK spend; and add `--allow-unpriced-gateway-spend`
 only when the launcher explicitly accepts unknown-price authorizations, never
-as block or workflow policy. Use `--timeout-seconds DECIMAL` to bound Livepeer provider work.
+as block or workflow policy. Use `--timeout-seconds DECIMAL` with `run` and
+`--operation-timeout-seconds DECIMAL` with `stream` to bound Livepeer provider
+work.
 Realtime transcription streams at ~1x media duration; background long runs and
 keep building the rest of the workflow.
 
@@ -134,10 +146,22 @@ keep building the rest of the workflow.
   driver, providers, and executability reasons.
 - Standard Roboflow blocks should be treated exactly as their installed
   `describe-block` schemas declare them.
-- Media values enter through ordinary workflow inputs or paths accepted by the
-  selected block; do not add source or capture nodes.
-- Keep local file acquisition, source process lifecycle, and output-file
-  storage outside the graph.
+- For video workflows, declare a `WorkflowImage` input, conventionally
+  `image`, and let stock `InferencePipeline` supply each frame through
+  `stream --source`.
+- Put expensive Livepeer image calls after stock gates, filters, or
+  `roboflow_core/rate_limiter@v1` when the catalog shows those blocks
+  installed. Keep provider options on the CLI, not in workflow JSON.
+- Text, generation, and generic Gateway blocks can consume constant
+  `WorkflowParameter` values in a pipeline; they should usually be protected
+  by stock gates or rate limits before paid work.
+- Bounded media-path blocks can consume constant parameters or upstream paths
+  when those values make sense per invocation.
+- Stock `InferencePipeline` supplies frames and video metadata, not a live
+  audio track. Use bounded audio inputs with `run`, or keep live-audio demux
+  and A/V synchronization outside this workflow graph.
+- Keep local file acquisition, video-source lifecycle, and output-file storage
+  outside the graph.
 - Point workflow outputs at declared block outputs and read them from
   `result.outputs`; do not infer success from a partial log or a
   provider-specific nested field alone:
@@ -155,7 +179,7 @@ keep building the rest of the workflow.
 Read:
 
 - `references/cli-contract.md` for exact JSON envelope fields and command
-  options.
+  options, including `stream` JSON Lines.
 - `references/roboflow-pipeline-patterns.md` when composing event triggers,
   temporal analytics, duplicate suppression, buffers, or continuous
   video/audio flows from stock blocks.
@@ -258,5 +282,6 @@ not have a typed block.
 ## Handoff
 
 Return the workflow path or identifier, provider only when one was used, input
-overrides, final `state`, `result.outputs`, hashes when present, and any
-remaining external action needed for credentials or source access.
+overrides, final `state`, `result.outputs` or stream `prediction`/`summary`
+records, hashes when present, and any remaining external action needed for
+credentials or source access.

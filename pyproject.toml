@@ -36,7 +36,10 @@ include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*"]
   "gates/gateway-sdk-primary/evidence/m0-sdk-inspection.json",
   "gates/gateway-sdk-primary/evidence/m3-reviewed-application-contract.json",
 ]
-"share/livepeer-agent-media/example-workflows" = ["example-workflows/*.json"]
+"share/livepeer-agent-media/example-workflows" = [
+  "example-workflows/*.json",
+  "example-workflows/*.py",
+]
 "share/livepeer-agent-media/fixtures/m4" = ["fixtures/m4/*.json"]
 "share/livepeer-agent-media/fixtures/gateway-sdk-transcription" = [
   "fixtures/gateway-sdk-transcription/*.json",

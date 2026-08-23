@@ -19,17 +19,6 @@
         "provider-neutral",
         "portable"
       ],
-      "runtime_recipe": {
-        "source_boundary": null,
-        "video": null,
-        "audio": null,
-        "finite_workflow": {
-          "owner": "livepeer_finite_workflow_runtime",
-          "execution_mode": "single_shot",
-          "max_operations": 1,
-          "provider_fallback": false
-        }
-      },
       "source_map": {
         "steps": {
           "completion": {
@@ -44,7 +33,7 @@
       "id": "auto-clipper-context",
       "version": "1.0.0",
       "title": "Auto-Clipper Visual Context",
-      "description": "Analyze recording frames through stock Roboflow while the session runtime owns transcription, moment ranking, cutting, portrait reframing, captions, and durable clip artifacts.",
+      "description": "Analyze recording frames through stock Roboflow with source handling and downstream clip production kept outside the portable graph.",
       "workflow_path": "example-workflows/auto-clipper-context.json",
       "sha256": "b985697c67e66fa1d48ac7a64dd81844a0b08828ebb64f4e264c81d44ecb71fb",
       "canonical_source": "workflow-packs/auto-clipper/workflow.json",
@@ -60,7 +49,6 @@
         "vertical-video",
         "portable"
       ],
-      "runtime_recipe": {},
       "source_map": {
         "steps": {
           "clip_context": {
@@ -91,9 +79,44 @@
         "artifacts",
         "search"
       ],
-      "runtime_recipe": {},
       "source_map": {
         "steps": {
+          "screen_understanding": {
+            "role": "vision.screen_understanding",
+            "source": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+          }
+        }
+      }
+    },
+    {
+      "id": "rate-limited-screen-understanding-stream",
+      "version": "1.0.0",
+      "title": "Rate-Limited Livepeer Screen Understanding Stream",
+      "description": "A portable streaming workflow that extracts frame metadata, passes through a stock rate limiter, then calls one Livepeer image-understanding block.",
+      "workflow_path": "example-workflows/rate-limited-screen-understanding-stream.json",
+      "sha256": "130f06a609cbda738cd192acd4b9dbfada4efe3daee963acf9ed7d27f184698e",
+      "audiences": [
+        "example",
+        "community"
+      ],
+      "tags": [
+        "stream",
+        "video",
+        "rate-limiter",
+        "vision",
+        "image-understanding",
+        "portable"
+      ],
+      "source_map": {
+        "steps": {
+          "frame_number": {
+            "role": "frame.metadata",
+            "source": "roboflow_core/property_definition@v1"
+          },
+          "limit_screen_calls": {
+            "role": "flow.rate_limit",
+            "source": "roboflow_core/rate_limiter@v1"
+          },
           "screen_understanding": {
             "role": "vision.screen_understanding",
             "source": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
@@ -118,12 +141,47 @@
         "image-understanding",
         "portable"
       ],
-      "runtime_recipe": {},
       "source_map": {
         "steps": {
           "screen_understanding": {
             "role": "vision.screen_understanding",
             "source": "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
+          }
+        }
+      }
+    },
+    {
+      "id": "stock-pipeline-frame-history",
+      "version": "1.0.0",
+      "title": "Stock Pipeline Frame History",
+      "description": "A native-only streaming workflow whose buffer grows across sequential frames, showing why the persistent stock InferencePipeline host matters.",
+      "workflow_path": "example-workflows/stock-pipeline-frame-history.json",
+      "sha256": "e7cb52c1ef89e32281e67f2eeb2c689fa2f0f0c4c0fd82290ce317dfa8a5425e",
+      "audiences": [
+        "example",
+        "community"
+      ],
+      "tags": [
+        "stream",
+        "video",
+        "stateful",
+        "native",
+        "buffer",
+        "portable"
+      ],
+      "source_map": {
+        "steps": {
+          "frame_number": {
+            "role": "frame.metadata",
+            "source": "roboflow_core/property_definition@v1"
+          },
+          "recent_frames": {
+            "role": "state.buffer",
+            "source": "roboflow_core/buffer@v1"
+          },
+          "recent_count": {
+            "role": "state.summary",
+            "source": "roboflow_core/property_definition@v1"
           }
         }
       }

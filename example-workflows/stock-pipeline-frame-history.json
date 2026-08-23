@@ -1,0 +1,70 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowImage",
+      "name": "image"
+    },
+    {
+      "type": "WorkflowVideoMetadata",
+      "name": "video_metadata"
+    },
+    {
+      "type": "WorkflowParameter",
+      "name": "label",
+      "default_value": "pipeline-demo"
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_core/property_definition@v1",
+      "name": "frame_number",
+      "data": "$inputs.image",
+      "operations": [
+        {
+          "type": "ExtractFrameMetadata",
+          "property_name": "frame_number"
+        }
+      ]
+    },
+    {
+      "type": "roboflow_core/buffer@v1",
+      "name": "recent_frames",
+      "data": "$steps.frame_number.output",
+      "length": 3,
+      "pad": false
+    },
+    {
+      "type": "roboflow_core/property_definition@v1",
+      "name": "recent_count",
+      "data": "$steps.recent_frames.output",
+      "operations": [
+        {
+          "type": "SequenceLength"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "label",
+      "selector": "$inputs.label"
+    },
+    {
+      "type": "JsonField",
+      "name": "frame_number",
+      "selector": "$steps.frame_number.output"
+    },
+    {
+      "type": "JsonField",
+      "name": "recent_frames",
+      "selector": "$steps.recent_frames.output"
+    },
+    {
+      "type": "JsonField",
+      "name": "recent_count",
+      "selector": "$steps.recent_count.output"
+    }
+  ]
+}

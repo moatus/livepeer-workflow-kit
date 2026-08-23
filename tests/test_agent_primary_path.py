@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import re
 import shlex
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping
+
+import pytest
 
 from livepeer_roboflow import cli
 import livepeer_roboflow.runtime as runtime_module
@@ -32,7 +35,9 @@ PRIMARY_PATH_FORBIDDEN_COMMANDS = (
     "artifacts",
 )
 LIVEPEER_TEXT = "roboflow_livepeer_blocks/livepeer_text_completion@v1"
+LIVEPEER_IMAGE = "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
 STOCK_EXPRESSION = "roboflow_core/expression@v1"
+STOCK_RATE_LIMITER = "roboflow_core/rate_limiter@v1"
 
 
 class _Phase8TextClient:
@@ -66,6 +71,64 @@ class _Phase8TextClient:
 
     async def aclose(self) -> None:
         self.close_count += 1
+
+
+class _SkillImageClient:
+    application = "test/skill-image"
+
+    def __init__(self) -> None:
+        self.calls: list[Mapping[str, Any]] = []
+        self.close_count = 0
+
+    async def analyze_image(
+        self,
+        *,
+        image_path: str,
+        timeout_seconds: float,
+        meeting_context_prompt: str = "",
+        tasks: tuple[str, ...] = ("<CAPTION>",),
+        capability: str = "",
+        offering: str = "",
+        max_total_units: int | None = None,
+    ) -> Mapping[str, Any]:
+        del meeting_context_prompt, tasks, capability, offering
+        assert timeout_seconds > 0
+        self.calls.append(
+            {"image_path": image_path, "max_total_units": max_total_units}
+        )
+        return {
+            "status": "completed",
+            "data": {"caption": f"skill-frame-{len(self.calls)}"},
+            "usage": {"images": 1, "sequence": len(self.calls)},
+            "events": [],
+        }
+
+    async def aclose(self) -> None:
+        self.close_count += 1
+
+
+def _finite_video(path: Path) -> Path:
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    writer = cv2.VideoWriter(
+        str(path),
+        cv2.VideoWriter_fourcc(*"MJPG"),
+        4.0,
+        (16, 16),
+    )
+    if not writer.isOpened():
+        raise AssertionError("OpenCV could not create finite video fixture")
+    try:
+        for index in range(3):
+            frame = np.full((16, 16, 3), index * 64, dtype=np.uint8)
+            writer.write(frame)
+    finally:
+        writer.release()
+    return path
+
+
+def _json_lines(output: str) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in output.splitlines() if line.strip()]
 
 
 def _skill_surface_files() -> list[Path]:
@@ -124,12 +187,45 @@ def test_skill_primary_path_is_blocks_build_validate_run_then_outputs() -> None:
     assert "livepeer-roboflow build text-completion-single-block" in normal_loop
     assert "livepeer-roboflow validate workflow.json --json" in normal_loop
     assert "livepeer-roboflow run --workflow workflow.json" in normal_loop
+    assert "Use `run` for finite inputs" in normal_loop
+    assert "Use `run` for finite inputs\n   and `stream` for video sources" in normal_loop
+    assert "livepeer-roboflow stream --workflow workflow.json --source SOURCE --json" in normal_loop
+    assert "`prediction` records" in normal_loop
     assert "Read `result.outputs`" in normal_loop
     assert not any(command in normal_loop for command in PRIMARY_PATH_FORBIDDEN_COMMANDS)
 
 
 def test_product_commands_shown_by_skill_exist() -> None:
     assert _product_command_names_from_examples() <= _parser_commands()
+
+
+def test_skill_stream_options_match_cli_help(capsys: Any) -> None:
+    documented = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [
+            SKILL_ROOT / "SKILL.md",
+            SKILL_ROOT / "references" / "cli-contract.md",
+        ]
+    )
+    parser = cli.build_parser()
+
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["stream", "--help"])
+
+    help_text = capsys.readouterr().out
+    assert exc_info.value.code == 0
+    for option in (
+        "--workflow",
+        "--source",
+        "--input",
+        "--max-fps",
+        "--provider",
+        "--max-price-wei",
+        "--operation-timeout-seconds",
+        "--json",
+    ):
+        assert option in documented
+        assert option in help_text
 
 
 def test_plugin_skill_copy_matches_canonical_sources() -> None:
@@ -251,4 +347,100 @@ def test_clean_agent_discover_author_validate_run_path(
     assert [call["messages"][0]["content"] for call in client.calls] == [
         "Reply with OK."
     ]
+    assert client.close_count == 1
+
+
+def test_clean_agent_skill_stream_path_discovers_validates_and_reads_jsonl(
+    tmp_path: Path,
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    workflow_path = tmp_path / "stream.workflow.json"
+    source = _finite_video(tmp_path / "three-frames.avi")
+    client = _SkillImageClient()
+
+    rc = cli.main(["blocks", "--json"])
+    blocks_payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    discriminators = {
+        block["discriminator"] for block in blocks_payload["result"]["blocks"]
+    }
+    assert LIVEPEER_IMAGE in discriminators
+    assert STOCK_RATE_LIMITER in discriminators
+
+    rc = cli.main(["describe-block", LIVEPEER_IMAGE, "--json"])
+    image_payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert image_payload["result"]["block"]["pipeline_compatibility"][
+        "required_input"
+    ] == "per_frame_image"
+
+    rc = cli.main(["describe-block", STOCK_RATE_LIMITER, "--json"])
+    limiter_payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert limiter_payload["result"]["block"]["input_schema"]["required"] == [
+        "depends_on",
+        "next_steps",
+    ]
+
+    rc = cli.main(
+        [
+            "build",
+            "rate-limited-screen-understanding-stream",
+            "--output",
+            str(workflow_path),
+            "--json",
+        ]
+    )
+    build_payload = json.loads(capsys.readouterr().out)
+    assert rc == 0, build_payload
+
+    rc = cli.main(["validate", str(workflow_path), "--json"])
+    validate_payload = json.loads(capsys.readouterr().out)
+    assert rc == 0, validate_payload
+    assert validate_payload["ok"] is True
+
+    monkeypatch.setattr(
+        runtime_module,
+        "_endpoint_image_analysis_client_from_env",
+        lambda environ=None: client,
+    )
+
+    rc = cli.main(
+        [
+            "stream",
+            "--workflow",
+            str(workflow_path),
+            "--source",
+            str(source),
+            "--provider",
+            "endpoint",
+            "--operation-timeout-seconds",
+            "30",
+            "--max-fps",
+            "30",
+            "--json",
+        ]
+    )
+    records = _json_lines(capsys.readouterr().out)
+
+    assert rc == 0
+    assert [record["record_type"] for record in records] == [
+        "prediction",
+        "prediction",
+        "prediction",
+        "summary",
+    ]
+    predictions = [deepcopy(record["prediction"]) for record in records[:-1]]
+    assert [prediction["frame_number"] for prediction in predictions] == [1, 2, 3]
+    assert predictions[0]["status"] == "completed"
+    assert predictions[0]["result"]["data"]["caption"] == "skill-frame-1"
+    assert predictions[0]["usage"] == {"images": 1, "sequence": 1}
+    assert predictions[1:] == [
+        {"frame_number": 2, "status": None, "result": None, "usage": None},
+        {"frame_number": 3, "status": None, "result": None, "usage": None},
+    ]
+    assert records[-1]["prediction_count"] == 3
+    assert records[-1]["contains_livepeer_blocks"] is True
+    assert len(client.calls) == 1
     assert client.close_count == 1

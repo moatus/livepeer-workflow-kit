@@ -107,6 +107,23 @@ accepts optional `--max-price-wei` to hard-cap spend and, with explicit
 launcher authorization, `--allow-unpriced-gateway-spend` (contract in
 `references/provider-capabilities.md`).
 
+Video source through stock Roboflow `InferencePipeline`:
+
+```bash
+livepeer-roboflow stream --workflow workflow.json --source SOURCE --json
+livepeer-roboflow stream --workflow workflow.json --source SOURCE --input label='"demo"' --max-fps 5 --json
+livepeer-roboflow stream --workflow workflow.json --source SOURCE --provider endpoint --operation-timeout-seconds 5 --json
+livepeer-roboflow stream --workflow workflow.json --source SOURCE --provider gateway_sdk --max-price-wei POSITIVE_INTEGER --operation-timeout-seconds 5 --json
+```
+
+`stream --json` emits JSON Lines, not one terminal envelope. Each line is a
+`livepeer.cli.event.v1` object with `record_type: "prediction"`, `"summary"`,
+or `"error"`. Read the complete Roboflow output from each prediction record's
+`prediction` field and stop on the summary record. Stock gates or rate
+limiters can still emit prediction records for skipped frames; declared
+outputs from skipped branches may be `null` and should be treated as
+gated/skipped frames rather than terminal failures.
+
 ## Run Result
 
 A successful workflow run returns fields like:

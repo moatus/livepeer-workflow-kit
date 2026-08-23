@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import livepeer_roboflow.goldens as goldens_module
 from livepeer_roboflow.goldens import (
     GOLDEN_INDEX_SCHEMA_VERSION,
     GOLDEN_SOURCE_MAP_SCHEMA_VERSION,
@@ -38,12 +39,35 @@ def test_golden_index_is_machine_readable_and_complete() -> None:
     assert [spec.pattern_id for spec in specs] == [
         "auto-clipper-context",
         "meeting-memory-av",
+        "rate-limited-screen-understanding-stream",
         "screen-understanding",
+        "stock-pipeline-frame-history",
         "text-completion-single-block",
     ]
     assert {item["id"] for item in raw["patterns"]} == {
         spec.pattern_id for spec in specs
     }
+
+
+def test_golden_metadata_listing_does_not_compile_every_stock_workflow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def fail_stock_validation(*_args: object, **_kwargs: object) -> None:
+        calls.append("compiled")
+        raise AssertionError("metadata listing must not initialize stock workflows")
+
+    monkeypatch.setattr(goldens_module, "validate_public_workflow", fail_stock_validation)
+
+    specs = load_golden_index()
+    listed = list_golden_workflows()
+
+    assert specs
+    assert listed
+    assert calls == []
+    with pytest.raises(AssertionError, match="metadata listing"):
+        get_golden_workflow(specs[0].pattern_id)
 
 
 def test_every_golden_is_checksum_pinned_valid_and_source_agnostic() -> None:
@@ -83,9 +107,10 @@ def test_meeting_memory_golden_links_exact_canonical_and_production_graphs() -> 
     ]
 
 
-def test_meeting_audio_is_runtime_recipe_and_never_a_workflow_step() -> None:
+def test_meeting_audio_is_not_a_workflow_step_or_runtime_recipe() -> None:
     build = build_golden_workflow("meeting-memory-av")
-    assert build.spec.runtime_recipe == {}
+    assert "runtime_recipe" not in build.spec.to_dict()
+    assert "runtime_recipe" not in build.source_map
     assert [step["type"] for step in build.workflow["steps"]] == [
         "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
     ]
@@ -157,7 +182,8 @@ def test_unknown_pattern_is_agent_actionable() -> None:
         GoldenWorkflowError,
         match=(
             "available patterns: auto-clipper-context, meeting-memory-av, "
-            "screen-understanding"
+            "rate-limited-screen-understanding-stream, screen-understanding, "
+            "stock-pipeline-frame-history, text-completion-single-block"
         ),
     ):
         get_golden_workflow("missing")
@@ -211,7 +237,9 @@ def test_wheel_data_manifest_covers_runtime_resources() -> None:
     pyproject = (REPO_ROOT / "pyproject.toml").read_text()
     for declaration in (
         '"share/livepeer-agent-media" = ["runners.toml", ".env.example"]',
-        '"share/livepeer-agent-media/example-workflows" = ["example-workflows/*.json"]',
+        '"share/livepeer-agent-media/example-workflows" = [',
+        '"example-workflows/*.json"',
+        '"example-workflows/*.py"',
         '"share/livepeer-agent-media/production-workflows" = ["production-workflows/*.json"]',
         '"workflow-packs/meeting-memory/workflow.json"',
         '"workflow-packs/highlight-extraction/workflow.json"',

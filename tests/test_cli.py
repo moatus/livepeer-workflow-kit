@@ -1,8 +1,8 @@
 """Tests for the ``livepeer-roboflow`` CLI entry point (``livepeer_roboflow.cli.main``).
 
-These cover the *offline* subcommands (BUILD_PLAN §11 / "test_cli.py"):
+These cover the offline subcommands:
 
-* ``version``  — prints platform + session-runtime versions; exit 0.
+* ``version``  — prints the platform version; exit 0.
 * ``list --json`` — lists packs + templates; exit 0; JSON shape asserted.
 * ``validate meeting-memory --json`` — static checks; exit 0 even when the ``inference``
   plugin import is unavailable (the plugin checks degrade to ``skipped``, never crash).
@@ -21,7 +21,7 @@ from typing import Any, Dict
 
 import pytest
 
-from livepeer_roboflow import SESSION_RUNTIME_VERSION, __version__, cli
+from livepeer_roboflow import __version__, cli
 
 # Repo root holds workflow-packs/; the CLI resolves these by relative default,
 # so the suite runs from the repo root regardless of pytest's invocation cwd.
@@ -61,7 +61,7 @@ def test_version_json(capsys: pytest.CaptureFixture[str]) -> None:
     payload = _last_json(capsys)
     assert payload["command"] == "version"
     assert payload["livepeer_roboflow"] == __version__
-    assert payload["session_runtime"] == SESSION_RUNTIME_VERSION
+    assert "session_runtime" not in payload
 
 
 def test_version_human(capsys: pytest.CaptureFixture[str]) -> None:

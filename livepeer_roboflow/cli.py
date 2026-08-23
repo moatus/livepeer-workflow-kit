@@ -16,15 +16,19 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
+import signal
 import shutil
 import sys
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import SplitResult, urlsplit, urlunsplit
 
-from . import SESSION_RUNTIME_VERSION, __version__
+from . import __version__
 from .agent_step import (
     AgentInputRequired,
     load_checkpoint,
@@ -56,7 +60,13 @@ from .capabilities import (
 from .capabilities.audio_transcription import AudioTranscriptionDriver
 from .capabilities.image_analysis import ImageAnalysisDriver
 from .capabilities.registry import gateway_connection_type_for_entry
-from .cli_contract import CLI_EVENT_SCHEMA_VERSION, CLI_SCHEMA_VERSION, envelope, event_record
+from .cli_contract import (
+    CLI_EVENT_SCHEMA_VERSION,
+    CLI_SCHEMA_VERSION,
+    envelope,
+    event_record,
+    redact,
+)
 from .cli_sessions import (
     SessionAccessError,
     artifact_rows,
@@ -79,7 +89,6 @@ from .finite_workflow import (
     cost_from_capability_result,
     load_gateway_route_observation,
     load_finite_workflow,
-    parse_gateway_timeout_seconds,
     parse_max_price_wei,
     prepayment_run_cost,
     unknown_run_cost,
@@ -91,13 +100,16 @@ from .packs import DEFAULT_PACKS_ROOT, PackError, list_packs, load_pack
 from .resources import asset_path
 from .templates import TEMPLATES, eject_workflow
 from .workflow_executor import (
+    create_cli_livepeer_runtime,
     load_workflow_json,
     run_workflow,
     workflow_contains_livepeer_block,
 )
+from .workflow_pipeline import WorkflowPipelineTermination, run_workflow_pipeline
 from .runtime import (
+    close_runtime_sync,
     create_endpoint_modules_provider,
-    execute_livepeer_capability,
+    run_async_sync,
     validate_livepeer_runtime_options,
 )
 
@@ -1270,7 +1282,7 @@ def _doctor_source_adapter_check(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def cmd_resolve_source(args: argparse.Namespace) -> int:
-    """Resolve a source URI and prove adapter lifecycle without retaining it."""
+    """Preflight or normalize a source URI without owning pipeline execution."""
 
     registry = default_registry(mediamtx_binary_path=args.mediamtx_binary)
     preflight = list(registry.preflight(args.source))
@@ -1754,6 +1766,361 @@ def _cmd_run_workflow(args: argparse.Namespace) -> int:
     return 0
 
 
+def execute_livepeer_capability(
+    driver: Any,
+    inputs: Mapping[str, Any],
+    *,
+    provider: str | None,
+    max_price_wei: str | int | None = None,
+    allow_unpriced_gateway_spend: bool = False,
+    timeout_seconds: str | int | float | None = None,
+) -> Mapping[str, Any]:
+    """Run a direct CLI capability through the shared CLI runtime helper."""
+
+    runtime = create_cli_livepeer_runtime(
+        provider=provider,
+        max_price_wei=max_price_wei,
+        allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
+        timeout_seconds=timeout_seconds,
+        execution_mode="finite",
+    )
+    try:
+        return run_async_sync(runtime.execute(driver, inputs))
+    finally:
+        close_runtime_sync(runtime)
+
+
+# ======================================================================================
+# stream
+# ======================================================================================
+
+
+class _StreamOutputClosed(BaseException):
+    """Public stdout closed by the caller, for example through ``| head``."""
+
+
+class _StreamSignalState:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._reason: str | None = None
+
+    def request(self, signum: int) -> None:
+        try:
+            signal_name = signal.Signals(signum).name
+        except ValueError:  # pragma: no cover - defensive for unusual platforms
+            signal_name = f"signal {signum}"
+        with self._lock:
+            if self._reason is None:
+                self._reason = f"{signal_name} requested stock pipeline termination"
+            reason = self._reason
+        raise WorkflowPipelineTermination(reason)
+
+    def reason(self) -> str | None:
+        with self._lock:
+            return self._reason
+
+
+@contextlib.contextmanager
+def _stream_json_output_boundary(as_json: bool) -> Any:
+    public_stdout = sys.stdout
+    if not as_json:
+        yield public_stdout
+        return
+
+    previous_logging_disable = logging.root.manager.disable
+    try:
+        logging.disable(logging.CRITICAL)
+        with contextlib.redirect_stdout(sys.stderr):
+            yield public_stdout
+    finally:
+        logging.disable(previous_logging_disable)
+
+
+@contextlib.contextmanager
+def _stream_signal_boundary() -> Any:
+    previous_handlers: list[tuple[int, Any]] = []
+    signal_state = _StreamSignalState()
+
+    def _request_termination(signum: int, _frame: Any) -> None:
+        signal_state.request(signum)
+
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        try:
+            previous_handlers.append((signum, signal.getsignal(signum)))
+            signal.signal(signum, _request_termination)
+        except (ValueError, OSError, AttributeError):
+            continue
+    try:
+        yield signal_state
+    finally:
+        for signum, handler in reversed(previous_handlers):
+            try:
+                signal.signal(signum, handler)
+            except (ValueError, OSError, AttributeError):
+                continue
+
+
+def cmd_stream(args: argparse.Namespace) -> int:
+    """Run stock Roboflow ``InferencePipeline`` and emit prediction records."""
+
+    prediction_sequence = 0
+
+    with _stream_json_output_boundary(args.json) as public_stdout:
+        with _stream_signal_boundary() as signal_state:
+            workflow = load_workflow_json(Path(args.workflow))
+            validate_public_workflow(workflow, require_stock_parser=True)
+
+            def on_prediction(prediction: Any, video_frame: Any) -> None:
+                nonlocal prediction_sequence
+                prediction_sequence += 1
+                if args.json:
+                    _write_json_line(
+                        public_stdout,
+                        _stream_prediction_record(
+                            sequence=prediction_sequence,
+                            source=args.source,
+                            prediction=prediction,
+                            video_frame=video_frame,
+                            secret_values=_configured_secret_values(),
+                        ),
+                    )
+                else:
+                    public_stdout.write(f"stream prediction {prediction_sequence}\n")
+                    public_stdout.flush()
+
+            result = run_workflow_pipeline(
+                workflow,
+                source=args.source,
+                input_entries=tuple(args.input or ()),
+                max_fps=args.max_fps,
+                provider=args.provider,
+                max_price_wei=args.max_price_wei,
+                allow_unpriced_gateway_spend=bool(args.allow_unpriced_gateway_spend),
+                operation_timeout_seconds=args.operation_timeout_seconds,
+                on_prediction=on_prediction,
+                status_update_handlers=(_stream_status_update,),
+                require_local_file_source=False,
+                termination_reason=signal_state.reason,
+            )
+
+            if args.json:
+                _write_json_line(
+                    public_stdout,
+                    _stream_summary_record(
+                        result=result,
+                        source=args.source,
+                        secret_values=_configured_secret_values(),
+                    ),
+                )
+            else:
+                public_stdout.write(
+                    f"stream {args.workflow}: completed "
+                    f"({result.prediction_count} prediction"
+                    f"{'' if result.prediction_count == 1 else 's'})\n"
+                )
+                public_stdout.flush()
+    return 0
+
+
+def _stream_prediction_record(
+    *,
+    sequence: int,
+    source: Any,
+    prediction: Any,
+    video_frame: Any,
+    secret_values: Sequence[str],
+) -> Mapping[str, Any]:
+    record = {
+        "schema_version": CLI_EVENT_SCHEMA_VERSION,
+        "command": "stream",
+        "ok": True,
+        "record_type": "prediction",
+        "sequence": sequence,
+        "source": redact(_stream_source_identity(source), secret_values=secret_values),
+        "frame": redact(
+            _stream_frame_identity(video_frame, sequence=sequence),
+            secret_values=secret_values,
+        ),
+        "prediction": redact(prediction, secret_values=secret_values),
+    }
+    return record
+
+
+def _stream_summary_record(
+    *,
+    result: Any,
+    source: Any,
+    secret_values: Sequence[str],
+) -> Mapping[str, Any]:
+    record = {
+        "schema_version": CLI_EVENT_SCHEMA_VERSION,
+        "command": "stream",
+        "ok": True,
+        "record_type": "summary",
+        "state": str(getattr(result, "state", "completed") or "completed"),
+        "source": redact(_stream_source_identity(source), secret_values=secret_values),
+        "prediction_count": int(result.prediction_count),
+        "contains_livepeer_blocks": bool(result.contains_livepeer_blocks),
+        "workflow_sha256": result.workflow_sha256,
+        "inputs_sha256": result.inputs_sha256,
+    }
+    reason = getattr(result, "termination_reason", None)
+    if reason:
+        record["termination_reason"] = str(reason)
+    return record
+
+
+def _emit_stream_terminal_error(
+    *,
+    code: str,
+    summary: str,
+    result: Mapping[str, Any] | None = None,
+) -> None:
+    _write_json_line(
+        sys.stdout,
+        _stream_terminal_error_record(
+            code=code,
+            summary=summary,
+            result=result,
+            secret_values=_configured_secret_values(),
+        ),
+    )
+
+
+def _stream_terminal_error_record(
+    *,
+    code: str,
+    summary: str,
+    result: Mapping[str, Any] | None,
+    secret_values: Sequence[str],
+) -> Mapping[str, Any]:
+    return redact(
+        {
+            "schema_version": CLI_EVENT_SCHEMA_VERSION,
+            "command": "stream",
+            "ok": False,
+            "record_type": "error",
+            "error_code": code,
+            "error": summary,
+            "result": dict(result or {}),
+        },
+        secret_values=secret_values,
+    )
+
+
+def _stream_source_identity(source: Any) -> Mapping[str, Any]:
+    raw = str(source)
+    parsed = urlsplit(raw)
+    if parsed.scheme and parsed.netloc:
+        host = parsed.hostname or ""
+        netloc = host
+        try:
+            port = parsed.port
+        except ValueError:
+            port = None
+        if port is not None:
+            netloc = f"{host}:{port}"
+        sanitized = urlunsplit(
+            SplitResult(
+                scheme=parsed.scheme,
+                netloc=netloc,
+                path=parsed.path,
+                query="",
+                fragment="",
+            )
+        )
+        return {
+            "kind": "url",
+            "reference": sanitized,
+            "identity_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        }
+    path = Path(raw).expanduser() if raw else Path(raw)
+    reference = str(path) if raw.startswith("~") else raw
+    return {
+        "kind": "reference",
+        "reference": reference,
+        "identity_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+    }
+
+
+def _stream_frame_identity(video_frame: Any, *, sequence: int) -> Mapping[str, Any]:
+    frame: dict[str, Any] = {"callback_sequence": sequence}
+    if isinstance(video_frame, Mapping):
+        for key in (
+            "source_id",
+            "frame_id",
+            "frame_number",
+            "frame_timestamp",
+            "fps",
+            "measured_fps",
+            "comes_from_video_file",
+        ):
+            if key in video_frame:
+                _stream_add_identity_value(frame, key, video_frame[key])
+        return frame
+
+    for key in (
+        "source_id",
+        "frame_id",
+        "frame_number",
+        "frame_timestamp",
+        "fps",
+        "measured_fps",
+        "comes_from_video_file",
+    ):
+        try:
+            value = getattr(video_frame, key)
+        except Exception:
+            continue
+        _stream_add_identity_value(frame, key, value)
+    return frame
+
+
+def _stream_add_identity_value(target: dict[str, Any], key: str, value: Any) -> None:
+    if hasattr(value, "isoformat") and callable(value.isoformat):
+        target[key] = value.isoformat()
+        return
+    if value is None or isinstance(value, (str, int, bool)):
+        target[key] = value
+        return
+    if isinstance(value, float) and math.isfinite(value):
+        target[key] = value
+
+
+def _stream_status_update(update: Any) -> None:
+    event = _stream_update_name(update, "event_type")
+    severity = _stream_update_name(update, "severity")
+    if not event and not severity:
+        return
+    suffix = f" ({severity})" if severity else ""
+    sys.stderr.write(f"stream status: {event or 'update'}{suffix}\n")
+    sys.stderr.flush()
+
+
+def _stream_update_name(update: Any, attribute: str) -> str:
+    value = getattr(update, attribute, "")
+    return str(getattr(value, "name", value or ""))
+
+
+def _write_json_line(output: Any, record: Mapping[str, Any]) -> None:
+    try:
+        encoded = json.dumps(_json_safe_value(record), default=str, allow_nan=False)
+        output.write(encoded + "\n")
+        output.flush()
+    except BrokenPipeError as exc:
+        raise _StreamOutputClosed() from exc
+
+
+def _json_safe_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_value(item) for item in value]
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    return value
+
+
 def cmd_resume(args: argparse.Namespace) -> int:
     checkpoint_path = Path(args.token).expanduser()
     checkpoint = load_checkpoint(checkpoint_path)
@@ -1990,19 +2357,15 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_version(args: argparse.Namespace) -> int:
-    """Print the platform and session-runtime versions."""
+    """Print the platform version."""
 
     payload = {
         "command": "version",
         "livepeer_roboflow": __version__,
-        "session_runtime": SESSION_RUNTIME_VERSION,
     }
 
     def render(p: Dict[str, Any]) -> str:
-        return (
-            f"livepeer_roboflow {p['livepeer_roboflow']} "
-            f"(session_runtime {p['session_runtime']})"
-        )
+        return f"livepeer_roboflow {p['livepeer_roboflow']}"
 
     _emit(payload, as_json=args.json, render=render)
     return 0
@@ -3779,7 +4142,7 @@ def build_parser() -> argparse.ArgumentParser:
     # resolve-source
     p_resolve = sub.add_parser(
         "resolve-source",
-        help="resolve and lifecycle-check an ingest URI",
+        help="optional source preflight and normalization",
     )
     p_resolve.add_argument("source", help="file/device/network/sidecar/listener source URI")
     p_resolve.add_argument(
@@ -3852,6 +4215,66 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common(p_run)
     p_run.set_defaults(func=cmd_run)
+
+    p_stream = sub.add_parser(
+        "stream",
+        help="execute a stock Roboflow InferencePipeline workflow",
+        description=(
+            "Execute a portable workflow with stock Roboflow InferencePipeline "
+            "video execution."
+        ),
+    )
+    p_stream.add_argument(
+        "--workflow",
+        required=True,
+        metavar="PATH",
+        help="portable Roboflow workflow JSON path",
+    )
+    p_stream.add_argument(
+        "--source",
+        required=True,
+        metavar="SOURCE",
+        help="stock InferencePipeline video source reference",
+    )
+    p_stream.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="KEY=JSON_VALUE",
+        help="workflow parameter override; repeat for multiple inputs",
+    )
+    p_stream.add_argument(
+        "--max-fps",
+        type=_positive_float,
+        default=None,
+        metavar="POSITIVE_DECIMAL",
+        help="optional stock pipeline frame-rate limit",
+    )
+    p_stream.add_argument(
+        "--provider",
+        default=None,
+        metavar="endpoint|gateway_sdk",
+        help="Livepeer provider for workflows that contain Livepeer blocks",
+    )
+    p_stream.add_argument(
+        "--max-price-wei",
+        default=None,
+        metavar="POSITIVE_INTEGER",
+        help="optional cumulative gateway_sdk native spend ceiling",
+    )
+    p_stream.add_argument(
+        "--allow-unpriced-gateway-spend",
+        action="store_true",
+        help="explicitly allow gateway_sdk applications without price metadata",
+    )
+    p_stream.add_argument(
+        "--operation-timeout-seconds",
+        default=None,
+        metavar="POSITIVE_DECIMAL",
+        help="Livepeer operation timeout in (0, 3600] seconds (default: 5)",
+    )
+    _add_json(p_stream)
+    p_stream.set_defaults(func=cmd_stream)
 
     p_resume = sub.add_parser("resume", help="resume a suspended workflow")
     p_resume.add_argument("token", help="checkpoint path from agent_input_required")
@@ -3990,17 +4413,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     dependencies may install logging handlers which retain the pre-redirection
     stdout object, so logging is disabled as well as Python stdout/stderr being
     isolated.  Only the parsed product envelope is copied to public stdout.
-    Streaming ``events --follow`` retains its explicitly versioned NDJSON
-    contract.
+    Streaming ``events --follow`` and ``stream --json`` retain their explicitly
+    versioned JSON Lines contracts.
     """
 
     actual_argv = list(sys.argv[1:] if argv is None else argv)
     json_requested = "--json" in actual_argv
-    streaming_events = (
-        _requested_command(actual_argv) == "events" and "--follow" in actual_argv
-    )
-    if not json_requested or streaming_events:
-        return _main(actual_argv)
+    streaming_json = _requested_streaming_json(actual_argv)
+    if not json_requested or streaming_json:
+        try:
+            return _main(actual_argv)
+        except _StreamOutputClosed:
+            return 0
 
     public_stdout = sys.stdout
     captured_stdout = io.StringIO()
@@ -4062,6 +4486,19 @@ def _main(actual_argv: Sequence[str]) -> int:
         return func(args)
     except FiniteWorkflowError as exc:
         if json_requested:
+            if _requested_command(actual_argv) == "stream":
+                safe_result = dict(exc.safe_result)
+                failure_guidance = (
+                    capability_diagnostic(exc.code, summary=exc.summary) or {}
+                )
+                failure_guidance.pop("code", None)
+                safe_result.update(failure_guidance)
+                _emit_stream_terminal_error(
+                    code=exc.code,
+                    summary=exc.summary,
+                    result=safe_result,
+                )
+                return 1
             safe_result = dict(exc.safe_result)
             if _requested_command(actual_argv) == "run" and "cost" not in safe_result:
                 safe_result["cost"] = prepayment_run_cost()
@@ -4088,6 +4525,12 @@ def _main(actual_argv: Sequence[str]) -> int:
         return 1
     except CLIUsageError as exc:
         if json_requested:
+            if _requested_command(actual_argv) == "stream":
+                _emit_stream_terminal_error(
+                    code="usage_error",
+                    summary=f"usage: {exc}",
+                )
+                return 2
             safe_result = (
                 {"cost": prepayment_run_cost()}
                 if _requested_command(actual_argv) == "run"
@@ -4112,6 +4555,15 @@ def _main(actual_argv: Sequence[str]) -> int:
         return 2
     except (PackError, SessionAccessError, OSError, ValueError, LookupError) as exc:
         if json_requested:
+            if _requested_command(actual_argv) == "stream":
+                safe_code, safe_summary = _unexpected_cli_error(exc)
+                safe_guidance = _unexpected_cli_error_guidance(safe_code)
+                _emit_stream_terminal_error(
+                    code=safe_code,
+                    summary=safe_summary,
+                    result=safe_guidance,
+                )
+                return 1
             safe_result = (
                 {"cost": unknown_run_cost()}
                 if _requested_command(actual_argv) == "run"
@@ -4139,6 +4591,15 @@ def _main(actual_argv: Sequence[str]) -> int:
         return 1
     except Exception as exc:  # noqa: BLE001 - never leak traceback/secrets to an agent
         if json_requested:
+            if _requested_command(actual_argv) == "stream":
+                safe_code, safe_summary = _unexpected_cli_error(exc)
+                safe_guidance = _unexpected_cli_error_guidance(safe_code)
+                _emit_stream_terminal_error(
+                    code=safe_code,
+                    summary=safe_summary,
+                    result=safe_guidance,
+                )
+                return 1
             safe_result = (
                 {"cost": unknown_run_cost()}
                 if _requested_command(actual_argv) == "run"
@@ -4224,6 +4685,11 @@ def _requested_command(argv: Sequence[str]) -> str:
     return "usage"
 
 
+def _requested_streaming_json(argv: Sequence[str]) -> bool:
+    command = _requested_command(argv)
+    return (command == "events" and "--follow" in argv) or command == "stream"
+
+
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())
 
@@ -4245,6 +4711,7 @@ __all__ = [
     "cmd_run",
     "cmd_search",
     "cmd_status",
+    "cmd_stream",
     "cmd_transcribe",
     "cmd_eject",
     "cmd_list",

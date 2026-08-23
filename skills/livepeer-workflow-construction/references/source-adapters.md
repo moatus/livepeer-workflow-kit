@@ -19,6 +19,8 @@ livepeer-roboflow resolve-source SOURCE --json
 
 Use the returned normalized source and structured actions. Do not invent
 internal playback URLs or move capture into a Roboflow block.
+When the target is a video workflow, pass the normalized path or URI directly
+to `livepeer-roboflow stream --workflow WORKFLOW.json --source NORMALIZED --json`.
 
 ## Live Capture
 

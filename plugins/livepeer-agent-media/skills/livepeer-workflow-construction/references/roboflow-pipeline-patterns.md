@@ -24,9 +24,9 @@ different processes and the state resets, so these blocks silently degrade.
 
 `livepeer-roboflow run` is a finite one-shot: each invocation executes the
 graph once and exits. Use it for finite media (a file, a bounded chunk, a
-batch) and for verification. A live or continuous flow needs a long-lived
-pipeline process; that process is ordinary agent-side infrastructure, not a
-CLI flag.
+batch) and for verification. Use `livepeer-roboflow stream` for video sources;
+it is the CLI projection of stock Roboflow `InferencePipeline`, which keeps
+block instances alive across sequential frames.
 
 ## Event Triggers
 
@@ -71,7 +71,8 @@ All of these need tracked detections and a long-lived process.
 ## Duplicate Suppression
 
 - `roboflow_core/rate_limiter@v1` — enforce a cooldown between executions of
-  a downstream branch.
+  a downstream branch. Put this before expensive Livepeer image calls when
+  every frame does not need paid analysis.
 - Notification sinks accept `cooldown_seconds` directly — prefer that over a
   separate limiter when throttling a single sink.
 - `roboflow_core/delta_filter@v1` — suppress repeats by firing only on
@@ -98,8 +99,9 @@ All of these need tracked detections and a long-lived process.
   Good for evidence strips and recent-frame context.
 
 Neither is a broadcast clip engine: no seconds-long A/V pre/post-roll, no
-container muxing, no audio. Media-quality clip extraction belongs outside the
-graph, on the agent's copy of the source media.
+container muxing, no audio. Stock `InferencePipeline` injects video frames,
+not a live audio track. Media-quality clip extraction and live-audio demux
+belong outside the graph, on the agent's copy of the source media.
 
 ## The Boundary: What Stays Outside
 

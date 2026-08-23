@@ -53,7 +53,8 @@ explicit authorization, and never add it to workflow JSON or block inputs. It
 does not solve missing routing or missing request/response schemas.
 
 Never place credentials in workflow JSON, command arguments, generated files,
-or handoffs. Use `--timeout-seconds` to bound Livepeer provider work.
+or handoffs. Use `--timeout-seconds` with `run` and
+`--operation-timeout-seconds` with `stream` to bound Livepeer provider work.
 Realtime transcription streams at ~1x media duration; background long runs and
 keep building.
 

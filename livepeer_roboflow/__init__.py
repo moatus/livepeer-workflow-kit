@@ -7,11 +7,14 @@ graphs:
 - ``livepeer_roboflow.capabilities``  capability discovery + provider binding
 - ``livepeer_roboflow.runtime``       shared Livepeer runtime and provider clients
 - ``livepeer_roboflow.workflow_executor`` stock Roboflow execution boundary
+- ``livepeer_roboflow.workflow_pipeline`` stock Roboflow video pipeline boundary
 - ``livepeer_roboflow.packs``         workflow-pack loading
 - ``livepeer_roboflow.goldens``       portable example workflow catalog
-- ``livepeer_roboflow.cli``           the ``livepeer-roboflow`` CLI (validate/doctor/run/eject/list)
+- ``livepeer_roboflow.cli``           the ``livepeer-roboflow`` CLI
 
-Product contract: ``workflow + inputs [+ Livepeer runtime options] = Roboflow outputs``.
+Product contract: finite workflows use stock ``ExecutionEngine`` and video
+streams use stock ``InferencePipeline``. Livepeer is injected only for graphs
+containing Livepeer blocks.
 """
 
 from __future__ import annotations
@@ -27,6 +30,5 @@ _bootstrap()
 del _bootstrap
 
 __version__ = "0.1.0"
-SESSION_RUNTIME_VERSION = "0.1.0"
 
-__all__ = ["__version__", "SESSION_RUNTIME_VERSION"]
+__all__ = ["__version__"]
