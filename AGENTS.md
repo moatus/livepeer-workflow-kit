@@ -7,7 +7,11 @@ capabilities behind two providers. The normative target design is the runtime
 convergence specification at
 `docs/specifications/001-gateway-sdk-block-runtime-refactor.md`, authorized by
 `decisions/021-runtime-convergence.md` and amended by
-`decisions/028-stock-inference-pipeline-host.md`.
+`decisions/028-stock-inference-pipeline-host.md`. Persistent capability
+sessions and optional synchronized-media composition are governed by
+`decisions/029-streaming-capability-sessions-and-media-coordination.md` and
+`docs/specifications/004-streaming-capability-sessions.md` plus
+`docs/specifications/005-synchronized-media-ingress.md`.
 
 Status: converged on the two stock workflow hosts. The supported execution
 paths are finite `run` through Roboflow `ExecutionEngine` and streaming
@@ -32,6 +36,10 @@ evidence remain context only and are not product entrypoints.
   (`load_blocks()` plus manifests). No pack/recipe/session alternate runtimes.
   Applications (auto-clipper, live media) import the core; the core never
   imports applications.
+- Persistent capability sessions are provider/runtime resources selected by
+  reviewed interface profiles. They are not workflow hosts or per-frame block
+  state. Synchronized A/V policy and timeline joining stay in the optional
+  live-media application; the core `stream` command remains video-only.
 - Workflow JSON holds workflow decisions only — never credentials, providers,
   budgets, sessions, testing tiers, or evidence fields.
 - Do not add phase gates, evidence schemas, recorded-provider modes,

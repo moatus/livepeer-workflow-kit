@@ -6,6 +6,11 @@ ceiling, not a prerequisite; absence means unlimited SDK execution.
 Amended by Decision 028: stock Roboflow `InferencePipeline` is the supported
 long-lived video host alongside finite stock `ExecutionEngine` execution.
 
+Amended by Decision 029: the core may expose transport-neutral persistent
+capability sessions and synchronized-media library seams, while all dual-host
+A/V coordination remains in an optional application that the core never
+imports.
+
 ## Context
 
 The kit drifted from "Livepeer capabilities as normal Roboflow blocks" into a

@@ -2,11 +2,13 @@
 
 Status: Adopted — authorized by Decision 021 — Runtime Convergence
 (2026-08-17); amended by Decision 028 — Stock InferencePipeline Host
-(2026-08-22)
+(2026-08-22) and Decision 029 — Streaming Capability Sessions and Media
+Coordination (2026-08-23)
 Supersedes: the Gateway-SDK-only block-runtime refactor draft  
 Related decisions: Decision 015 — Proportional Rigor, Decision 020 — SDK
 Parity and Agent Spend Autonomy, and Decision 028 — Stock InferencePipeline
-Host
+Host; companion specifications 004 and 005 govern retained capability
+sessions and optional synchronized-media composition
 Scope: `livepeer-workflow-kit` authoring, Roboflow execution, Livepeer blocks,
 provider transports, and the agent skill
 

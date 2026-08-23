@@ -4,6 +4,9 @@ Status: Adopted — authorized by Decision 028 — Stock InferencePipeline Host
 (2026-08-22)
 Builds on: the Runtime Convergence Specification
 (`001-gateway-sdk-block-runtime-refactor.md`)  
+Complemented by: Streaming Capability Sessions Specification and Synchronized
+Media Ingress Specification; neither changes this specification's thin,
+video-only core `stream` command
 Scope: stock Roboflow `InferencePipeline` execution, Livepeer runtime injection,
 the `livepeer-roboflow` CLI, and the workflow-construction skill
 

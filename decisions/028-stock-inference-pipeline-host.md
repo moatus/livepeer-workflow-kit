@@ -6,6 +6,11 @@ Date: 2026-08-22
 
 Accepted.
 
+Complemented by Decision 029. Synchronized audio may be composed by an
+optional application through separate capability sessions, but the core
+`stream` host adopted here remains a thin, video-only stock
+`InferencePipeline` projection.
+
 ## Context
 
 Decision 021 restored the product boundary to stock Roboflow workflow execution

@@ -1,5 +1,10 @@
 # Decision 026 — Gateway SDK Connection Adapters
 
+Amended by Decision 029: reviewed persistent WebSocket and trickle profiles may
+expose retained capability sessions to optional applications under the shared
+runtime spend, cancellation, and exact-once cleanup contract. They no longer
+must be collapsed into one bounded result outside ordinary block execution.
+
 ## Context
 
 Gateway applications do not all use the same interaction shape. The public
@@ -74,6 +79,9 @@ valid only as interface-profile vocabulary (`trickle_session`,
 `live_media_session`, `byoc_request`, and `async_job`). Workflow Kit does not
 implement their adapters until a real profile needs one; selecting one fails
 with `gateway_connection_unavailable` and a deferred/not-implemented message.
+Decision 029 supplies the authorizing contract when a concrete streaming
+profile activates `trickle_session` or `live_media_session`; unsupported or
+profile-less families remain deferred.
 
 ## Supersessions
 
