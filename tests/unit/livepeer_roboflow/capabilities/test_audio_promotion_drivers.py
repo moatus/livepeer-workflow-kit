@@ -32,6 +32,7 @@ from livepeer_roboflow.capabilities.audio_promotions import (
 from livepeer_roboflow.capabilities.gateway_call import GenericGatewayCallDriver
 from livepeer_roboflow.finite_workflow import FiniteWorkflowError
 import livepeer_roboflow.runtime as runtime_module
+from tests.support.fakes import FakeGatewaySDK
 from tests.support.paths import repo_root
 
 
@@ -44,77 +45,6 @@ GATEWAY_ENV = {
     "LIVEPEER_GATEWAY_SIGNER_URL": "https://signer.invalid",
     "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": '{"Authorization":"Bearer fixture"}',
 }
-
-
-class FakeGatewaySDK:
-    def __init__(self, responses: Mapping[str, Any]) -> None:
-        self.responses = dict(responses)
-        self.selector_calls: list[Mapping[str, Any]] = []
-        self.call_runner_calls: list[Mapping[str, Any]] = []
-
-    async def runner_selector(
-        self,
-        *,
-        signer_url: str | None = None,
-        signer_headers: Mapping[str, str] | None = None,
-        discovery_url: str | None = None,
-        discovery_headers: Mapping[str, str] | None = None,
-        orchestrators: list[str] | None = None,
-        app: str | None = None,
-        timeout: float = 5.0,
-    ) -> Any:
-        self.selector_calls.append(
-            {
-                "signer_url": signer_url,
-                "signer_headers": dict(signer_headers or {}),
-                "discovery_url": discovery_url,
-                "discovery_headers": dict(discovery_headers or {}),
-                "orchestrators": list(orchestrators or []),
-                "app": app,
-                "timeout": timeout,
-            }
-        )
-        return SimpleNamespace(
-            candidates=[
-                SimpleNamespace(
-                    runner_id=f"fake-{app}",
-                    app=app,
-                    mode="single-shot",
-                )
-            ]
-        )
-
-    async def call_runner(
-        self,
-        *,
-        runner: Any,
-        payload: Mapping[str, Any],
-        method: str = "POST",
-        signer_url: str | None = None,
-        signer_headers: Mapping[str, str] | None = None,
-        timeout: float = 5.0,
-    ) -> Any:
-        self.call_runner_calls.append(
-            {
-                "runner": runner,
-                "payload": dict(payload),
-                "method": method,
-                "signer_url": signer_url,
-                "signer_headers": dict(signer_headers or {}),
-                "timeout": timeout,
-            }
-        )
-        response = self.responses[str(runner.app)]
-        body = response(dict(payload), str(runner.app)) if callable(response) else response
-        if isinstance(body, SimpleNamespace):
-            return body
-        return SimpleNamespace(data=body, content=None, content_type="application/json")
-
-    async def reserve_session(self, **_kwargs: Any) -> Any:
-        return SimpleNamespace()
-
-    async def start_scope(self, _orch_url: Any, _req: Any, **_kwargs: Any) -> Any:
-        return SimpleNamespace()
 
 
 def _runtime_with_sdk(monkeypatch: pytest.MonkeyPatch, sdk: FakeGatewaySDK) -> Any:

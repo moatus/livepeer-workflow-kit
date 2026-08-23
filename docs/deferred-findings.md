@@ -10,6 +10,12 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
 
 ## Open
 
+- [SPEC 006 phase 3 review, 2026-08-23] Test infrastructure follow-up —
+  `tests.support.fakes.FakeGatewaySDK` covers only the no-ceiling
+  promotion-driver `runner_selector`/`call_runner` surface currently shared by
+  unit tests. Do not infer SDK `LiveRunnerCallResult`, `max_price`, or
+  `payment_authorizer` behavior from it until a shared fake is needed by tests
+  that assert capped Gateway SDK execution.
 - [Advertised capability Phase 7 blind validation, 2026-08-20] Product debt —
   the verified `vllm/qwen3-coder-30b` profile remains usable through
   `livepeer_gateway_call@v1`, but the typed

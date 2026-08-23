@@ -9,21 +9,7 @@ from roboflow_livepeer_blocks.client import (
     aggregate_transcriptions,
 )
 from roboflow_livepeer_blocks.nemo_client import NemoDiarizedTranscriptionClient
-
-
-class FakeResponse:
-    def __init__(self, body, status_code=200, headers=None):
-        self._body = body
-        self.status_code = status_code
-        self.headers = headers or {}
-        self.text = str(body)
-
-    def json(self):
-        return self._body
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError(self.status_code)
+from tests.support.fakes import FakeHTTPResponse
 
 
 class FakeHttpClient:
@@ -36,7 +22,7 @@ class FakeHttpClient:
     def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
         if url.endswith("/v1/jobs"):
-            return FakeResponse(
+            return FakeHTTPResponse(
                 {
                     "job_id": "job-1",
                     "work_id": "work-1",
@@ -44,16 +30,18 @@ class FakeHttpClient:
                     "mode": "handoff",
                     "payment_envelope": "pay",
                     "settle_endpoint": "/v1/jobs/job-1/settle",
-                }
+                },
+                json_body_text=False,
             )
         if url.endswith("/v1/cap"):
-            return FakeResponse(
+            return FakeHTTPResponse(
                 self.broker_body,
                 status_code=self.broker_status,
                 headers=self.broker_headers,
+                json_body_text=False,
             )
         if url.endswith("/settle"):
-            return FakeResponse({"ok": True})
+            return FakeHTTPResponse({"ok": True}, json_body_text=False)
         raise AssertionError(url)
 
 
@@ -110,30 +98,46 @@ class FakeNemoHttpClient:
     def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
         if url.endswith("/live/sessions"):
-            return FakeResponse(
+            return FakeHTTPResponse(
                 {"session_id": kwargs["json"].get("session_id", "live_1"), "status": "active"},
                 status_code=self.status_code,
                 headers=self.headers,
+                json_body_text=False,
             )
         if "/live/sessions/" in url and url.endswith("/audio"):
-            return FakeResponse(
+            return FakeHTTPResponse(
                 {"session_id": url.split("/live/sessions/")[1].split("/")[0], "event_type": "audio.ingested"},
                 status_code=self.status_code,
                 headers=self.headers,
+                json_body_text=False,
             )
         if "/live/sessions/" in url and url.endswith("/finish"):
-            return FakeResponse(
+            return FakeHTTPResponse(
                 {"session_id": url.split("/live/sessions/")[1].split("/")[0], "event_type": "session.finished"},
                 status_code=self.status_code,
                 headers=self.headers,
+                json_body_text=False,
             )
         if url.endswith("/v1/audio/transcriptions"):
-            return FakeResponse(self.openai_body, status_code=self.status_code, headers=self.headers)
-        return FakeResponse(self.body, status_code=self.status_code, headers=self.headers)
+            return FakeHTTPResponse(
+                self.openai_body,
+                status_code=self.status_code,
+                headers=self.headers,
+                json_body_text=False,
+            )
+        return FakeHTTPResponse(
+            self.body,
+            status_code=self.status_code,
+            headers=self.headers,
+            json_body_text=False,
+        )
 
     def get(self, url, **kwargs):
         self.calls.append((url, kwargs))
-        return FakeResponse({"session_id": url.rsplit("/", 1)[-1], "status": "active"})
+        return FakeHTTPResponse(
+            {"session_id": url.rsplit("/", 1)[-1], "status": "active"},
+            json_body_text=False,
+        )
 
 
 def test_transcribe_chunk_uses_direct_handoff_flow(tmp_path):

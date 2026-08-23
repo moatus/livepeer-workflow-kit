@@ -29,21 +29,7 @@ from roboflow_livepeer_blocks.providers import (
     ProviderConfigurationError,
     is_image_understanding_offering,
 )
-
-
-class FakeResponse:
-    def __init__(self, body, *, status_code=200, headers=None):
-        self._body = body
-        self.status_code = status_code
-        self.headers = headers or {}
-        self.text = str(body)
-
-    def json(self):
-        return self._body
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError(self.status_code)
+from tests.support.fakes import FakeHTTPResponse
 
 
 @pytest.mark.parametrize(
@@ -136,7 +122,7 @@ class PaidJobHttpClient:
     def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
         if url.endswith("/v1/jobs"):
-            return FakeResponse(
+            return FakeHTTPResponse(
                 {
                     "job_id": "job-1",
                     "work_id": "work-1",
@@ -144,15 +130,17 @@ class PaidJobHttpClient:
                     "mode": "handoff",
                     "payment_envelope": {"authorization": "payment"},
                     "settle_endpoint": "/v1/jobs/job-1/settle",
-                }
+                },
+                json_body_text=False,
             )
         if url == "https://broker.example/v1/cap":
-            return FakeResponse(
+            return FakeHTTPResponse(
                 self.broker_body,
                 headers={"Livepeer-Work-Units": str(self.actual_units)},
+                json_body_text=False,
             )
         if url.endswith("/settle"):
-            return FakeResponse({"ok": True})
+            return FakeHTTPResponse({"ok": True}, json_body_text=False)
         raise AssertionError(url)
 
 
@@ -617,7 +605,11 @@ def test_paid_job_settlement_failure_does_not_mask_broker_timeout():
         def post(self, url, **kwargs):
             if url.endswith("/settle"):
                 self.calls.append((url, kwargs))
-                return FakeResponse({"error": "settlement unavailable"}, status_code=503)
+                return FakeHTTPResponse(
+                    {"error": "settlement unavailable"},
+                    status_code=503,
+                    json_body_text=False,
+                )
             return super().post(url, **kwargs)
 
     http = SettlementFailureClient({"unused": True})

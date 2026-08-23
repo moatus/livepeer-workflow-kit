@@ -11,82 +11,7 @@ from roboflow_livepeer_blocks.livepeer_realtime_client import (
     LivepeerRemoteTrueStreamingWebSocketClient,
 )
 from roboflow_livepeer_blocks.true_streaming import _true_streaming_result_payload
-
-
-class FakeResponse:
-    def __init__(self, body, status_code=200, headers=None):
-        self._body = body
-        self.status_code = status_code
-        self.headers = headers or {}
-        self.text = json.dumps(body) if isinstance(body, (dict, list)) else str(body)
-
-    def json(self):
-        return self._body
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError(self.status_code)
-
-
-class FakeRealtimeHttpClient:
-    def __init__(self):
-        self.calls = []
-
-    def get(self, url, **kwargs):
-        self.calls.append(("get", url, kwargs))
-        if url.endswith("/v1/capabilities"):
-            return FakeResponse(
-                {
-                    "items": [
-                        {
-                            "name": "openai:audio-transcriptions",
-                            "work_unit": "seconds",
-                            "offerings": [
-                                {
-                                    "id": "nemo-meeting-stream",
-                                    "work_unit": "seconds",
-                                    "extra": {
-                                        "interaction_mode": "ws-realtime@v0",
-                                        "streaming": {"sample_rate": 16000},
-                                    },
-                                }
-                            ],
-                        }
-                    ]
-                }
-            )
-        raise AssertionError(url)
-
-    def post(self, url, **kwargs):
-        self.calls.append(("post", url, kwargs))
-        if url.endswith("/v1/sessions"):
-            return FakeResponse(
-                {
-                    "session_id": "loc-session-1",
-                    "work_id": "work-1",
-                    "broker_url": "https://broker.example",
-                    "mode": "ws-realtime@v0",
-                    "payment_envelope": "pay",
-                    "expected_value_wei": 10,
-                    "funded_value_wei": 20,
-                    "refill_endpoint": "/v1/sessions/loc-session-1/refill",
-                    "close_endpoint": "/v1/sessions/loc-session-1/close",
-                    "opened_at": "2026-06-11T17:00:00Z",
-                }
-            )
-        if url.endswith("/close"):
-            return FakeResponse(
-                {
-                    "session_id": "loc-session-1",
-                    "work_id": "work-1",
-                    "actual_units": kwargs["json"]["actual_units"],
-                    "billed_value_wei": 10,
-                    "refund_wei": 10,
-                    "outcome": kwargs["json"].get("outcome", ""),
-                    "closed_at": "2026-06-11T17:01:00Z",
-                }
-            )
-        raise AssertionError(url)
+from tests.support.fakes import FakeHTTPResponse, FakeRealtimeHttpClient
 
 
 class FakeLocChunkingHttpClient:
@@ -96,7 +21,7 @@ class FakeLocChunkingHttpClient:
     def post(self, url, **kwargs):
         self.calls.append(("post", url, kwargs))
         if url.endswith("/v1/jobs"):
-            return FakeResponse(
+            return FakeHTTPResponse(
                 {
                     "job_id": "job-fallback-1",
                     "work_id": "work-fallback-1",
@@ -107,12 +32,12 @@ class FakeLocChunkingHttpClient:
                 }
             )
         if url == "https://fallback-broker.example/v1/cap":
-            return FakeResponse(
+            return FakeHTTPResponse(
                 {"text": "fallback hello"},
                 headers={"Livepeer-Work-Units": "1"},
             )
         if url.endswith("/settle"):
-            return FakeResponse({"ok": True})
+            return FakeHTTPResponse({"ok": True})
         raise AssertionError(url)
 
 
