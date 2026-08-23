@@ -1,4 +1,4 @@
-"""M3 bounded ``text.completion`` T0 and real-SDK loopback T1 contracts."""
+"""Bounded ``text.completion`` recorded-adapter and real-SDK loopback contracts."""
 
 from __future__ import annotations
 
@@ -14,7 +14,9 @@ from typing import Any, Awaitable, Callable, Mapping
 import pytest
 from aiohttp import web
 
-livepeer_gateway = pytest.importorskip("livepeer_gateway", reason="M3 T1 requires SDK 1.x")
+livepeer_gateway = pytest.importorskip(
+    "livepeer_gateway", reason="real-SDK loopback requires SDK 1.x"
+)
 
 from livepeer_roboflow.capabilities import (  # noqa: E402
     CapabilityManifestEntry,
@@ -695,7 +697,7 @@ def test_recorded_old_and_uncredentialed_observations_emit_no_current_claims() -
             assert absent not in item
 
 
-def test_cli_capabilities_and_search_keep_m3_bounds_visible_offline(
+def test_cli_capabilities_and_search_keep_completion_bounds_visible_offline(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1089,7 +1091,7 @@ def test_cli_normalized_result_keeps_safe_digest_after_nested_redaction() -> Non
 
 
 @dataclass
-class _M3Protocol:
+class _TextCompletionProtocol:
     base_url: str = ""
     runner_calls: int = 0
     discovery_calls: int = 0
@@ -1139,9 +1141,9 @@ class _M3Protocol:
 
 
 def _run_protocol(
-    scenario: Callable[[_M3Protocol], Awaitable[Any]],
+    scenario: Callable[[_TextCompletionProtocol], Awaitable[Any]],
 ) -> Any:
-    protocol = _M3Protocol()
+    protocol = _TextCompletionProtocol()
     app = web.Application()
     app.router.add_get("/discovery", protocol.discovery)
     app.router.add_post("/sign-orchestrator-info", protocol.signer_info)
@@ -1154,7 +1156,7 @@ def _run_protocol(
     return run_loopback_app_sync(app, run_scenario)
 
 
-def _sdk_adapter(protocol: _M3Protocol) -> TextCompletionCapabilityAdapter:
+def _sdk_adapter(protocol: _TextCompletionProtocol) -> TextCompletionCapabilityAdapter:
     config = GatewaySDKConfig(
         signer_url=protocol.base_url,
         signer_headers={"Authorization": "Bearer m3-signer-secret"},
@@ -1189,7 +1191,9 @@ def _sdk_adapter(protocol: _M3Protocol) -> TextCompletionCapabilityAdapter:
 
 
 def test_t1_real_sdk_loopback_uses_exact_native_body_once_and_normalizes() -> None:
-    async def scenario(protocol: _M3Protocol) -> tuple[dict[str, Any], _M3Protocol]:
+    async def scenario(
+        protocol: _TextCompletionProtocol,
+    ) -> tuple[dict[str, Any], _TextCompletionProtocol]:
         result = await _sdk_adapter(protocol).acall(
             {"prompt": "Reply with OK."},
             provider="gateway_sdk",
@@ -1243,7 +1247,9 @@ def test_t1_real_sdk_loopback_uses_exact_native_body_once_and_normalizes() -> No
 def test_t1_timeout_and_hostile_response_fail_once_without_fallback(
     mode: str, timeout: float, code: str, may_have_been_charged: bool
 ) -> None:
-    async def scenario(protocol: _M3Protocol) -> tuple[dict[str, Any], _M3Protocol]:
+    async def scenario(
+        protocol: _TextCompletionProtocol,
+    ) -> tuple[dict[str, Any], _TextCompletionProtocol]:
         protocol.mode = mode
         result = await _sdk_adapter(protocol).acall(
             {"prompt": "ok"},
@@ -1265,7 +1271,9 @@ def test_t1_timeout_and_hostile_response_fail_once_without_fallback(
 
 
 def test_t1_unknown_or_mismatched_application_stops_before_discovery() -> None:
-    async def scenario(protocol: _M3Protocol) -> tuple[dict[str, Any], _M3Protocol]:
+    async def scenario(
+        protocol: _TextCompletionProtocol,
+    ) -> tuple[dict[str, Any], _TextCompletionProtocol]:
         entry = _entry(contract_application="different/app")
         config = GatewaySDKConfig(
             signer_url=protocol.base_url,
@@ -1295,8 +1303,8 @@ def test_t1_unknown_or_mismatched_application_stops_before_discovery() -> None:
     assert result["data"]["code"] == "sdk_application_contract_mismatch"
 
 
-def test_m3_reserved_discriminator_is_the_registered_m4_task_block() -> None:
-    """M4 consumes M3's reserved identity without changing the M3 profile."""
+def test_text_completion_discriminator_is_registered_exactly_once() -> None:
+    """The text-completion discriminator is registered by exactly one block."""
 
     from typing import get_args
 

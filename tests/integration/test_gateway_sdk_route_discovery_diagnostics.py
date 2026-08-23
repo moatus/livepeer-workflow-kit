@@ -1,4 +1,4 @@
-"""Offline adversarial coverage for the M5 doctor diagnostic patch (T1-T14)."""
+"""Offline adversarial coverage for route-discovery doctor diagnostics."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ from typing import Any, Mapping
 import pytest
 
 livepeer_gateway = pytest.importorskip(
-    "livepeer_gateway", reason="M5 diagnostics require SDK 1.x"
+    "livepeer_gateway", reason="route-discovery diagnostics require SDK 1.x"
 )
 jsonschema = pytest.importorskip(
-    "jsonschema", reason="M5 diagnostics validate generated route schemas"
+    "jsonschema", reason="route-discovery diagnostics validate generated route schemas"
 )
 
 from livepeer_roboflow import cli
