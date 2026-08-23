@@ -1,7 +1,8 @@
 """Durable domain event contract (``livepeer.event.v1``).
 
-Events are first-class product output, not just block return values. The session runtime
-appends them to ``events.jsonl``. See the spec "Durable Event Contract".
+Events are optional observed product output, not block execution state. When a
+caller records them, they are appended to ``events.jsonl``. See the spec
+"Durable Event Contract".
 """
 
 from __future__ import annotations

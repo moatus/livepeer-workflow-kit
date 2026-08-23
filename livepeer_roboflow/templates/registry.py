@@ -12,8 +12,8 @@ One active portable template ships today:
 
 The former ``stream_transcription_path`` constant remains importable only for
 legacy compatibility. It is deliberately absent from :data:`TEMPLATES` because
-Roboflow has no audio input kind; audio capture and transcription orchestration
-belong to the supervised session runtime.
+Roboflow has no audio input kind; live audio capture and A/V orchestration stay
+outside the core workflow hosts.
 
 Expansion is **deterministic**: step ids are derived from ``prefix`` + the step's ordinal
 index, with no randomness, time, or hashing. Re-running ``materialize`` with the same

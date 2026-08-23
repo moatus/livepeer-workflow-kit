@@ -1,13 +1,13 @@
-"""Source adapter registry, resolver, doctor, and lifecycle owner."""
+"""Optional source adapter registry and preflight helpers."""
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Mapping, Optional
 
-from ..session_runtime.timebase import MediaTimebase
 from .adapters import (
     BUILTIN_ADAPTER_TYPES,
     CommandAdapter,
@@ -33,18 +33,6 @@ class ResolvedSource:
         if not self._closed:
             self.adapter.stop()
             self._closed = True
-
-    def open_audio_tap(self) -> Any:
-        opener = getattr(self.adapter, "open_audio_tap", None)
-        if not callable(opener):
-            raise RuntimeError(
-                f"adapter {self.adapter.adapter_id!r} has no runtime-readable audio tap"
-            )
-        return opener()
-
-    @property
-    def media_pts_tracker(self) -> Any:
-        return getattr(self.adapter, "media_pts_tracker", None)
 
     def __enter__(self) -> SourcePlan:
         return self.plan
@@ -74,13 +62,6 @@ class ChainedResolvedSource:
             metadata=metadata,
         )
         self._closed = False
-
-    def open_audio_tap(self) -> Any:
-        return self.branch.open_audio_tap()
-
-    @property
-    def media_pts_tracker(self) -> Any:
-        return self.branch.media_pts_tracker
 
     def stop(self) -> None:
         if self._closed:
@@ -126,14 +107,14 @@ class SourceAdapterRegistry:
         *,
         session_id: str,
         session_dir: Path,
-        timebase: Optional[MediaTimebase | dict[str, Any]] = None,
+        timebase: Optional[Mapping[str, Any] | Any] = None,
     ) -> ResolvedSource:
-        if isinstance(timebase, MediaTimebase):
-            timebase_dict = timebase.as_dict()
-        elif isinstance(timebase, dict):
+        if isinstance(timebase, Mapping):
             timebase_dict = dict(timebase)
+        elif hasattr(timebase, "as_dict") and callable(timebase.as_dict):
+            timebase_dict = dict(timebase.as_dict())
         else:
-            timebase_dict = MediaTimebase.now().as_dict()
+            timebase_dict = _default_timebase()
         context = SourceContext(
             session_id=session_id,
             session_dir=Path(session_dir),
@@ -259,7 +240,7 @@ def resolve_source(
     session_id: str,
     session_dir: Path,
     registry: Optional[SourceAdapterRegistry] = None,
-    timebase: Optional[MediaTimebase | dict[str, Any]] = None,
+    timebase: Optional[Mapping[str, Any] | Any] = None,
 ) -> ResolvedSource:
     return (registry or default_registry()).resolve_source(
         uri,
@@ -267,6 +248,20 @@ def resolve_source(
         session_dir=session_dir,
         timebase=timebase,
     )
+
+
+def _utc_now_iso() -> str:
+    text = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    return text[:-6] + "Z" if text.endswith("+00:00") else text
+
+
+def _default_timebase() -> dict[str, Any]:
+    now = _utc_now_iso()
+    return {
+        "kind": "media",
+        "session_started_at": now,
+        "media_time_zero_wallclock": now,
+    }
 
 
 __all__ = [

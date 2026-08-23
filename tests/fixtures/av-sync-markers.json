@@ -1,9 +1,0 @@
-{
-  "clock": "shared_upstream_pts",
-  "markers": [
-    {"name": "clap-1", "video_pts_seconds": 1.000, "audio_pts_seconds": 1.008},
-    {"name": "clap-2", "video_pts_seconds": 3.500, "audio_pts_seconds": 3.493},
-    {"name": "clap-3", "video_pts_seconds": 7.250, "audio_pts_seconds": 7.259}
-  ],
-  "max_allowed_drift_seconds": 0.020
-}

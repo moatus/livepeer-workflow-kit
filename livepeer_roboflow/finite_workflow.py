@@ -13,7 +13,6 @@ import math
 import re
 from copy import deepcopy
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -533,36 +532,6 @@ def parse_max_price_wei(value: Any) -> str:
     return raw
 
 
-def parse_gateway_timeout_seconds(value: Any) -> str:
-    if isinstance(value, bool) or not isinstance(value, (str, int, Decimal)):
-        raise FiniteWorkflowError(
-            "gateway_timeout_invalid",
-            "--timeout-seconds must be an exact decimal in (0, 5]",
-        )
-    raw = str(value)
-    if not re.fullmatch(r"(?:[1-9][0-9]*|0\.[0-9]*[1-9]|[1-9][0-9]*\.[0-9]+)", raw):
-        raise FiniteWorkflowError(
-            "gateway_timeout_invalid",
-            "--timeout-seconds must be an exact decimal in (0, 5]",
-        )
-    fractional = raw.partition(".")[2]
-    if len(fractional) > 9:
-        raise FiniteWorkflowError(
-            "gateway_timeout_invalid", "--timeout-seconds has excess precision"
-        )
-    try:
-        parsed = Decimal(raw)
-    except InvalidOperation:
-        raise FiniteWorkflowError(
-            "gateway_timeout_invalid", "--timeout-seconds is malformed"
-        ) from None
-    if not parsed.is_finite() or not Decimal(0) < parsed <= Decimal(5):
-        raise FiniteWorkflowError(
-            "gateway_timeout_invalid", "--timeout-seconds must be in (0, 5]"
-        )
-    return raw
-
-
 def validate_public_workflow(
     workflow: Mapping[str, Any], *, require_stock_parser: bool
 ) -> None:
@@ -905,7 +874,6 @@ __all__ = [
     "cost_from_capability_result",
     "load_gateway_route_observation",
     "load_finite_workflow",
-    "parse_gateway_timeout_seconds",
     "parse_max_price_wei",
     "prepayment_run_cost",
     "unknown_run_cost",

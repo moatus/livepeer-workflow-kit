@@ -1,4 +1,4 @@
-"""Library ingest: source adapters, normalized AV plans, and lifecycle ownership."""
+"""Optional source normalization and preflight helpers."""
 
 from .adapters import (
     BrowserAdapter,
@@ -16,7 +16,6 @@ from .adapters import (
     ScreenAdapter,
     SourceAdapter,
 )
-from .audio import RuntimeAudioTranscriptionRunner
 from .models import (
     AdapterRequirements,
     AudioTap,
@@ -27,12 +26,6 @@ from .models import (
     SourcePlan,
     SourceResolutionError,
 )
-from .pipeline import (
-    AVInferencePipelineRunner,
-    InferencePipelineWorkflowRunner,
-    workflow_uses_image_input,
-)
-from .pts import AudioPtsSpan, MediaPtsTracker, TimestampedPcmReader
 from .registry import (
     ChainedResolvedSource,
     ResolvedSource,
@@ -49,7 +42,6 @@ from .templates import (
 
 __all__ = [
     "AdapterRequirements",
-    "AVInferencePipelineRunner",
     "AudioTap",
     "BrowserAdapter",
     "CommandAdapter",
@@ -60,7 +52,6 @@ __all__ = [
     "FfmpegFanoutAdapter",
     "HlsAdapter",
     "HttpAdapter",
-    "InferencePipelineWorkflowRunner",
     "ListenerPlan",
     "MediaMtxAdapter",
     "MicrophoneAdapter",
@@ -68,7 +59,6 @@ __all__ = [
     "PreflightResult",
     "ResolvedSource",
     "RtmpPullAdapter",
-    "RuntimeAudioTranscriptionRunner",
     "RtspAdapter",
     "ScreenAdapter",
     "SourceAdapter",
@@ -82,8 +72,4 @@ __all__ = [
     "load_template_adapter",
     "resolve_source",
     "validate_template_definition",
-    "workflow_uses_image_input",
-    "AudioPtsSpan",
-    "MediaPtsTracker",
-    "TimestampedPcmReader",
 ]

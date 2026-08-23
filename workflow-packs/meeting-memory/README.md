@@ -45,7 +45,8 @@ livepeer-roboflow run meeting-memory \
   --json
 ```
 
-Use `gateway_sdk` only with an exact native ceiling.
+Use `gateway_sdk` when Gateway credentials are configured; add
+`--max-price-wei` only when the caller wants a hard cumulative spend ceiling.
 
 ## Capabilities and outputs
 

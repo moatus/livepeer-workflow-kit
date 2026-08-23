@@ -1,14 +1,7 @@
 from __future__ import annotations
 
 import io
-import json
 import os
-import shutil
-import struct
-import subprocess
-import sys
-import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,35 +11,28 @@ import pytest
 
 from livepeer_roboflow.ingest import (
     BrowserAdapter,
-    AudioTap,
-    AVInferencePipelineRunner,
     CommandAdapter,
     DeviceAdapter,
     FileAdapter,
     FfmpegFanoutAdapter,
     HlsAdapter,
     HttpAdapter,
-    InferencePipelineWorkflowRunner,
     MediaMtxAdapter,
-    MediaPtsTracker,
     MicrophoneAdapter,
     ObsAdapter,
     ResolvedSource,
     RtmpPullAdapter,
-    RuntimeAudioTranscriptionRunner,
     RtspAdapter,
     ScreenAdapter,
     SourceAdapterRegistry,
     SourceContext,
-    SourceResolutionError,
     SourcePlan,
+    SourceResolutionError,
     TemplateValidationError,
     default_registry,
     load_template_adapter,
     validate_template_definition,
 )
-from livepeer_roboflow.session_runtime.timebase import MediaTimebase, SharedAVTimebase
-from livepeer_roboflow.session_runtime.normalize import normalize_result
 from roboflow_livepeer_blocks.image_blocks import (
     Batch,
     LivepeerImageScreenUnderstandingV1,
@@ -86,11 +72,15 @@ class ProcessFactory:
 
 @pytest.fixture
 def context(tmp_path: Path) -> SourceContext:
-    mapping = MediaTimebase(
-        session_started_at="2026-07-19T12:00:00.000Z",
-        media_time_zero_wallclock="2026-07-19T12:00:01.000Z",
+    return SourceContext(
+        "source_preflight",
+        tmp_path,
+        {
+            "kind": "media",
+            "session_started_at": "2026-07-19T12:00:00.000Z",
+            "media_time_zero_wallclock": "2026-07-19T12:00:01.000Z",
+        },
     )
-    return SourceContext("sess_ingest", tmp_path, mapping.as_dict())
 
 
 def test_tier1_file_and_device_are_process_free(
@@ -392,7 +382,41 @@ def test_yaml_template_rejects_untrusted_config_edges(tmp_path: Path) -> None:
         load_template_adapter(linked)
 
 
-def test_single_upstream_ffmpeg_fanout_exposes_runtime_audio_reader(
+def test_ingest_public_surface_is_source_preflight_only() -> None:
+    import livepeer_roboflow.ingest as ingest
+
+    for obsolete in (
+        "AVInferencePipelineRunner",
+        "InferencePipelineWorkflowRunner",
+        "RuntimeAudioTranscriptionRunner",
+        "MediaPtsTracker",
+        "TimestampedPcmReader",
+        "AudioPtsSpan",
+    ):
+        assert not hasattr(ingest, obsolete)
+    assert not (Path(__file__).resolve().parents[1] / "livepeer_roboflow/ingest/pts.py").exists()
+
+
+def test_source_normalization_has_no_session_runtime_or_audio_pts_imports() -> None:
+    import ast
+
+    root = Path(__file__).resolve().parents[1]
+    for path in sorted((root / "livepeer_roboflow" / "ingest").glob("*.py")):
+        relative = str(path.relative_to(root))
+        tree = ast.parse((root / relative).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert "session_runtime" not in (node.module or "")
+                assert not (node.module or "").endswith(".pipeline")
+                assert not (node.module or "").endswith(".pts")
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert "session_runtime" not in alias.name
+                    assert not alias.name.endswith(".pipeline")
+                    assert not alias.name.endswith(".pts")
+
+
+def test_single_upstream_ffmpeg_fanout_normalizes_source_plan(
     context: SourceContext,
 ) -> None:
     factory = ProcessFactory()
@@ -409,800 +433,8 @@ def test_single_upstream_ffmpeg_fanout_exposes_runtime_audio_reader(
     assert plan.metadata["upstream_open_count"] == 1
     assert plan.metadata["finite_source"] is False
     assert plan.video_uri != upstream
-    assert adapter.open_audio_tap().read() == b"pcm"
-
-
-def test_shared_pts_timebase_sync_fixture_stays_within_drift_budget() -> None:
-    fixture = json.loads(
-        (Path(__file__).parent / "fixtures" / "av-sync-markers.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    clock = SharedAVTimebase(
-        MediaTimebase("2026-07-19T12:00:00.000Z")
-    )
-    drifts = [
-        clock.marker_drift_seconds(
-            audio_pts_seconds=marker["audio_pts_seconds"],
-            video_pts_seconds=marker["video_pts_seconds"],
-        )
-        for marker in fixture["markers"]
-    ]
-    assert max(drifts) <= fixture["max_allowed_drift_seconds"]
-    assert clock.observe("video", 1.0) == 1.0
-    assert clock.observe("audio", 1.008) == pytest.approx(1.008)
-    assert clock.snapshot()["clock_source"] == "shared_upstream_pts"
-
-
-def test_pts_side_channel_preserves_track_offset_and_normalizes_common_origin() -> None:
-    tracker = MediaPtsTracker(
-        io.BytesIO(
-            b"[Parsed_ashowinfo_2 @ x] n:0 pts:100820 pts_time:100.82 "
-            b"nb_samples:1024\n"
-            b"[Parsed_showinfo_1 @ x] n: 0 pts:100000 pts_time:100.0 duration:40\n"
-        )
-    )
-    assert tracker.video_pts(0) == 0.0
-    assert tracker.audio_pts(0) == pytest.approx(0.82)
-    assert tracker.snapshot()["origin_input_pts_seconds"] == 100.0
-
-
-def test_pts_side_channel_parses_coalesced_audio_and_video_records() -> None:
-    tracker = MediaPtsTracker(
-        io.BytesIO(
-            b"[Parsed_ashowinfo_2 @ x] n:0 pts:0 pts_time:0 nb_samples:1024 "
-            b"[Parsed_showinfo_1 @ x] n: 0 pts:0 pts_time:0 duration:40 "
-            b"[Parsed_ashowinfo_2 @ x] n:1 pts:1024 pts_time:0.064 "
-            b"nb_samples:1024\n"
-        )
-    )
-    assert tracker.audio_pts(1_500) == pytest.approx(1_500 / 16_000)
-    assert tracker.video_pts(0) == 0.0
-    assert tracker.snapshot()["audio_span_count"] == 2
-    assert tracker.snapshot()["audio_sample_count"] == 2_048
-
-
-def test_pts_side_channel_does_not_join_interleaved_incomplete_records() -> None:
-    tracker = MediaPtsTracker(
-        io.BytesIO(
-            b"[Parsed_ashowinfo_2 @ x] n:0 pts:0 pts_time:0 "
-            b"[Parsed_showinfo_1 @ x] n: 0 pts:0 pts_time:0 duration:40 "
-            b"[Parsed_ashowinfo_2 @ x] n:1 pts:1024 pts_time:0.064 "
-            b"nb_samples:1024\n"
-        )
-    )
-    assert tracker.video_pts(0) == 0.0
-    assert tracker.audio_pts(1_500) == pytest.approx(1_500 / 16_000)
-    assert tracker.snapshot()["audio_span_count"] == 1
-    assert tracker.snapshot()["audio_sample_count"] == 2_048
-
-
-def test_pts_side_channel_missing_log_record_does_not_shift_later_pcm_offsets() -> None:
-    tracker = MediaPtsTracker(
-        io.BytesIO(
-            b"[Parsed_ashowinfo_3 @ x] n:0 pts:0 pts_time:0 nb_samples:1024 "
-            b"[Parsed_showinfo_1 @ x] n: 0 pts:0 pts_time:0 duration:40 "
-            # FFmpeg stderr can lose/coalesce a log record under concurrent filters.
-            # n:1 is deliberately absent; n:2 must still map to PCM sample 2048.
-            b"[Parsed_ashowinfo_3 @ x] n:2 pts:2048 pts_time:0.128 "
-            b"nb_samples:1024\n"
-        )
-    )
-    assert tracker.audio_pts(1_500) == pytest.approx(1_500 / 16_000)
-    assert tracker.audio_pts(2_500) == pytest.approx(2_500 / 16_000)
-    assert tracker.snapshot()["audio_span_count"] == 2
-    assert tracker.snapshot()["audio_sample_count"] == 3_072
-
-
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is required")
-def test_real_ffmpeg_fanout_preserves_generated_av_sync(
-    tmp_path: Path,
-    context: SourceContext,
-) -> None:
-    """Demux one generated input and measure its real flash/tone marker drift."""
-
-    source = tmp_path / "synchronized-source.mp4"
-    video_capture = tmp_path / "fanout-video.ts"
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            (
-                "color=c=black:s=160x120:r=25:d=3,"
-                "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:"
-                "enable='between(t,1,1.12)'"
-            ),
-            "-f",
-            "lavfi",
-            "-i",
-            (
-                "aevalsrc=if(between(t\\,1\\,1.12)\\,"
-                "0.8*sin(2*PI*1000*t)\\,0):s=16000:d=3"
-            ),
-            "-shortest",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            str(source),
-        ],
-        check=True,
-    )
-
-    adapter = FfmpegFanoutAdapter()
-    plan = adapter.start(
-        f"fanout://local?source={quote(str(source), safe='')}",
-        context,
-    )
-    consumer: subprocess.Popen[bytes] | None = None
-    try:
-        # ffmpeg creates the TCP listener asynchronously. Retry only connection-refused
-        # consumers; every attempt still consumes the fanout's single local branch.
-        for _ in range(30):
-            consumer = subprocess.Popen(
-                [
-                    "ffmpeg",
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-y",
-                    "-i",
-                    str(plan.video_uri),
-                    "-map",
-                    "0:v:0",
-                    "-c",
-                    "copy",
-                    str(video_capture),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-            )
-            time.sleep(0.08)
-            if consumer.poll() is None:
-                break
-            time.sleep(0.05)
-        assert consumer is not None and consumer.poll() is None
-
-        pcm_reader = adapter.open_audio_tap()
-        pcm = pcm_reader.read()
-        consumer.wait(timeout=10)
-        assert consumer.returncode == 0
-    finally:
-        if consumer is not None and consumer.poll() is None:
-            consumer.terminate()
-            consumer.wait(timeout=3)
-        adapter.stop()
-
-    assert plan.metadata["upstream_open_count"] == 1
-    assert plan.metadata["finite_source"] is True
-    argv = plan.metadata["argv"]
-    assert argv.count("-i") == 1
-    assert video_capture.is_file()
-    assert pcm
-
-    metadata = subprocess.run(
-        [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(video_capture),
-            "-vf",
-            "signalstats,metadata=print:file=-",
-            "-an",
-            "-f",
-            "null",
-            "-",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    video_marker: float | None = None
-    video_marker_frame: int | None = None
-    current_pts: float | None = None
-    current_frame: int | None = None
-    for line in metadata.splitlines():
-        if line.startswith("frame:"):
-            current_frame = int(line.split()[0].split(":", 1)[1])
-            current_pts = float(line.split("pts_time:", 1)[1])
-        elif line.startswith("lavfi.signalstats.YAVG="):
-            if float(line.split("=", 1)[1]) > 200:
-                video_marker = current_pts
-                video_marker_frame = current_frame
-                break
-    assert video_marker is not None and video_marker_frame is not None
-
-    samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
-    audio_sample = next(
-        index for index, value in enumerate(samples) if abs(value) > 4_000
-    )
-    # The product interface derives both values from ffmpeg filter PTS. PCM byte zero
-    # is never treated as an upstream timestamp.
-    audio_marker = pcm_reader.pts_for_sample(audio_sample)
-    video_marker_pts = adapter.media_pts_tracker.video_pts(video_marker_frame)
-    assert audio_marker is not None and video_marker_pts is not None
-    drift = abs(audio_marker - video_marker_pts)
-    # AAC and ffmpeg's 16 kHz ashowinfo path are quantized in 1,024-sample
-    # spans (64 ms).  The product gate's explicit bound is 100 ms.
-    assert drift <= 0.1
-
-
-def test_normalization_merges_video_frames_and_runtime_audio_result() -> None:
-    session = type("Session", (), {"session_id": "sess_merge"})()
-    normalized = normalize_result(
-        session,
-        [
-            {
-                "visual_events": [
-                    {"event_type": "meeting.visual.context", "payload": {"text": "one"}}
-                ]
-            },
-            {
-                "visual_events": [
-                    {"event_type": "meeting.visual.context", "payload": {"text": "two"}}
-                ]
-            },
-            {
-                "transcript_events": [
-                    {
-                        "event_type": "meeting.transcript.segment",
-                        "session_id": "foreign",
-                        "payload": {"text": "hello"},
-                    }
-                ],
-                "transcript_text_path": "/tmp/transcript.txt",
-            },
-        ],
-    )
-    assert len(normalized["events"]) == 3
-    assert {event["session_id"] for event in normalized["events"]} == {"sess_merge"}
-    assert normalized["artifacts"][0]["result_field"] == "transcript_text_path"
-
-
-def test_inference_pipeline_runner_uses_stock_constructor_contract() -> None:
-    calls: dict[str, Any] = {}
-
-    class FakePipeline:
-        def start(self, use_main_thread: bool) -> None:
-            calls["use_main_thread"] = use_main_thread
-            calls["kwargs"]["on_prediction"]({"frame": "ok"}, object())
-
-        def join(self) -> None:
-            calls["joined"] = True
-
-        def terminate(self) -> None:
-            calls["terminated"] = True
-
-    def factory(**kwargs: Any) -> FakePipeline:
-        calls["kwargs"] = kwargs
-        return FakePipeline()
-
-    workflow = json.loads(
-        (Path(__file__).parents[1] / "workflow-packs/meeting-memory/workflow.json").read_text()
-    )
-    runner = InferencePipelineWorkflowRunner(
-        video_reference="/tmp/synthetic.mp4",
-        pipeline_factory=factory,
-    )
-    result = runner(
-        workflow,
-        {
-            "session_id": "sess",
-            "provider": "endpoint",
-            "source": "ignored",
-            "vision_backend": "remote",
-            "florence2_runner_url": "http://vision.local:18081",
-            "vision_livepeer_capability": "florence-2",
-            "vision_livepeer_offering": "florence-2-large",
-            "capability_bindings": {"vision": {"url": "https://runner.invalid"}},
-        },
-    )
-    assert result == [{"frame": "ok"}]
-    assert calls["kwargs"]["video_reference"] == "/tmp/synthetic.mp4"
-    assert calls["kwargs"]["workflow_specification"] == workflow
-    assert calls["kwargs"]["image_input_name"] == "image"
-    assert calls["kwargs"]["workflows_parameters"] == {}
-    expected_init_parameters = {
-        "vision_backend": "remote",
-        "florence2_runner_url": "http://vision.local:18081",
-        "vision_capability": "florence-2",
-        "vision_offering": "florence-2-large",
-    }
-    assert calls["kwargs"]["workflow_init_parameters"] == {
-        **expected_init_parameters,
-        **{
-            f"roboflow_livepeer_blocks.{key}": value
-            for key, value in expected_init_parameters.items()
-        },
-    }
-    assert calls["use_main_thread"] is True
-    assert calls["joined"] is True
-
-
-def test_finite_fanout_pipeline_disables_stock_stream_reconnection(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: dict[str, Any] = {}
-
-    @dataclass(frozen=True)
-    class FakeSourceProperties:
-        is_file: bool = False
-        is_reconnectable: bool | None = None
-
-    class FakeProducer:
-        def discover_source_properties(self) -> FakeSourceProperties:
-            return FakeSourceProperties()
-
-        def isOpened(self) -> bool:
-            return True
-
-    def open_producer(video_reference: str) -> FakeProducer:
-        calls["opened_reference"] = video_reference
-        return FakeProducer()
-
-    monkeypatch.setattr(
-        "livepeer_roboflow.ingest.pipeline._open_stock_video_producer",
-        open_producer,
-    )
-
-    class FakePipeline:
-        def __init__(self, kwargs: dict[str, Any]) -> None:
-            self.kwargs = kwargs
-
-        def start(self, use_main_thread: bool) -> None:
-            assert use_main_thread is True
-            # The producer must open only when stock InferencePipeline starts,
-            # after the workflow engine has finished initialising.
-            reference = self.kwargs["video_reference"]
-            assert callable(reference)
-            assert "opened_reference" not in calls
-            producer = reference()
-            properties = producer.discover_source_properties()
-            assert properties.is_file is False
-            assert properties.is_reconnectable is False
-            self.kwargs["on_prediction"]({"frame": "ok"}, object())
-
-        def join(self) -> None:
-            return None
-
-        def terminate(self) -> None:
-            return None
-
-    def factory(**kwargs: Any) -> FakePipeline:
-        calls["factory_reference"] = kwargs["video_reference"]
-        return FakePipeline(kwargs)
-
-    workflow = json.loads(
-        (Path(__file__).parents[1] / "workflow-packs/meeting-memory/workflow.json").read_text()
-    )
-    runner = InferencePipelineWorkflowRunner(
-        video_reference="tcp://127.0.0.1:43210",
-        pipeline_factory=factory,
-        finite_source=True,
-    )
-
-    assert runner(workflow, {}) == [{"frame": "ok"}]
-    assert callable(calls["factory_reference"])
-    assert calls["opened_reference"] == "tcp://127.0.0.1:43210"
-
-
-def test_stock_pipeline_factory_configures_livepeer_plugin(monkeypatch: Any) -> None:
-    monkeypatch.delenv("WORKFLOWS_PLUGIN_ONLY_CORE", raising=False)
-    monkeypatch.delenv("WORKFLOWS_PLUGINS", raising=False)
-
-    class FakeInferencePipeline:
-        @staticmethod
-        def init_with_workflow(**kwargs: Any) -> dict[str, Any]:
-            return kwargs
-
-    fake_module = type("FakeInferenceModule", (), {"InferencePipeline": FakeInferencePipeline})
-    monkeypatch.setitem(sys.modules, "inference", fake_module)
-
-    result = InferencePipelineWorkflowRunner._stock_factory(marker="ok")
-
-    assert result == {"marker": "ok"}
-    assert os.environ["WORKFLOWS_PLUGIN_ONLY_CORE"] == "true"
-    assert os.environ["WORKFLOWS_PLUGINS"] == "roboflow_livepeer_blocks"
-
-
-def test_inference_pipeline_error_status_fails_runner() -> None:
-    class Severity:
-        name = "ERROR"
-
-    class Update:
-        severity = Severity()
-        event_type = "INFERENCE_ERROR"
-        payload = {"error_message": "frame failed"}
-
-    class FakePipeline:
-        def __init__(self, status_handler: Any) -> None:
-            self.status_handler = status_handler
-
-        def start(self, use_main_thread: bool) -> None:
-            del use_main_thread
-            self.status_handler(Update())
-
-        def join(self) -> None:
-            return None
-
-        def terminate(self) -> None:
-            return None
-
-    def factory(**kwargs: Any) -> FakePipeline:
-        return FakePipeline(kwargs["status_update_handlers"][0])
-
-    workflow = json.loads(
-        (Path(__file__).parents[1] / "workflow-packs/meeting-memory/workflow.json").read_text()
-    )
-    runner = InferencePipelineWorkflowRunner(
-        video_reference="/tmp/synthetic.mp4", pipeline_factory=factory
-    )
-    with pytest.raises(RuntimeError, match="frame failed"):
-        runner(workflow, {})
-
-
-def test_av_runner_closes_streaming_audio_after_fast_video_completion(
-    context: SourceContext,
-) -> None:
-    lifecycle: list[str] = []
-    opens = {"count": 0}
-
-    class Adapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            opens["count"] += 1
-            lifecycle.append("audio.open")
-            return io.BytesIO(b"\x00\x00" * 1600)
-
-        def stop(self) -> None:
-            lifecycle.append("source.stop")
-
-    resolved = ResolvedSource(
-        Adapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "finite-fixture",
-            2,
-            "fixture://finite",
-            "udp://127.0.0.1:1",
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-            metadata={"finite_source": True, "upstream_open_count": 1},
-        ),
-    )
-
-    class FastVideo:
-        def __call__(self, workflow: Any, params: dict[str, Any]) -> dict[str, Any]:
-            del workflow, params
-            lifecycle.append("video.done")
-            return {"frame": 1}
-
-        def cancel(self, reason: str = "") -> None:
-            lifecycle.append(f"video.cancel:{reason}")
-
-    class DelayedStreamingAudio:
-        def __call__(
-            self,
-            source: ResolvedSource,
-            *,
-            runtime_parameters: dict[str, Any],
-            shared_timebase: SharedAVTimebase,
-        ) -> dict[str, Any]:
-            del runtime_parameters, shared_timebase
-            assert source.open_audio_tap().read()
-            assert "source.stop" not in lifecycle
-            lifecycle.append("audio.started")
-            deadline = time.monotonic() + 1
-            while "source.stop" not in lifecycle and time.monotonic() < deadline:
-                time.sleep(0.005)
-            assert "source.stop" in lifecycle
-            lifecycle.append("audio.closed")
-            return {"text": "streamed"}
-
-        def cancel(self, reason: str = "") -> None:
-            lifecycle.append(f"audio.cancel:{reason}")
-
-    runner = AVInferencePipelineRunner(
-        video_runner=FastVideo(),  # type: ignore[arg-type]
-        resolved_source=resolved,
-        audio_runner=DelayedStreamingAudio(),
-        timebase=MediaTimebase("2026-07-19T12:00:00.000Z"),
-        cancellation_grace_seconds=0.01,
-    )
-    started_at = time.monotonic()
-    result = runner(
-        {},
-        {
-            "provider": "endpoint",
-        },
-    )
-
-    assert time.monotonic() - started_at < 1
-    assert opens["count"] == 1
-    assert result[-1] == {"text": "streamed"}
-    assert lifecycle.index("video.done") < lifecycle.index("source.stop")
-    assert lifecycle.index("source.stop") < lifecycle.index("audio.closed")
-
-
-def test_runtime_audio_reader_streams_pcm_and_writes_transcript_artifacts(
-    tmp_path: Path,
-    context: SourceContext,
-) -> None:
-    class FakeTransport:
-        def __init__(self) -> None:
-            self.events: list[dict[str, Any]] = []
-            self.frames: list[bytes] = []
-
-        def __enter__(self) -> "FakeTransport":
-            return self
-
-        def __exit__(self, *_: Any) -> None:
-            return None
-
-        def send_audio_frame(self, frame: bytes, source_event: dict[str, Any]) -> list[dict[str, Any]]:
-            self.frames.append(frame)
-            event = {
-                "event_type": "transcript.segment",
-                "session_id": "foreign",
-                "text": "hello",
-                **source_event,
-            }
-            self.events.append(event)
-            return [event]
-
-        def finish(self) -> list[dict[str, Any]]:
-            event = {"event_type": "transcript.session.finished", "status": "closed"}
-            self.events.append(event)
-            return [event]
-
-    transport = FakeTransport()
-
-    class FakeClient:
-        def connect_session(self, **kwargs: Any) -> FakeTransport:
-            assert kwargs["sample_rate"] == 16_000
-            return transport
-
-    class AudioAdapter:
-        adapter_id = "audio-fixture"
-        tier = 2
-
-        def requirements(self) -> Any:
-            return None
-
-        def matches(self, uri: str) -> bool:
-            return True
-
-        def preflight(self, uri: str, context: Any = None) -> Any:
-            return None
-
-        def start(self, uri: str, context: Any) -> Any:
-            return None
-
-        def open_audio_tap(self) -> io.BytesIO:
-            return io.BytesIO(b"\x00\x00" * 2560)
-
-        def stop(self) -> None:
-            return None
-
-    plan = SourcePlan(
-        "audio-fixture",
-        2,
-        "fixture://audio",
-        "udp://127.0.0.1:1",
-        AudioTap("process://fixture/stdout", "pipe"),
-        context.timebase,
-    )
-    resolved = ResolvedSource(AudioAdapter(), plan)
-    runner = RuntimeAudioTranscriptionRunner(client_factory=lambda _: FakeClient())
-    result = runner(
-        resolved,
-        runtime_parameters={
-            "session_id": "sess_runtime_audio",
-            "output_dir": str(tmp_path),
-            "audio_runner_url": "http://runner.test",
-            "livepeer_api_key": "test-key",
-        },
-        shared_timebase=SharedAVTimebase(
-            MediaTimebase("2026-07-19T12:00:00.000Z")
-        ),
-    )
-    assert transport.frames
-    assert result["text"] == "hello hello"
-    assert Path(result["transcript_events_jsonl_path"]).is_file()
-    assert Path(result["transcript_text_path"]).read_text().strip() == "hello hello"
-    assert result["timebase"]["clock_source"] == "shared_upstream_pts"
-    assert all(event["session_id"] == "sess_runtime_audio" for event in result["events"])
-    assert result["provider"] == "endpoint"
-    assert result["provider_metadata"]["transport"] == "injected"
-
-
-def test_explicit_endpoint_audio_without_key_never_uses_direct_runner_websocket(
-    tmp_path: Path,
-    context: SourceContext,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY", raising=False)
-    opens = {"count": 0}
-
-    class AudioAdapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            opens["count"] += 1
-            return io.BytesIO(b"\x00\x00" * 1600)
-
-        def stop(self) -> None:
-            return None
-
-    resolved = ResolvedSource(
-        AudioAdapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "audio-fixture",
-            2,
-            "fixture://audio",
-            None,
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-        ),
-    )
-    with pytest.raises(
-        RuntimeError,
-        match="direct runner WebSocket fallback is forbidden",
-    ):
-        RuntimeAudioTranscriptionRunner(
-            client_factory=lambda _: (_ for _ in ()).throw(
-                AssertionError("endpoint must not construct a direct runner client")
-            )
-        )(
-            resolved,
-            runtime_parameters={
-                "session_id": "sess_endpoint_no_key",
-                "output_dir": str(tmp_path),
-                "provider": "endpoint",
-                "audio_runner_url": "http://runner.test",
-            },
-            shared_timebase=SharedAVTimebase(
-                MediaTimebase("2026-07-19T12:00:00.000Z")
-            ),
-        )
-    assert opens["count"] == 0
-
-
-def test_runtime_audio_uses_budgeted_loc_stream_when_endpoint_key_is_present(
-    tmp_path: Path,
-    context: SourceContext,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class Transport:
-        def __init__(self) -> None:
-            self.events = [
-                {
-                    "event_type": "payment.session.opened",
-                    "billing_session_id": "billing-1",
-                }
-            ]
-
-        def __enter__(self) -> "Transport":
-            return self
-
-        def __exit__(self, *_: Any) -> None:
-            return None
-
-        def send_audio_frame(
-            self, frame: bytes, source_event: dict[str, Any]
-        ) -> list[dict[str, Any]]:
-            del frame, source_event
-            event = {"event_type": "transcript.segment", "text": "network"}
-            self.events.append(event)
-            return [event]
-
-        def finish(self) -> list[dict[str, Any]]:
-            event = {
-                "event_type": "payment.session.closed",
-                "actual_units": 1,
-            }
-            self.events.append(event)
-            return [event]
-
-    transport = Transport()
-
-    class Client:
-        def connect_session(self, **kwargs: Any) -> Transport:
-            assert kwargs["sample_rate"] == 16_000
-            return transport
-
-    class Adapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            return io.BytesIO(b"\x00\x00" * 1280)
-
-        def stop(self) -> None:
-            return None
-
-    resolved = ResolvedSource(
-        Adapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "audio-fixture",
-            2,
-            "fixture://audio",
-            "udp://127.0.0.1:1",
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-        ),
-    )
-    seen: dict[str, Any] = {}
-
-    def loc_client(
-        runtime_parameters: dict[str, Any], api_key: str
-    ) -> Client:
-        seen.update(runtime_parameters)
-        seen["api_key"] = api_key
-        return Client()
-
-    monkeypatch.setattr(RuntimeAudioTranscriptionRunner, "_loc_client", staticmethod(loc_client))
-    result = RuntimeAudioTranscriptionRunner()(
-        resolved,
-        runtime_parameters={
-            "session_id": "sess_loc_audio",
-            "output_dir": str(tmp_path),
-            "provider": "endpoint",
-            "livepeer_api_key": "test-key",
-            "duration_seconds": 1,
-            "audio_max_total_units": 2,
-        },
-        shared_timebase=SharedAVTimebase(
-            MediaTimebase("2026-07-19T12:00:00.000Z")
-        ),
-    )
-    assert seen["api_key"] == "test-key"
-    assert result["provider_metadata"]["transport"] == "loc_ws_realtime"
-    assert result["usage"]["actual_units"] == 1
-    assert result["usage"]["payment_metadata_present"] is True
-    assert result["usage"]["budget"]["max_total_units"] == 2
-
-
-def test_runtime_audio_gateway_provider_never_falls_back_to_endpoint(
-    tmp_path: Path,
-    context: SourceContext,
-) -> None:
-    class Adapter:
-        def open_audio_tap(self) -> io.BytesIO:
-            raise AssertionError("gateway failure must occur before opening audio")
-
-        def stop(self) -> None:
-            return None
-
-    resolved = ResolvedSource(
-        Adapter(),  # type: ignore[arg-type]
-        SourcePlan(
-            "audio-fixture",
-            2,
-            "fixture://audio",
-            "udp://127.0.0.1:1",
-            AudioTap("process://fixture/stdout", "pipe"),
-            context.timebase,
-        ),
-    )
-    with pytest.raises(RuntimeError, match="endpoint fallback is forbidden"):
-        RuntimeAudioTranscriptionRunner()(
-            resolved,
-            runtime_parameters={
-                "session_id": "sess_gateway_audio",
-                "output_dir": str(tmp_path),
-                "provider": "gateway_sdk",
-            },
-            shared_timebase=SharedAVTimebase(
-                MediaTimebase("2026-07-19T12:00:00.000Z")
-            ),
-        )
+    assert plan.audio_tap is None
+    assert "pts_side_channel" not in plan.metadata
 
 
 def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
@@ -1226,6 +458,7 @@ def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
             }
 
     block = LivepeerImageScreenUnderstandingV1(livepeer_runtime=FakeRuntime())
+
     def write_fixture(
         _image: Any,
         directory: Path,
@@ -1250,7 +483,7 @@ def test_portable_image_block_is_thin_shared_vision_adapter_wrapper(
     assert calls[0]["inputs"]["image_path"].endswith("frame-0.jpg")
 
 
-def test_portable_image_block_unpacks_roboflow_batch(
+def test_portable_image_block_rejects_batched_frames(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1272,7 +505,7 @@ def test_portable_image_block_unpacks_roboflow_batch(
         *,
         bound_for_paid: bool,
     ) -> Path:
-        assert bound_for_paid is False
+        assert bound_for_paid is True
         path = directory / f"frame-{index}-{image}.jpg"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"jpeg")

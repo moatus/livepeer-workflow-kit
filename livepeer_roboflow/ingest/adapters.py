@@ -22,7 +22,6 @@ from .models import (
     SourceContext,
     SourcePlan,
 )
-from .pts import MediaPtsTracker, TimestampedPcmReader
 
 ProcessFactory = Callable[..., subprocess.Popen[Any]]
 BinaryResolver = Callable[[str], Optional[str]]
@@ -32,7 +31,7 @@ PortProbe = Callable[[str, int], bool]
 
 @runtime_checkable
 class SourceAdapter(Protocol):
-    """Contract owned by the session runtime."""
+    """Source preflight/normalization contract."""
 
     adapter_id: str
     tier: int
@@ -528,15 +527,11 @@ class FfmpegFanoutAdapter(ManagedProcessAdapter):
     """Single-upstream AV fanout for live inputs.
 
     One ffmpeg process opens the upstream exactly once. Video is published to a
-    local MPEG-TS TCP branch consumed by ``InferencePipeline``; PCM is exposed
-    through the same process' stdout to the runtime audio path.
+    local MPEG-TS TCP branch for optional stock ``InferencePipeline`` preflight.
+    It does not expose a runtime-readable PCM/audio side channel.
     """
 
     adapter_id = "ffmpeg-fanout"
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._pts_tracker: Optional[MediaPtsTracker] = None
 
     def matches(self, uri: str) -> bool:
         return _scheme(uri) == "fanout"
@@ -595,41 +590,15 @@ class FfmpegFanoutAdapter(ManagedProcessAdapter):
             "-f",
             "mpegts",
             video_output_uri,
-            "-map",
-            "0:a:0?",
-            "-vn",
-            "-af",
-            (
-                "aresample=16000,"
-                "aformat=sample_fmts=s16:channel_layouts=mono,"
-                "asetnsamples=n=1024:p=1,"
-                "ashowinfo"
-            ),
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "s16le",
-            "pipe:1",
         ]
-        self._spawn(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self._spawn(argv, stderr=subprocess.PIPE)
         assert self._process is not None
-        self._pts_tracker = MediaPtsTracker(getattr(self._process, "stderr", None))
         return SourcePlan(
             self.adapter_id,
             2,
             upstream,
             video_uri,
-            AudioTap(
-                uri=f"process://{self._process.pid}/stdout",
-                transport="pipe",
-                metadata={
-                    "pid": self._process.pid,
-                    "clock_source": "ffmpeg_filter_pts",
-                    "timestamp_interface": "TimestampedPcmReader.pts_for_sample",
-                },
-            ),
+            None,
             dict(context.timebase),
             metadata={
                 "argv": argv,
@@ -639,32 +608,12 @@ class FfmpegFanoutAdapter(ManagedProcessAdapter):
                 # producer is one-shot.  The stock pipeline runner consumes this
                 # marker to prevent reconnecting to the listener after file EOF.
                 "finite_source": finite_source,
-                "pts_side_channel": "ffmpeg_showinfo",
                 "fanout": {
                     "video": video_uri,
                     "video_output": video_output_uri,
-                    "audio": "pipe:1",
                 },
             },
         )
-
-    def open_audio_tap(self) -> Any:
-        if (
-            self._process is None
-            or self._process.stdout is None
-            or self._pts_tracker is None
-        ):
-            raise RuntimeError("fanout audio tap is not running")
-        return TimestampedPcmReader(self._process.stdout, self._pts_tracker)
-
-    @property
-    def media_pts_tracker(self) -> Optional[MediaPtsTracker]:
-        return self._pts_tracker
-
-    def stop(self) -> None:
-        super().stop()
-        if self._pts_tracker is not None:
-            self._pts_tracker.close()
 
 
 class ListenerAdapter:

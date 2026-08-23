@@ -122,7 +122,7 @@ def test_workflow_json_is_valid_with_expected_steps_and_outputs(pack: Any) -> No
     assert isinstance(workflow, dict)
 
     # The active graph is a portable image-input workflow. Source resolution and
-    # audio are session-runtime concerns, not in-graph blocks.
+    # live audio handling stay outside the graph.
     inputs = {inp.get("name"): inp for inp in workflow.get("inputs", [])}
     assert inputs["image"]["type"] == "WorkflowImage"
     assert inputs["video_metadata"]["type"] == "WorkflowVideoMetadata"

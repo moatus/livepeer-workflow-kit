@@ -245,8 +245,8 @@ def test_eject_meeting_memory_step_types_are_registered_block_names():
         f"registered sample: {sorted(registered)[:8]}"
     )
 
-    # Phase 2 keeps capture/audio in SessionRuntime; the portable graph receives
-    # WorkflowImage and contains only the per-frame vision capability block.
+    # Capture/audio stay outside the portable graph. It receives WorkflowImage
+    # and contains only the per-frame vision capability block.
     assert step_types == [
         f"{PLUGIN_NAMESPACE}/livepeer_image_screen_understanding@v1"
     ]

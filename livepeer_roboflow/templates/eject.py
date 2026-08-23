@@ -261,7 +261,7 @@ def annotate_workflow(workflow: Mapping[str, Any]) -> SourceMapDict:
 
 # Portable fallback used when a pack ships no workflow.json and declares no
 # explicit templates. Video frames arrive through stock InferencePipeline;
-# source resolution and audio remain owned by SessionRuntime.
+# source resolution remains an optional preflight outside the graph.
 _DEFAULT_INPUTS: List[Dict[str, Any]] = [
     {"type": "WorkflowImage", "name": "image"},
     {"type": "WorkflowVideoMetadata", "name": "video_metadata"},

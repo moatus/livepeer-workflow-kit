@@ -1,12 +1,10 @@
-"""Dev test-infra helper: ensure a live VDO.Ninja stream on ``wss://localhost:9443``.
+"""Historical dev helper for probing a local VDO.Ninja bridge.
 
-This module is **development / test infrastructure only**. It exists so that an
-operator (or the human-in-the-loop E2E orchestrator) can stand up a live media stream
-for ``livepeer-roboflow run meeting-memory --source auto`` without hand-assembling the
-publisher command. It deliberately does **not** — and must not — start any model
-runners: the runners are remote, orchestrator-hosted appliances consumed by URL (see
-``CLAUDE.md`` and ``BUILD_PLAN.md`` §0). This helper only concerns the *source* side of
-the session (the VDO signaling bridge + a raspberry_ninja publisher).
+This module is **development / test infrastructure only**. It is retained for
+manual bridge diagnostics and is not used by the supported `run` or `stream`
+workflow hosts. It deliberately does **not** start model containers or own a
+workflow/session lifecycle; current streaming execution passes sources to stock
+Roboflow ``InferencePipeline``.
 
 What it provides:
 
@@ -34,13 +32,9 @@ Two pieces are required for a live dev stream; this module documents both but on
            --test \
            --password ''
 
-   (Encryption disabled — ``--password ''`` — to match the empty-password capture path
-   the blocks use.) Use ``--filesrc artifacts/devstream/meeting-slide.mp4`` instead of
-   ``--test`` to publish a real audio+slide clip.
-
-``--source auto`` in the CLI resolves to the newest live bridge stream by polling
-``GET https://localhost:9443/statusz`` (TLS verification disabled for the self-signed
-cert), which is exactly what :func:`status_ok` does here.
+   (Encryption disabled — ``--password ''``.) Use ``--filesrc
+   artifacts/devstream/meeting-slide.mp4`` instead of ``--test`` to publish a
+   real audio+slide clip.
 
 Import-light by design: only stdlib + ``httpx`` are imported at module load; ``ssl`` and
 ``subprocess`` are imported lazily inside the functions that use them.
@@ -176,11 +170,11 @@ def publisher_command(
     stream_id: str = DEFAULT_STREAM_ID,
     source_file: Optional[str] = None,
 ) -> List[str]:
-    """Build the raspberry_ninja publisher argv (documentation / runnable command).
+    """Build the raspberry_ninja publisher argv for manual bridge diagnostics.
 
     Uses synthetic A/V (``--test``) unless ``source_file`` is given, in which case it
-    publishes that file via ``--filesrc``. Encryption is disabled (``--password ''``) to
-    match the empty-password capture path the capture blocks use.
+    publishes that file via ``--filesrc``. Encryption is disabled
+    (``--password ''``) for local test bridges.
     """
 
     cmd: List[str] = [
@@ -212,17 +206,18 @@ def print_instructions(
     *,
     file: Any = None,
 ) -> None:
-    """Print copy-pasteable steps to bring up a live dev stream.
+    """Print copy-pasteable steps to bring up a diagnostic dev stream.
 
-    Documents the two required pieces (bridge + publisher) and the ``--source auto``
-    resolution rule. Does not start anything. Writes to ``file`` (defaults to stdout).
+    Documents the two required pieces (bridge + publisher). Does not start
+    anything or describe a supported workflow execution path. Writes to
+    ``file`` (defaults to stdout).
     """
 
     out = file if file is not None else sys.stdout
     bridge = " ".join(bridge_command())
     publish = " ".join(_quote(arg) for arg in publisher_command(signaling, stream_id, source_file))
     lines = [
-        "Dev stream setup (source side only — model runners are remote and NOT started here):",
+        "Dev stream diagnostics (source side only; not a workflow execution host):",
         "",
         "1) Start the VDO signaling bridge (self-signed TLS on :9443):",
         f"     {bridge}",
@@ -233,12 +228,11 @@ def print_instructions(
         f"   ('--test' = synthetic A/V; pass a real file via --filesrc <path>.)",
         f"   Status endpoint: {statusz_url(signaling)}",
         "",
-        "3) Run the pack against the REMOTE runners:",
-        f"     livepeer-roboflow run meeting-memory --source auto --duration 30 \\",
-        f"         --signaling-server {signaling}",
+        "3) This helper stops here.",
+        "     Use livepeer-roboflow stream --workflow WORKFLOW.json --source SOURCE",
+        "     for the supported stock Roboflow InferencePipeline host.",
         "",
-        "   '--source auto' resolves to the newest live bridge stream "
-        f"(polls {statusz_url(signaling)}).",
+        "   Bridge status polling here is only a manual diagnostic.",
     ]
     out.write("\n".join(lines) + "\n")
 
@@ -288,8 +282,8 @@ def ensure_dev_stream(
     bridge_reachable = status is not None
     streams = list_streams(status)
     stream_present = stream_id in streams
-    # When the bridge cannot enumerate streams but is reachable, treat any live stream
-    # as usable for ``--source auto`` (newest stream resolution happens in the CLI).
+    # When the bridge cannot enumerate the requested stream but is reachable,
+    # report any live stream as diagnostic context.
     has_any_stream = bool(streams)
 
     if not bridge_reachable:
@@ -304,7 +298,7 @@ def ensure_dev_stream(
     elif has_any_stream:
         message = (
             f"Bridge reachable; stream '{stream_id}' is not published, but other streams "
-            f"are live ({', '.join(streams)}). '--source auto' will use the newest."
+            f"are live ({', '.join(streams)})."
         )
         ok = True
     else:

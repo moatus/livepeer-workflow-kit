@@ -1,4 +1,4 @@
-"""Normalized source resolution contracts for the session runtime."""
+"""Normalized source resolution contracts for optional preflight."""
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ class PreflightResult:
 
 @dataclass(frozen=True)
 class AudioTap:
-    """Runtime-owned audio stream description, outside the Roboflow graph."""
+    """Audio stream description reported by source normalization."""
 
     uri: str
     transport: Literal["demux", "device", "pipe", "network", "listener"]
