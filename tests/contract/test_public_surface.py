@@ -40,6 +40,28 @@ from tests.support.paths import repo_root
 
 ROOT = repo_root(__file__)
 PUBLIC_FORBIDDEN_KEYS = {"testing_tier", "t2_eligible", "phase", "gate", "evidence"}
+_BATCH_CLI_JSON_SCRIPT = """
+import contextlib
+import io
+import json
+import sys
+
+from livepeer_roboflow import cli
+
+
+results = []
+for args in json.loads(sys.argv[1]):
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        returncode = cli.main(args) or 0
+    if returncode != 0:
+        sys.stderr.write(stderr.getvalue())
+        sys.stderr.write(stdout.getvalue())
+        raise SystemExit(returncode)
+    results.append({"args": args, "stdout": stdout.getvalue()})
+print(json.dumps(results))
+"""
 
 
 def _json_keys(document: Any) -> set[str]:
@@ -271,7 +293,7 @@ def test_public_cli_outputs_do_not_expose_retired_test_fields(tmp_path: Path) ->
         ),
         encoding="utf-8",
     )
-    for args in (
+    commands = (
         ("capabilities", "--offline", "--json"),
         ("blocks", "--json"),
         ("describe-block", "roboflow_livepeer_blocks/livepeer_text_completion@v1", "--json"),
@@ -279,16 +301,17 @@ def test_public_cli_outputs_do_not_expose_retired_test_fields(tmp_path: Path) ->
         ("version", "--json"),
         ("validate", str(native_workflow), "--json"),
         ("run", "--workflow", str(native_workflow), "--json"),
-    ):
-        completed = subprocess.run(
-            [sys.executable, "-m", "livepeer_roboflow", *args],
-            cwd=ROOT,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=True,
-        )
-        payload = json.loads(completed.stdout)
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", _BATCH_CLI_JSON_SCRIPT, json.dumps(commands)],
+        cwd=ROOT,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    for result in json.loads(completed.stdout):
+        payload = json.loads(result["stdout"])
         assert _json_keys(payload).isdisjoint(PUBLIC_FORBIDDEN_KEYS)
         assert not _contains_structured_runner_provider(payload)
 
