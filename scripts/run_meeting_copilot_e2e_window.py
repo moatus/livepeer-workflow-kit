@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run a bounded meeting-copilot visual+audio E2E window against a live stream."""
+"""Archived pre-Phase-6 meeting harness kept for historical tests only.
+
+The supported meeting product surface is the optional
+``livepeer-roboflow-live-media`` application above stock ``run`` and ``stream``.
+Do not use this script as a production or documented meeting flow.
+"""
 
 from __future__ import annotations
 

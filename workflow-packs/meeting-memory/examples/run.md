@@ -39,3 +39,26 @@ livepeer-roboflow eject meeting-memory --output workflow.json --json
 The exported JSON is an ordinary Roboflow workflow. Add or replace
 image-processing steps as normal Roboflow blocks; keep provider selection,
 credentials, signer data, and source capture outside the graph.
+
+## Optional Local Meeting Fixture
+
+The optional live-media application composes a synchronized source above stock
+hosts. `windowed` is the default audio mode and uses bounded audio workflow
+windows; true streaming audio requires `--audio-mode stream` plus an explicit
+reviewed profile.
+
+```bash
+livepeer-roboflow-live-media synthetic-av://aligned video.workflow.json \
+  --audio-workflow audio.workflow.json \
+  --fake-capability-client \
+  --validate-only
+
+livepeer-roboflow-live-media synthetic-av://aligned video.workflow.json \
+  --audio-workflow audio.workflow.json \
+  --fake-capability-client \
+  --jsonl-output events.jsonl
+```
+
+`--offline-fixture-host` is reserved for deterministic tests. The documented
+fixture above uses fake audio capability clients but keeps video on stock
+Roboflow `InferencePipeline`.

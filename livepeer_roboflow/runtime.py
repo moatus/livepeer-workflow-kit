@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 import hashlib
 import inspect
@@ -31,6 +31,8 @@ from .capabilities.audio_transcription import (
 from .capabilities.bundles import (
     CapabilityApplicationBinding,
     CapabilityBundle,
+    GATEWAY_ADAPTER_APPLICATION_CLIENT,
+    InterfaceProfileDeclaration,
     capability_bundle_index,
     capability_bundles,
     gateway_adapter_application_bindings,
@@ -65,6 +67,11 @@ from .capabilities.gateway_session_adapters import (
     ReservedWebSocketAdapter,
 )
 from .capabilities.registry import GATEWAY_CONNECTION_TYPES
+from .capabilities.streaming import (
+    CapabilityStream,
+    StreamingCapabilityDriver,
+    close_capability_stream_once,
+)
 from .capabilities.text_completion import (
     TEXT_COMPLETION_REQUEST_PROFILE,
     TEXT_COMPLETION_TASK,
@@ -234,6 +241,38 @@ class GatewaySDKSpendControls:
     missing_capabilities: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class StreamingCapabilityProfileStatus:
+    capability: str
+    profile_id: str
+    application: str
+    connection_type: str
+    provider: str
+    driver_id: str = ""
+    profile_available: bool = False
+    connector_available: bool = False
+    spend_controls_available: bool = True
+    executable: bool = False
+    reason: str = ""
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "capability": self.capability,
+            "profile_id": self.profile_id,
+            "application": self.application,
+            "connection_type": self.connection_type,
+            "provider": self.provider,
+            "driver_id": self.driver_id,
+            "profile_available": self.profile_available,
+            "connector_available": self.connector_available,
+            "spend_controls_available": self.spend_controls_available,
+            "executable": self.executable,
+            "reason": self.reason,
+            "metadata": dict(self.metadata),
+        }
+
+
 _GATEWAY_SPEND_CONTROL_SURFACES = ("call_runner", "reserve_session", "start_scope")
 _GATEWAY_SPEND_CONTROL_PARAMETERS = ("max_price", "payment_authorizer")
 _GATEWAY_SPEND_CONTROLS_MESSAGE = (
@@ -381,6 +420,190 @@ def _runtime_binding_from_bundle(bundle: CapabilityBundle) -> RuntimeDriverBindi
         providers=tuple(bundle.providers),
         executability=dict(bundle.executability or default_executability),
     )
+
+
+def resolve_streaming_capability_profile(
+    *,
+    capability: str,
+    profile_id: str = "",
+    application: str = "",
+    provider: str = GATEWAY_SDK_PROVIDER,
+    requested_max_price_wei: int | None = None,
+    extra_bundles: Sequence[CapabilityBundle] = (),
+    environ: Mapping[str, str] | None = None,
+    sdk: Any | None = None,
+) -> StreamingCapabilityProfileStatus:
+    """Resolve one persistent capability profile without media/provider I/O."""
+
+    selected_provider = str(provider or "").strip()
+    selected_capability = str(capability or "").strip()
+    selected_profile = str(profile_id or "").strip()
+    selected_app = str(application or "").strip()
+    if selected_provider not in {ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER}:
+        return StreamingCapabilityProfileStatus(
+            capability=selected_capability,
+            profile_id=selected_profile,
+            application=selected_app,
+            connection_type="",
+            provider=selected_provider,
+            reason="provider must be endpoint or gateway_sdk",
+        )
+    bundles = capability_bundle_index(
+        extra_bundles,
+        environ=merge_workflows_plugins_environ(environ),
+    )
+    bundle = bundles.get(selected_capability)
+    if bundle is None:
+        return StreamingCapabilityProfileStatus(
+            capability=selected_capability,
+            profile_id=selected_profile,
+            application=selected_app,
+            connection_type="",
+            provider=selected_provider,
+            reason="reviewed profile/driver unavailable",
+        )
+    if selected_provider not in bundle.providers:
+        return StreamingCapabilityProfileStatus(
+            capability=selected_capability,
+            profile_id=selected_profile,
+            application=selected_app,
+            connection_type="",
+            provider=selected_provider,
+            driver_id=bundle.driver_id,
+            reason="selected provider is not declared for this capability",
+        )
+    profile = _select_streaming_profile(
+        bundle,
+        profile_id=selected_profile,
+        application=selected_app,
+    )
+    if profile is None:
+        return StreamingCapabilityProfileStatus(
+            capability=selected_capability,
+            profile_id=selected_profile,
+            application=selected_app,
+            connection_type="",
+            provider=selected_provider,
+            driver_id=bundle.driver_id,
+            reason="reviewed profile/driver unavailable",
+        )
+    connection_type = str(profile.connection_type or "buffered_http").strip()
+    provider_status = dict(
+        bundle.executability.get(
+            selected_provider,
+            {"executable": True, "reason": "provider_binding_available"},
+        )
+    )
+    provider_executable = provider_status.get("executable") is not False
+    connector_available = (
+        selected_provider == GATEWAY_SDK_PROVIDER
+        and connection_type == "persistent_websocket"
+        and bundle.application_client_binding == GATEWAY_ADAPTER_APPLICATION_CLIENT
+        and bundle.driver_factory is not None
+    )
+    controls = (
+        detect_gateway_sdk_spend_controls(sdk)
+        if selected_provider == GATEWAY_SDK_PROVIDER
+        else GatewaySDKSpendControls(sdk=None, available=True)
+    )
+    spend_controls_available = (
+        selected_provider != GATEWAY_SDK_PROVIDER
+        or requested_max_price_wei is None
+        or controls.available
+    )
+    reason = "reviewed persistent WebSocket profile is executable"
+    if connection_type != "persistent_websocket":
+        reason = "streaming transcription v1 requires persistent_websocket"
+    elif not connector_available:
+        reason = "application protocol connector is unavailable"
+    elif not spend_controls_available:
+        reason = "requested spend controls are unavailable"
+    elif not provider_executable:
+        reason = str(provider_status.get("reason") or "provider binding unavailable")
+    executable = (
+        connection_type == "persistent_websocket"
+        and connector_available
+        and spend_controls_available
+        and provider_executable
+    )
+    return StreamingCapabilityProfileStatus(
+        capability=selected_capability,
+        profile_id=profile.api_profile_id,
+        application=profile.app,
+        connection_type=connection_type,
+        provider=selected_provider,
+        driver_id=bundle.driver_id,
+        profile_available=True,
+        connector_available=connector_available,
+        spend_controls_available=spend_controls_available,
+        executable=executable,
+        reason=reason,
+        metadata={
+            "offering_id": profile.offering_id,
+            "application_client_binding": bundle.application_client_binding,
+            "provider_executability": provider_status,
+            "spend_control_missing_capabilities": list(
+                controls.missing_capabilities
+            ),
+        },
+    )
+
+
+def create_streaming_capability_driver(
+    *,
+    capability: str,
+    profile_id: str = "",
+    application: str = "",
+    extra_bundles: Sequence[CapabilityBundle] = (),
+    environ: Mapping[str, str] | None = None,
+) -> Any:
+    """Instantiate the driver selected by a resolved streaming capability profile."""
+
+    selected_capability = str(capability or "").strip()
+    bundle = capability_bundle_index(
+        extra_bundles,
+        environ=merge_workflows_plugins_environ(environ),
+    ).get(selected_capability)
+    if bundle is None:
+        raise FiniteWorkflowError(
+            "capability_bundle_missing",
+            "Livepeer runtime block has no loaded capability bundle. "
+            "Install or enable the plugin capability hook.",
+        )
+    profile = _select_streaming_profile(
+        bundle,
+        profile_id=str(profile_id or "").strip(),
+        application=str(application or "").strip(),
+    )
+    if profile is None:
+        raise FiniteWorkflowError(
+            "capability_profile_missing",
+            "selected streaming capability profile is not installed",
+        )
+    return bundle.create_driver(profile)
+
+
+def _select_streaming_profile(
+    bundle: CapabilityBundle,
+    *,
+    profile_id: str,
+    application: str,
+) -> InterfaceProfileDeclaration | None:
+    selected_profile = str(profile_id or "").strip()
+    selected_app = str(application or "").strip()
+    profiles = tuple(bundle.profiles)
+    if selected_profile or selected_app:
+        for profile in profiles:
+            if selected_profile and profile.api_profile_id != selected_profile:
+                continue
+            if selected_app and profile.app != selected_app:
+                continue
+            return profile
+        return None
+    try:
+        return bundle.default_profile()
+    except ValueError:
+        return None
 
 
 def detect_gateway_sdk_spend_controls(sdk: Any | None = None) -> GatewaySDKSpendControls:
@@ -1723,6 +1946,38 @@ class GatewaySDKAdapterFacade:
         except (GatewayHTTPAdapterError, GatewaySessionAdapterError) as exc:
             raise FiniteWorkflowError(exc.code, exc.summary) from exc
 
+    async def open_persistent_websocket(
+        self,
+        binding: CapabilityApplicationBinding,
+        *,
+        protocol: Callable[[Any, float], Any] | None = None,
+        operation_timeout_seconds: float,
+    ) -> Mapping[str, Any]:
+        connection = _gateway_connection_type(binding.connection_type)
+        status = self.status(connection)
+        if not status.get("executable"):
+            state = str(status["state"])
+            summary = (
+                f"gateway connection {connection} is deferred and not implemented in this kit version"
+                if state == "deferred_not_implemented_in_this_kit_version"
+                else f"gateway connection {connection} is unavailable: {state}"
+            )
+            raise FiniteWorkflowError("gateway_connection_unavailable", summary)
+        if connection != "persistent_websocket":
+            raise FiniteWorkflowError(
+                "gateway_connection_unavailable",
+                f"gateway connection {connection} cannot open a persistent WebSocket stream",
+            )
+        try:
+            return await ReservedWebSocketAdapter(sdk=self._sdk).open_persistent(
+                application=binding.app,
+                config=self._session_config(),
+                protocol=_required_gateway_protocol(protocol),
+                operation_timeout_seconds=operation_timeout_seconds,
+            )
+        except GatewaySessionAdapterError as exc:
+            raise FiniteWorkflowError(exc.code, exc.summary) from exc
+
     async def _execute_runner_http(
         self,
         *,
@@ -1798,6 +2053,7 @@ class GatewaySDKAdapterFacade:
             ),
             "payment_authorizer": self._payment_authorizer,
             "deadline": self._limits.current_deadline(),
+            "cancellation": _RunLimitsCancellationAdapter(self._limits.cancellation),
             "allow_uncontrolled_sdk_spend": (
                 self._limits.max_price_wei is None
                 and self._limits.allow_unpriced_gateway_spend
@@ -1824,6 +2080,22 @@ class GatewaySDKCapabilityApplicationClient:
 
     async def execute(self, **kwargs: Any) -> Mapping[str, Any]:
         return await self._facade.execute(self.binding, **kwargs)
+
+    async def open_persistent_websocket(self, **kwargs: Any) -> Mapping[str, Any]:
+        return await self._facade.open_persistent_websocket(self.binding, **kwargs)
+
+
+class _RunLimitsCancellationAdapter:
+    def __init__(self, cancellation: CancellationState) -> None:
+        self._cancellation = cancellation
+
+    def is_set(self) -> bool:
+        return self._cancellation.cancelled
+
+    async def wait(self) -> bool:
+        while not self._cancellation.cancelled:
+            await asyncio.sleep(0.05)
+        return True
 
 
 def _gateway_connection_type(value: Any) -> str:
@@ -1868,6 +2140,25 @@ def _required_gateway_protocol(
             "selected Gateway connection requires a bounded application protocol",
         )
     return protocol
+
+
+def _require_streaming_application_available(application: Any) -> None:
+    status_fn = getattr(application, "status", None)
+    if not callable(status_fn):
+        return
+    status = status_fn()
+    if inspect.isawaitable(status):
+        raise FiniteWorkflowError(
+            "gateway_connection_unavailable",
+            "streaming application status must be available during static validation",
+        )
+    if not isinstance(status, Mapping) or status.get("executable") is not False:
+        return
+    state = str(status.get("state") or status.get("reason") or "unavailable")
+    raise FiniteWorkflowError(
+        "gateway_connection_unavailable",
+        f"gateway connection {status.get('connection_type', 'streaming')} is unavailable: {state}",
+    )
 
 
 class LivepeerRuntime:
@@ -1981,6 +2272,8 @@ class LivepeerRuntime:
         self._first_safe_error: FiniteWorkflowError | None = None
         self._runtime_loop: asyncio.AbstractEventLoop | None = None
         self._runtime_loop_thread: threading.Thread | None = None
+        self._retained_streams: list[Any] = []
+        self._closed_stream_ids: set[int] = set()
         self.close_count = 0
 
     async def execute_capability(
@@ -2033,6 +2326,24 @@ class LivepeerRuntime:
             self._record_safe_error(exc)
             raise
 
+    async def open_stream(
+        self,
+        driver: StreamingCapabilityDriver,
+        inputs: Mapping[str, Any],
+    ) -> CapabilityStream:
+        """Open one retained Spec 004 capability stream through this runtime."""
+
+        try:
+            self._raise_if_closed()
+            if self._should_use_runtime_loop():
+                return await self._run_on_runtime_loop(
+                    self._open_stream_inline(driver, inputs)
+                )
+            return await self._open_stream_inline(driver, inputs)
+        except FiniteWorkflowError as exc:
+            self._record_safe_error(exc)
+            raise
+
     def first_safe_error(self) -> FiniteWorkflowError | None:
         """Return the first stable product error raised by this runtime."""
 
@@ -2066,6 +2377,50 @@ class LivepeerRuntime:
             )
         finally:
             _ACTIVE_OPERATION_SPEND.reset(spend_token)
+            _ACTIVE_OPERATION_DEADLINES.reset(deadline_token)
+
+    async def _open_stream_inline(
+        self,
+        driver: StreamingCapabilityDriver,
+        inputs: Mapping[str, Any],
+    ) -> CapabilityStream:
+        prepare_stream = getattr(driver, "prepare_stream", None)
+        driver_open_stream = getattr(driver, "open_stream", None)
+        if not callable(prepare_stream) or not callable(driver_open_stream):
+            raise FiniteWorkflowError(
+                "driver_streaming_unsupported",
+                f"driver {getattr(driver, 'driver_id', '')!r} does not expose a streaming contract",
+            )
+        operation_deadline = self._operation_deadline()
+        active_deadlines = dict(_ACTIVE_OPERATION_DEADLINES.get())
+        active_deadlines[id(self.limits)] = operation_deadline
+        deadline_token = _ACTIVE_OPERATION_DEADLINES.set(active_deadlines)
+        try:
+            self.limits.raise_if_inactive()
+            application = self._application_clients.get(driver.driver_id)
+            if application is None:
+                raise FiniteWorkflowError(
+                    "driver_unsupported",
+                    f"driver {driver.driver_id!r} is not bound",
+                )
+            _require_streaming_application_available(application)
+            try:
+                prepared = await _wait_for_deadline(
+                    prepare_stream(inputs, deadline=operation_deadline),
+                    self.limits,
+                )
+            except Exception as exc:
+                raise _driver_error(exc) from exc
+            try:
+                stream = await _wait_for_deadline(
+                    driver_open_stream(application, prepared),
+                    self.limits,
+                )
+            except Exception as exc:
+                raise _provider_error(exc) from exc
+            self._retained_streams.append(stream)
+            return stream
+        finally:
             _ACTIVE_OPERATION_DEADLINES.reset(deadline_token)
 
     async def _execute_with_deadline(
@@ -2165,16 +2520,37 @@ class LivepeerRuntime:
             if self.close_count:
                 return
             self.close_count += 1
+        stream_error: Exception | None = None
+        for stream in tuple(self._retained_streams):
+            stream_id = id(stream)
+            if stream_id in self._closed_stream_ids:
+                continue
+            self._closed_stream_ids.add(stream_id)
+            try:
+                await close_capability_stream_once(stream)
+            except Exception as exc:
+                if stream_error is None:
+                    stream_error = exc
+        self._retained_streams.clear()
         seen: set[int] = set()
+        client_error: Exception | None = None
         for client in self._application_clients.values():
             if id(client) in seen:
                 continue
             seen.add(id(client))
             closer = getattr(client, "aclose", None)
             if callable(closer):
-                result = closer()
-                if inspect.isawaitable(result):
-                    await result
+                try:
+                    result = closer()
+                    if inspect.isawaitable(result):
+                        await result
+                except Exception as exc:
+                    if client_error is None:
+                        client_error = exc
+        if stream_error is not None:
+            raise stream_error
+        if client_error is not None:
+            raise client_error
 
     def _should_use_runtime_loop(self) -> bool:
         return (
@@ -2858,8 +3234,10 @@ __all__ = [
     "RuntimeDriverBinding",
     "close_runtime_sync",
     "create_livepeer_runtime",
+    "create_streaming_capability_driver",
     "detect_gateway_sdk_spend_controls",
     "execute_livepeer_capability",
+    "resolve_streaming_capability_profile",
     "run_async_sync",
     "runtime_driver_binding",
     "runtime_driver_bindings",

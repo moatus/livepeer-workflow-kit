@@ -12,12 +12,20 @@ from .adapters import (
     BUILTIN_ADAPTER_TYPES,
     CommandAdapter,
     FfmpegFanoutAdapter,
+    MediaSourceAdapter,
     MediaMtxAdapter,
     MicrophoneAdapter,
     ScreenAdapter,
     SourceAdapter,
+    _public_source_uri,
 )
-from .models import DoctorResult, SourceContext, SourcePlan, SourceResolutionError
+from .models import (
+    DoctorResult,
+    MediaSession,
+    SourceContext,
+    SourcePlan,
+    SourceResolutionError,
+)
 from .templates import TemplateValidationError, load_template_adapter
 
 
@@ -60,6 +68,9 @@ class ChainedResolvedSource:
             timebase=dict(branch.plan.timebase),
             listener=upstream.plan.listener,
             metadata=metadata,
+            timeline=branch.plan.timeline,
+            video_port=branch.plan.video_port,
+            audio_port=branch.plan.audio_port,
         )
         self._closed = False
 
@@ -109,20 +120,15 @@ class SourceAdapterRegistry:
         session_dir: Path,
         timebase: Optional[Mapping[str, Any] | Any] = None,
     ) -> ResolvedSource:
-        if isinstance(timebase, Mapping):
-            timebase_dict = dict(timebase)
-        elif hasattr(timebase, "as_dict") and callable(timebase.as_dict):
-            timebase_dict = dict(timebase.as_dict())
-        else:
-            timebase_dict = _default_timebase()
-        context = SourceContext(
+        context = _source_context(
             session_id=session_id,
-            session_dir=Path(session_dir),
-            timebase=timebase_dict,
+            session_dir=session_dir,
+            timebase=timebase,
         )
         candidates = self.matching(uri)
         if not candidates:
-            raise SourceResolutionError(f"no source adapter matches {uri!r}")
+            public_uri = _public_source_uri(uri)
+            raise SourceResolutionError(f"no source adapter matches {public_uri!r}")
         failures: list[str] = []
         for adapter in candidates:
             result = adapter.preflight(uri, context)
@@ -138,8 +144,53 @@ class SourceAdapterRegistry:
             except Exception:
                 adapter.stop()
                 raise
+        public_uri = _public_source_uri(uri)
         raise SourceResolutionError(
-            f"no matching adapter passed preflight for {uri!r}: {'; '.join(failures)}"
+            f"no matching adapter passed preflight for {public_uri!r}: {'; '.join(failures)}"
+        )
+
+    def open_media_session(
+        self,
+        uri: str,
+        *,
+        session_id: str,
+        session_dir: Path,
+        timebase: Optional[Mapping[str, Any] | Any] = None,
+        source_id: str = "source",
+    ) -> MediaSession:
+        context = _source_context(
+            session_id=session_id,
+            session_dir=session_dir,
+            timebase=timebase,
+            source_id=source_id,
+        )
+        candidates = self.matching(uri)
+        if not candidates:
+            public_uri = _public_source_uri(uri)
+            raise SourceResolutionError(f"no source adapter matches {public_uri!r}")
+        failures: list[str] = []
+        for adapter in candidates:
+            if not isinstance(adapter, MediaSourceAdapter):
+                failures.append(
+                    f"{adapter.adapter_id}: typed media open is not supported"
+                )
+                continue
+            result = adapter.preflight(uri, context)
+            if not result.ok:
+                actions = "; ".join(result.actions)
+                failures.append(
+                    f"{adapter.adapter_id}: {result.error or 'preflight failed'}"
+                    + (f" ({actions})" if actions else "")
+                )
+                continue
+            try:
+                return _ManagedMediaSession(adapter, adapter.open(uri, context))
+            except Exception:
+                adapter.stop()
+                raise
+        public_uri = _public_source_uri(uri)
+        raise SourceResolutionError(
+            f"no matching adapter opened typed media for {public_uri!r}: {'; '.join(failures)}"
         )
 
     def doctor(self, uri: Optional[str] = None) -> DoctorResult:
@@ -250,6 +301,86 @@ def resolve_source(
     )
 
 
+def open_media_session(
+    uri: str,
+    *,
+    session_id: str,
+    session_dir: Path,
+    registry: Optional[SourceAdapterRegistry] = None,
+    timebase: Optional[Mapping[str, Any] | Any] = None,
+    source_id: str = "source",
+) -> MediaSession:
+    return (registry or default_registry()).open_media_session(
+        uri,
+        session_id=session_id,
+        session_dir=session_dir,
+        timebase=timebase,
+        source_id=source_id,
+    )
+
+
+class _ManagedMediaSession:
+    """Media session wrapper that owns adapter cleanup."""
+
+    def __init__(self, adapter: SourceAdapter, session: MediaSession) -> None:
+        self._adapter = adapter
+        self._session = session
+        self._closed = False
+
+    @property
+    def timeline(self) -> Any:
+        return self._session.timeline
+
+    @property
+    def video(self) -> Any:
+        return self._session.video
+
+    @property
+    def audio(self) -> Any:
+        return self._session.audio
+
+    @property
+    def status(self) -> Any:
+        return self._session.status
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self._session.aclose()
+        finally:
+            self._adapter.stop()
+
+    async def __aenter__(self) -> "_ManagedMediaSession":
+        await self._session.__aenter__()
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        await self.aclose()
+
+
+def _source_context(
+    *,
+    session_id: str,
+    session_dir: Path,
+    timebase: Optional[Mapping[str, Any] | Any],
+    source_id: str = "source",
+) -> SourceContext:
+    if isinstance(timebase, Mapping):
+        timebase_dict = dict(timebase)
+    elif hasattr(timebase, "as_dict") and callable(timebase.as_dict):
+        timebase_dict = dict(timebase.as_dict())
+    else:
+        timebase_dict = _default_timebase()
+    return SourceContext(
+        session_id=session_id,
+        session_dir=Path(session_dir),
+        timebase=timebase_dict,
+        source_id=source_id,
+    )
+
+
 def _utc_now_iso() -> str:
     text = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
     return text[:-6] + "Z" if text.endswith("+00:00") else text
@@ -269,5 +400,6 @@ __all__ = [
     "ResolvedSource",
     "SourceAdapterRegistry",
     "default_registry",
+    "open_media_session",
     "resolve_source",
 ]

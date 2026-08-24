@@ -58,7 +58,7 @@ class WorkflowPipelineTermination(BaseException):
 def run_workflow_pipeline(
     workflow: Mapping[str, Any],
     *,
-    source: str | Path | int,
+    source: str | Path | int | Callable[[], Any],
     on_prediction: PredictionCallback,
     input_entries: Sequence[str] = (),
     image_input_name: str = "image",
@@ -301,7 +301,7 @@ def _init_pipeline(
     *,
     pipeline_factory: Callable[..., Any] | None,
     load_livepeer_plugin: bool,
-    video_reference: str | int,
+    video_reference: str | int | Callable[[], Any],
     workflow: Mapping[str, Any],
     init_parameters: Mapping[str, Any],
     image_input_name: str,
@@ -338,8 +338,15 @@ def _stock_pipeline(*, load_livepeer_plugin: bool, **kwargs: Any) -> Any:
 
 
 def _video_reference(
-    source: str | Path | int, *, require_local_file: bool
-) -> str | int:
+    source: str | Path | int | Callable[[], Any], *, require_local_file: bool
+) -> str | int | Callable[[], Any]:
+    if callable(source):
+        if not require_local_file:
+            return source
+        raise FiniteWorkflowError(
+            "workflow_pipeline_source_invalid",
+            "stock pipeline tracer requires one local video file source",
+        )
     if isinstance(source, int) and not isinstance(source, bool):
         if not require_local_file and source >= 0:
             return source

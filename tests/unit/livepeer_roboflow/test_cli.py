@@ -22,6 +22,7 @@ from typing import Any, Dict
 import pytest
 
 from livepeer_roboflow import __version__, cli
+from livepeer_roboflow.ingest import SourceResolutionError
 from tests.support.paths import repo_root
 
 # Repo root holds workflow-packs/; the CLI resolves these by relative default,
@@ -412,6 +413,148 @@ def test_resolve_source_failure_is_actionable_json(
     assert payload["preflight"][0]["adapter_id"] == "file"
     assert payload["error"].startswith("SourceResolutionError:")
     assert payload["suggested_fix"]
+
+
+def test_resolve_source_json_does_not_leak_uri_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source = "https://alice:hunter2@media.test/live/index.m3u8?token=query-secret#frag-secret"
+    calls: list[str] = []
+
+    class FakeRegistry:
+        def preflight(self, uri: str) -> list[Dict[str, Any]]:
+            calls.append(uri)
+            return [
+                {
+                    "ok": True,
+                    "adapter_id": "hls",
+                    "checks": [
+                        {
+                            "check": "manifest",
+                            "ok": True,
+                            "uri": "https://media.test/live/index.m3u8",
+                        }
+                    ],
+                }
+            ]
+
+    monkeypatch.setattr(cli, "default_registry", lambda **_kwargs: FakeRegistry())
+
+    rc = cli.main(["resolve-source", source, "--preflight-only", "--json"])
+
+    payload = _last_json(capsys)
+    encoded = json.dumps(payload, sort_keys=True)
+    assert rc == 0
+    assert calls == [source]
+    assert payload["source"] == "https://media.test/live/index.m3u8"
+    for forbidden in ("alice", "hunter2", "token=query-secret", "frag"):
+        assert forbidden not in encoded
+
+
+@pytest.mark.parametrize(
+    ("source", "public", "adapter_id"),
+    [
+        (
+            "https://alice:hunter2@media.test/live/index.m3u8?token=query-secret#frag-secret",
+            "https://media.test/live/index.m3u8",
+            "hls",
+        ),
+        (
+            "https://bob:pa55@media.test/video.mp4?sig=hidden#video-frag",
+            "https://media.test/video.mp4",
+            "http",
+        ),
+    ],
+)
+def test_resolve_source_full_json_sanitizes_public_plan_uri_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    source: str,
+    public: str,
+    adapter_id: str,
+) -> None:
+    probed: list[str] = []
+
+    def fake_probe(uri: str, *_args: Any, **_kwargs: Any) -> bool:
+        probed.append(uri)
+        return True
+
+    monkeypatch.setattr("livepeer_roboflow.ingest.adapters._http_probe", fake_probe)
+
+    rc = cli.main(
+        [
+            "resolve-source",
+            source,
+            "--session-dir",
+            str(tmp_path / "resolution"),
+            "--json",
+        ]
+    )
+
+    payload = _last_json(capsys)
+    encoded = json.dumps(payload, sort_keys=True)
+    assert rc == 0
+    assert source in probed
+    assert payload["source"] == public
+    assert payload["plan"]["adapter_id"] == adapter_id
+    assert payload["plan"]["source_uri"] == public
+    assert payload["plan"]["video_uri"] == public
+    assert payload["plan"]["audio_tap"]["uri"] == public
+    for forbidden in (
+        "alice",
+        "hunter2",
+        "bob",
+        "pa55",
+        "token=query-secret",
+        "sig=hidden",
+        "frag",
+    ):
+        assert forbidden not in encoded
+
+
+def test_resolve_source_full_error_does_not_leak_uri_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    source = "unknown://alice:hunter2@media.test/input?token=query-secret#frag-secret"
+    public = "unknown://media.test/input"
+    calls: list[tuple[str, str]] = []
+
+    class FakeRegistry:
+        def preflight(self, uri: str) -> list[Dict[str, Any]]:
+            calls.append(("preflight", uri))
+            return []
+
+        def resolve_source(self, uri: str, **_kwargs: Any) -> None:
+            calls.append(("resolve", uri))
+            raise SourceResolutionError(f"no source adapter matches {uri!r}")
+
+    monkeypatch.setattr(cli, "default_registry", lambda **_kwargs: FakeRegistry())
+
+    rc = cli.main(
+        [
+            "resolve-source",
+            source,
+            "--session-dir",
+            str(tmp_path / "resolution"),
+            "--json",
+        ]
+    )
+
+    payload = _last_json(capsys)
+    encoded = json.dumps(payload, sort_keys=True)
+    assert rc == 1
+    assert calls == [("preflight", source), ("resolve", source)]
+    assert payload["source"] == public
+    assert payload["error"] == (
+        "SourceResolutionError: no source adapter matches "
+        f"{public!r}"
+    )
+    for forbidden in ("alice", "hunter2", "token=query-secret", "frag"):
+        assert forbidden not in encoded
 
 
 def test_doctor_pack_does_not_depend_on_runner_broker(

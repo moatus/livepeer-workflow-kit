@@ -9,6 +9,7 @@ description = "Livepeer Open Clearinghouse audio transcription block for Roboflo
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "aiohttp>=3.9,<4",
+  "av>=14,<15",
   "fastapi>=0.110",
   "httpx>=0.25",
   "jsonschema>=4.18",
@@ -31,9 +32,10 @@ test = [
 
 [project.scripts]
 livepeer-roboflow = "livepeer_roboflow.entrypoint:main"
+livepeer-roboflow-live-media = "livepeer_roboflow_live_media.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*"]
+include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*", "livepeer_roboflow_live_media*"]
 
 [tool.setuptools.data-files]
 "share/livepeer-agent-media" = ["runners.toml", ".env.example"]

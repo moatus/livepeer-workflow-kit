@@ -1286,9 +1286,10 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
 
     registry = default_registry(mediamtx_binary_path=args.mediamtx_binary)
     preflight = list(registry.preflight(args.source))
+    public_source = str(_stream_source_identity(args.source)["reference"])
     payload: Dict[str, Any] = {
         "command": "resolve-source",
-        "source": args.source,
+        "source": public_source,
         "ok": False,
         "preflight": preflight,
         "plan": None,
@@ -1323,11 +1324,15 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
             session_id=args.session_id,
             session_dir=session_dir,
         )
-        payload["plan"] = resolved.plan.as_dict()
+        payload["plan"] = _public_source_plan_dict(resolved.plan.as_dict())
         payload["lifecycle"]["started"] = True
         payload["ok"] = True
     except Exception as exc:  # noqa: BLE001 - stable diagnostic envelope
-        payload["error"] = f"{type(exc).__name__}: {exc}"
+        payload["error"] = _public_resolve_source_error(
+            exc,
+            raw_source=args.source,
+            public_source=public_source,
+        )
         actions = [
             action
             for row in preflight
@@ -1343,6 +1348,48 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
             payload["lifecycle"]["stopped"] = True
     _emit_resolve_source(payload, as_json=args.json)
     return 0 if payload["ok"] else 1
+
+
+_SOURCE_PLAN_URI_KEYS = {
+    "control_uri",
+    "publish_uri",
+    "source_uri",
+    "uri",
+    "video_uri",
+}
+
+
+def _public_source_reference(value: Any) -> str:
+    return str(_stream_source_identity(value)["reference"])
+
+
+def _public_source_plan_dict(value: Any, *, key: Optional[str] = None) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(item_key): _public_source_plan_dict(item_value, key=str(item_key))
+            for item_key, item_value in value.items()
+        }
+    if isinstance(value, list):
+        return [_public_source_plan_dict(item) for item in value]
+    if isinstance(value, tuple):
+        return [_public_source_plan_dict(item) for item in value]
+    if key in _SOURCE_PLAN_URI_KEYS and isinstance(value, str):
+        return _public_source_reference(value)
+    return value
+
+
+def _public_resolve_source_error(
+    exc: Exception,
+    *,
+    raw_source: Any,
+    public_source: str,
+) -> str:
+    raw = str(raw_source)
+    message = str(exc)
+    if raw:
+        message = message.replace(repr(raw), repr(public_source))
+        message = message.replace(raw, public_source)
+    return f"{type(exc).__name__}: {message}"
 
 
 def _emit_resolve_source(result: Dict[str, Any], *, as_json: bool) -> None:

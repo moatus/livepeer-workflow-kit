@@ -250,6 +250,11 @@ def test_pipeline_integration_imports_no_forbidden_runtime_or_private_modules() 
         "AVInferencePipelineRunner",
         "InferencePipelineWorkflowRunner",
         "CV2VideoFrameProducer",
+        "MediaSession",
+        "MediaTimeline",
+        "VideoPort",
+        "AudioPort",
+        "AudioFrame",
         "roboflow-inference",
         "references/roboflow-inference",
     }
@@ -427,3 +432,41 @@ def test_phase6_built_wheel_contains_no_deleted_pipeline_modules(
         name.endswith("example-workflows/stock-pipeline-frame-history.json")
         for name in names
     )
+
+
+def test_core_packages_import_no_optional_media_application_package() -> None:
+    forbidden_import_fragments = {
+        "livepeer_roboflow_live_media",
+        "livepeer_roboflow.live_media",
+        "livepeer_roboflow.media_application",
+        "livepeer_roboflow.meeting_application",
+        "livepeer_roboflow.media_coordinator",
+        "livepeer_roboflow.meeting_coordinator",
+        "livepeer_roboflow.coordinator",
+    }
+    scanned = [
+        *sorted((ROOT / "livepeer_roboflow").rglob("*.py")),
+        *sorted((ROOT / "roboflow_livepeer_blocks").rglob("*.py")),
+    ]
+    assert scanned
+    assert (ROOT / "livepeer_roboflow_live_media").is_dir()
+    assert "livepeer_roboflow_live_media" in forbidden_import_fragments
+
+    for path in scanned:
+        if "__pycache__" in path.parts:
+            continue
+        relative = str(path.relative_to(ROOT))
+        package_name = _package_name_for_path(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
+        for node in ast.walk(tree):
+            imported: list[str] = []
+            if isinstance(node, ast.ImportFrom):
+                imported.extend(_import_from_names(node, package=package_name))
+            elif isinstance(node, ast.Import):
+                imported.extend(alias.name for alias in node.names)
+            for name in imported:
+                assert not any(
+                    fragment in name for fragment in forbidden_import_fragments
+                ), f"{relative} imports optional application package {name}"
+
+

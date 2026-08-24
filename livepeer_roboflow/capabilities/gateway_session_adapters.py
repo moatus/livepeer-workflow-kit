@@ -151,6 +151,79 @@ class ReservedWebSocketAdapter:
         finally:
             await _cleanup(close, config=config)
 
+    async def open_persistent(
+        self,
+        *,
+        application: str,
+        config: GatewaySessionConfig,
+        protocol: ProtocolHandler,
+        operation_timeout_seconds: float,
+    ) -> Mapping[str, Any]:
+        """Reserve one paid runner and run a retained protocol until closed.
+
+        Reservation/opening remains bounded by ``config.deadline``. The
+        driver-owned protocol is not wrapped in that finite deadline; it owns
+        bounded send/receive scopes and is stopped by cancellation/close.
+        """
+
+        app = _required_string(application, field_name="application")
+        if not callable(protocol):
+            raise GatewaySessionAdapterError("invalid_protocol", "protocol must be callable")
+        if (
+            not isinstance(operation_timeout_seconds, (int, float))
+            or isinstance(operation_timeout_seconds, bool)
+            or not math.isfinite(float(operation_timeout_seconds))
+            or operation_timeout_seconds <= 0
+        ):
+            raise GatewaySessionAdapterError(
+                "invalid_operation_timeout",
+                "operation_timeout_seconds must be positive and finite",
+            )
+
+        paid = bool(config.signer_url or config.signer_headers)
+        _require_spend_controls_or_override(
+            self._sdk.reserve_session,
+            config=config,
+            surface="runner reservations",
+            code="sdk_session_spend_controls_unavailable",
+            paid=paid,
+        )
+        reserve_kwargs = _selection_kwargs(config, self._sdk.reserve_session)
+        reserve_kwargs.update(app=app, timeout=_remaining(config))
+        session = await _run_bounded(
+            self._sdk.reserve_session(**reserve_kwargs),
+            config=config,
+            operation="reserve_session",
+        )
+        close = getattr(session, "aclose", None)
+        if not callable(close):
+            raise GatewaySessionAdapterError(
+                "invalid_sdk_session", "reserve_session returned a session without aclose()"
+            )
+
+        try:
+            app_url = _required_string(getattr(session, "app_url", ""), field_name="app_url")
+            result = await _run_until_cancelled(
+                protocol(
+                    ReservedApplicationView(app, app_url),
+                    float(operation_timeout_seconds),
+                ),
+                config=config,
+                operation="persistent_websocket_protocol",
+            )
+            return _result_envelope(
+                self.connection_type,
+                result,
+                cleanup="closed",
+                provider_metadata=_uncontrolled_spend_metadata(
+                    self._sdk.reserve_session,
+                    config=config,
+                    paid=paid,
+                ),
+            )
+        finally:
+            await _cleanup(close, config=config)
+
 
 def _selection_kwargs(config: GatewaySessionConfig, reserve: Any) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
@@ -249,6 +322,40 @@ async def _run_bounded(
             raise GatewaySessionAdapterError(
                 "gateway_session_deadline_exceeded",
                 f"{operation} exceeded the deadline",
+            )
+        return await operation_task
+    except asyncio.CancelledError:
+        operation_task.cancel()
+        await _swallow_cancel(operation_task)
+        raise
+    finally:
+        if cancellation_task is not None:
+            cancellation_task.cancel()
+            await _swallow_cancel(cancellation_task)
+
+
+async def _run_until_cancelled(
+    awaitable: Awaitable[Any],
+    *,
+    config: GatewaySessionConfig,
+    operation: str,
+) -> Any:
+    operation_task = asyncio.ensure_future(awaitable)
+    cancellation_task: asyncio.Task[bool] | None = None
+    if config.cancellation is not None:
+        cancellation_task = asyncio.create_task(config.cancellation.wait())
+    try:
+        if cancellation_task is None:
+            return await operation_task
+        done, _ = await asyncio.wait(
+            {operation_task, cancellation_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if cancellation_task in done:
+            operation_task.cancel()
+            await _swallow_cancel(operation_task)
+            raise GatewaySessionAdapterError(
+                "gateway_session_cancelled", f"{operation} was cancelled"
             )
         return await operation_task
     except asyncio.CancelledError:
