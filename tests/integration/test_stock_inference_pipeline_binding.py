@@ -7,6 +7,7 @@ path, PyAV finite-file binding, and source-restart discontinuity behavior.
 
 from __future__ import annotations
 
+import asyncio
 from fractions import Fraction
 from pathlib import Path
 import threading
