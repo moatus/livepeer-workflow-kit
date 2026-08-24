@@ -7,10 +7,10 @@ understanding:
 workflow + inputs [+ Livepeer runtime options] = Roboflow outputs
 ```
 
-This is a workflow pack, not a capture runtime. The pack uses a
-portable, ordinary Roboflow `WorkflowImage` graph. Media source resolution,
-capture, audio ingest, signer credentials, and provider discovery stay outside
-the workflow JSON.
+This is a workflow pack, not a capture runtime. The pack uses a portable,
+ordinary Roboflow `WorkflowImage` graph. Media source resolution, capture,
+audio ingest, signer credentials, provider discovery, runtime recipes, block
+registries, and transport implementations stay outside the workflow JSON.
 
 ## Pack contents
 
@@ -29,8 +29,23 @@ $inputs.image
        -> visual_result + visual_events + visual_artifacts + usage + status
 ```
 
-`video_metadata` is passed through. There are no in-graph VDO, RTMP, capture, or audio
-source blocks.
+`video_metadata` is passed through. There are no in-graph VDO, RTMP, capture,
+or audio source blocks.
+
+## Optional meeting composition
+
+Use `livepeer-roboflow-live-media` when one synchronized local media source
+should drive stock video execution plus audio processing. That command is an
+optional application above the core hosts:
+
+```text
+source -> optional live-media app
+  -> stock InferencePipeline for video
+  -> stock ExecutionEngine windows or explicit streaming profile for audio
+```
+
+`windowed` audio is the default. `stream` is an explicit opt-in profile and
+must validate before source or provider work.
 
 ## Run
 

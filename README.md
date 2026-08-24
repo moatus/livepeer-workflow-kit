@@ -82,6 +82,34 @@ livepeer-roboflow resolve-source SOURCE --preflight-only --json
 livepeer-roboflow stream --workflow workflow.json --source NORMALIZED --json
 ```
 
+## Optional Live Media
+
+Synchronized meeting media is an optional application above the two stock
+hosts. It opens one media source, sends video to stock `InferencePipeline`, and
+sends audio either to bounded stock `ExecutionEngine` windows or to an explicit
+streaming capability profile. It is not a third core workflow host and it does
+not put source capture, credentials, providers, runtime recipes, or transports
+inside workflow JSON.
+
+Credential-free local fixture:
+
+```bash
+livepeer-roboflow-live-media synthetic-av://aligned video.workflow.json \
+  --audio-workflow audio.workflow.json \
+  --fake-capability-client \
+  --validate-only
+
+livepeer-roboflow-live-media synthetic-av://aligned video.workflow.json \
+  --audio-workflow audio.workflow.json \
+  --fake-capability-client \
+  --jsonl-output events.jsonl
+```
+
+`--audio-mode windowed` is the default. True streaming audio is explicit:
+`--audio-mode stream --audio-profile PROFILE --audio-capability CAPABILITY`.
+`--offline-fixture-host` is a deterministic test helper only; omit it for the
+documented fixture path so video runs through stock Roboflow `InferencePipeline`.
+
 ## Included
 
 - `roboflow_livepeer_blocks/`: installed Livepeer task blocks and capability
@@ -92,6 +120,8 @@ livepeer-roboflow stream --workflow workflow.json --source NORMALIZED --json
   host.
 - `livepeer_roboflow/runtime.py`: the single Livepeer runtime/provider factory.
 - `livepeer_roboflow/ingest/`: optional source normalization utilities.
+- `livepeer_roboflow_live_media/`: optional synchronized-media composition
+  above stock `run` and `stream`.
 - `example-workflows/`: portable workflow examples and golden metadata.
 - `skills/livepeer-workflow-construction/`: agent-facing workflow construction
   skill, mirrored under `plugins/livepeer-agent-media/`.
