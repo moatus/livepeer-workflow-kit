@@ -956,10 +956,7 @@ def _doctor_global(args: argparse.Namespace) -> int:
 
     registry = default_registry(mediamtx_binary_path=args.mediamtx_binary)
     ingest = registry.doctor().as_dict()
-    template_dirs = (
-        asset_path("ingest/templates"),
-        Path.home() / ".config" / "livepeer-agent-media" / "ingest",
-    )
+    template_dirs = (Path.home() / ".config" / "livepeer-agent-media" / "ingest",)
     templates: List[Dict[str, Any]] = []
     for directory in template_dirs:
         if not directory.is_dir():
