@@ -32,6 +32,15 @@ from tests.support.block_fakes import (
 )
 
 
+def _fake_vdo_stream_resolver(**kwargs):
+    return {
+        "source": kwargs["source"],
+        "stream_id": "stream_123",
+        "signaling_server": kwargs["signaling_server"],
+        "password": kwargs.get("password", ""),
+    }
+
+
 def test_vdo_rolling_audio_capture_block_returns_segment_fields(monkeypatch):
     def fake_capture_rolling_audio_segments(**kwargs):
         assert kwargs["source"] == "stream_123"
@@ -135,7 +144,11 @@ def test_vdo_true_streaming_session_block_uses_persistent_session_runner(
     assert result["result"]["events"][1]["event_type"] == "source.audio_chunk"
 
 
-def test_vdo_live_audio_source_block_returns_descriptor():
+def test_vdo_live_audio_source_block_returns_descriptor(monkeypatch):
+    monkeypatch.setattr(
+        "roboflow_livepeer_blocks.block.resolve_vdo_stream_source",
+        _fake_vdo_stream_resolver,
+    )
     block = LivepeerVDONinjaLiveAudioSourceV1()
 
     result = block.run(
@@ -188,7 +201,11 @@ def test_vdo_live_audio_source_block_resolves_auto_source(monkeypatch):
     assert descriptor["password"] == "false"
 
 
-def test_vdo_media_source_block_returns_audio_and_video_descriptors():
+def test_vdo_media_source_block_returns_audio_and_video_descriptors(monkeypatch):
+    monkeypatch.setattr(
+        "roboflow_livepeer_blocks.block.resolve_vdo_stream_source",
+        _fake_vdo_stream_resolver,
+    )
     block = LivepeerVDONinjaMediaSourceV1()
 
     result = block.run(
