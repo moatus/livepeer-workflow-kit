@@ -562,10 +562,8 @@ def test_doctor_pack_does_not_depend_on_runner_broker(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Any,
 ) -> None:
-    from livepeer_roboflow import devstream
-
-    monkeypatch.setattr(devstream, "status_ok", lambda *a, **k: True)
     assert not hasattr(cli, "CapabilityBroker")
+    assert not hasattr(cli, "status_ok")
     source = tmp_path / "fixture.mp4"
     source.write_bytes(b"fixture")
 

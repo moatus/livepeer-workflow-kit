@@ -29,10 +29,6 @@ from roboflow_livepeer_blocks.providers import (
     LivepeerModulesProvider,
     run_capability_adapter,
 )
-from roboflow_livepeer_blocks.task_blocks import (
-    LivepeerScreenUnderstandingV1,
-    LivepeerStreamTranscriptionV1,
-)
 from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
 from tests.support.capability_adapters import (
     ENVELOPE_FIELDS,

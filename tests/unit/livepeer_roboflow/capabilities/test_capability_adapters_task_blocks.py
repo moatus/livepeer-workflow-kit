@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Any, Dict, Mapping
 
 import pytest
 
@@ -29,10 +29,6 @@ from roboflow_livepeer_blocks.providers import (
     LivepeerModulesProvider,
     run_capability_adapter,
 )
-from roboflow_livepeer_blocks.task_blocks import (
-    LivepeerScreenUnderstandingV1,
-    LivepeerStreamTranscriptionV1,
-)
 from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
 from tests.support.capability_adapters import (
     ENVELOPE_FIELDS,
@@ -45,79 +41,6 @@ from tests.support.capability_adapters import (
     _gateway_client,
     _loc_catalog,
 )
-
-
-class _SpyCapabilityAdapter:
-    def __init__(self, data):
-        self.data = data
-        self.calls = []
-
-    def call(self, payload, **kwargs):
-        self.calls.append({"payload": payload, **kwargs})
-        return {
-            "capability": kwargs["capability"],
-            "offering": kwargs["offering"],
-            "provider": kwargs["provider"],
-            "status": "completed",
-            "data": dict(self.data),
-            "events": [],
-            "artifacts": [],
-            "usage": {},
-            "provider_metadata": {},
-            "session": {},
-        }
-
-
-def test_stream_transcription_task_block_is_thin_shared_adapter_wrapper():
-    spy = _SpyCapabilityAdapter({"status": "delegated", "marker": "stream"})
-    block = LivepeerStreamTranscriptionV1(capability_adapter=spy)
-
-    result = block.run(
-        {"kind": "pcm16_audio_stream"},
-        livepeer_capability="cap:audio",
-        livepeer_offering="stream-offering",
-    )
-
-    assert result == {"status": "delegated", "marker": "stream"}
-    assert len(spy.calls) == 1
-    assert spy.calls[0]["payload"]["pcm_descriptor"]["kind"] == "pcm16_audio_stream"
-    assert spy.calls[0]["capability"] == "cap:audio"
-    assert spy.calls[0]["offering"] == "stream-offering"
-    assert spy.calls[0]["provider"] == "endpoint"
-
-
-def test_screen_understanding_task_block_is_thin_shared_adapter_wrapper():
-    spy = _SpyCapabilityAdapter({"status": "delegated", "marker": "vision"})
-    block = LivepeerScreenUnderstandingV1(capability_adapter=spy)
-
-    result = block.run(
-        {"kind": "screen_slide_capture"},
-        livepeer_capability="cap:vision",
-        livepeer_offering="vision-offering",
-    )
-
-    assert result == {"status": "delegated", "marker": "vision"}
-    assert len(spy.calls) == 1
-    assert spy.calls[0]["payload"]["capture_descriptor"]["kind"] == (
-        "screen_slide_capture"
-    )
-    assert spy.calls[0]["capability"] == "cap:vision"
-    assert spy.calls[0]["offering"] == "vision-offering"
-
-
-def test_task_wrapper_forwards_gateway_provider_without_endpoint_fallback():
-    spy = _SpyCapabilityAdapter({"status": "delegated", "marker": "gateway"})
-    block = LivepeerStreamTranscriptionV1(capability_adapter=spy)
-
-    result = block.run(
-        {"kind": "pcm16_audio_stream"},
-        livepeer_capability="cap:audio",
-        livepeer_offering="stream-offering",
-        provider="gateway_sdk",
-    )
-
-    assert result == {"status": "delegated", "marker": "gateway"}
-    assert spy.calls[0]["provider"] == "gateway_sdk"
 
 
 def test_bounded_transcription_block_delegates_and_preserves_flat_outputs():

@@ -8,7 +8,7 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Type, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import ConfigDict, Field
 
@@ -80,7 +80,6 @@ from .config import (
     DEFAULT_VISION_CAPABILITY,
     DEFAULT_VISION_OFFERING,
 )
-from .vision import Florence2InferenceAnalyzer
 from .florence_client import (
     DEFAULT_FLORENCE2_TASKS,
     MAX_PAID_IMAGE_BYTES,
@@ -357,7 +356,6 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
         vision_capability: Optional[str] = None,
         vision_offering: Optional[str] = None,
         capability_adapter: Optional[VisionCapabilityAdapter] = None,
-        analyzer_cls: Type[Florence2InferenceAnalyzer] = Florence2InferenceAnalyzer,
         livepeer_runtime: Any = None,
     ) -> None:
         self._roboflow_api_key = roboflow_api_key
@@ -368,7 +366,6 @@ class LivepeerImageScreenUnderstandingV1(WorkflowBlock):
         self._livepeer_base_url = livepeer_base_url or DEFAULT_OPEN_CLEARINGHOUSE_URL
         self._capability = vision_capability or DEFAULT_VISION_CAPABILITY
         self._offering = vision_offering or DEFAULT_VISION_OFFERING
-        self._analyzer_cls = analyzer_cls
         self._capability_adapter = capability_adapter
         self._runtime = livepeer_runtime
 

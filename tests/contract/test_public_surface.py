@@ -30,10 +30,7 @@ from roboflow_livepeer_blocks.image_promotions import (
 from roboflow_livepeer_blocks.block import LivepeerAudioTranscribeV1
 from roboflow_livepeer_blocks.gateway_call import LivepeerGatewayCallV1
 from roboflow_livepeer_blocks.local_media import LivepeerLocalMediaTrimV1
-from roboflow_livepeer_blocks.storyboard import (
-    STORYBOARD_BLOCK_TYPE,
-    LivepeerStoryboardContentGenerationManifest,
-)
+from roboflow_livepeer_blocks.authoring import STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE
 from roboflow_livepeer_blocks.text_completion import LivepeerTextCompletionV1
 from tests.support.paths import repo_root
 
@@ -335,8 +332,8 @@ def test_image_runtime_rejects_legacy_source_session_fields() -> None:
         assert exc_info.value.code == "workflow_legacy_image_field_forbidden"
 
 
-def test_storyboard_is_quarantined_from_default_blocks_with_single_discriminator() -> None:
-    assert STORYBOARD_BLOCK_TYPE not in {
+def test_storyboard_is_not_registered_by_default() -> None:
+    assert STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE not in {
         literal
         for block in load_blocks()
         for literal in getattr(
@@ -344,12 +341,6 @@ def test_storyboard_is_quarantined_from_default_blocks_with_single_discriminator
             "__args__",
             (),
         )
-    }
-    schema = LivepeerStoryboardContentGenerationManifest.model_json_schema()
-    assert schema["properties"]["type"] == {
-        "const": STORYBOARD_BLOCK_TYPE,
-        "title": "Type",
-        "type": "string",
     }
 
 
@@ -393,4 +384,4 @@ def test_public_command_scan_covers_current_agent_surface(
         if args[0] == "doctor":
             assert "runner_url" not in json.dumps(payload)
         if args[0] in {"capabilities", "search", "blocks"}:
-            assert STORYBOARD_BLOCK_TYPE not in json.dumps(payload)
+            assert STORYBOARD_CONTENT_GENERATION_BLOCK_TYPE not in json.dumps(payload)
