@@ -26,6 +26,7 @@ dependencies = [
 test = [
   "pytest-cov>=5,<8",
   "pytest-timeout>=2.3,<3",
+  "pytest-xdist>=3.6,<4",
 ]
 
 [project.scripts]

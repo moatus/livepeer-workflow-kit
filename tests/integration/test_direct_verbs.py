@@ -385,11 +385,27 @@ def test_direct_gateway_helpers_no_longer_require_max_price(
     image_path.write_bytes(b"fixture")
 
     transcribe_rc = cli.main(
-        ["transcribe", str(audio_path), "--provider", "gateway_sdk", "--json"]
+        [
+            "transcribe",
+            str(audio_path),
+            "--provider",
+            "gateway_sdk",
+            "--timeout-seconds",
+            "30",
+            "--json",
+        ]
     )
     transcribe = json.loads(capsys.readouterr().out)
     analyze_rc = cli.main(
-        ["analyze", str(image_path), "--provider", "gateway_sdk", "--json"]
+        [
+            "analyze",
+            str(image_path),
+            "--provider",
+            "gateway_sdk",
+            "--timeout-seconds",
+            "30",
+            "--json",
+        ]
     )
     analyze = json.loads(capsys.readouterr().out)
 

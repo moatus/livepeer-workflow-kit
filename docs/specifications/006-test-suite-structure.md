@@ -134,9 +134,12 @@ The default command remains `python3 -m pytest -q tests` and continues to run
 every tier under the default per-test timeout; tiering adds selectability, not
 a smaller default. With the optional test dependencies installed,
 `python3 -m pytest -q -n auto tests` is the supported fast local full-suite
-path. Parallel execution is not placed in `addopts` so the default command
-continues to work in environments that have pytest but have not installed the
-optional test extra.
+path. The repository caps xdist's auto worker count at 16 by default to avoid
+high-concurrency import pressure on the current Roboflow stack; explicit
+`-n N` and `PYTEST_XDIST_AUTO_NUM_WORKERS` remain available for local tuning.
+Parallel execution is not placed in `addopts` so the default command continues
+to work in environments that have pytest but have not installed the optional
+test extra.
 
 ## 3. Naming
 

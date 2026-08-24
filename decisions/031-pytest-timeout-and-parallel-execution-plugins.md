@@ -26,10 +26,16 @@ suite run. The default ceiling is intentionally generous and must remain above
 known legitimate slow tests.
 
 `pytest-xdist` is authorized for local parallel full-suite execution. The
-supported fast path is `python3 -m pytest -q -n auto tests`. Parallel execution
-is not placed in `addopts` because the repository keeps pytest plugins in the
-optional test dependency extra, and the default command should not fail in a
-base editable install that has pytest but has not installed that extra.
+supported fast path is `python3 -m pytest -q -n auto tests`. On the current
+22-core development host, unrestricted `-n auto` can create enough concurrent
+Roboflow-stack imports to destabilize a worker process, so the repository
+caps xdist auto worker discovery at 16 by default. Explicit `-n N` and
+`PYTEST_XDIST_AUTO_NUM_WORKERS` remain available for local tuning.
+
+Parallel execution is not placed in `addopts` because the repository keeps
+pytest plugins in the optional test dependency extra, and the default command
+should not fail in a base editable install that has pytest but has not
+installed that extra.
 
 This decision does not authorize new test tiers, paid/live pytest calls,
 weaker assertions, edits under `references/`, or changing test semantics to
@@ -37,6 +43,7 @@ fit parallelism.
 
 ## Consequences
 
-Hung tests fail with actionable timeout diagnostics. Contributors can use all
-available cores for full-suite feedback after installing the test extra, while
-the long-standing `python3 -m pytest -q tests` command remains valid.
+Hung tests fail with actionable timeout diagnostics. Contributors can use a
+bounded parallel worker pool for full-suite feedback after installing the test
+extra, while the long-standing `python3 -m pytest -q tests` command remains
+valid.

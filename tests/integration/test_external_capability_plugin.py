@@ -319,7 +319,7 @@ def test_external_block_receives_runtime_selects_profile_adapter_and_executes_fa
         batch_runtime = saved_create(
             provider="gateway_sdk",
             max_price_wei=None,
-            timeout_seconds="5",
+            timeout_seconds="30",
             environ=gateway_env,
         )
         try:
