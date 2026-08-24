@@ -25,6 +25,7 @@ dependencies = [
 [project.optional-dependencies]
 test = [
   "pytest-cov>=5,<8",
+  "pytest-timeout>=2.3,<3",
 ]
 
 [project.scripts]
@@ -101,6 +102,8 @@ include = ["roboflow_livepeer_blocks*", "livepeer_roboflow*"]
 strict_markers = true
 testpaths = ["tests"]
 pythonpath = ["."]
+timeout = 120
+timeout_method = "thread"
 markers = [
   "unit: hermetic module-mapped tests (no sockets, no subprocess network)",
   "contract: executable invariants pinned to a governing document",

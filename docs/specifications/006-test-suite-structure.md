@@ -1,9 +1,10 @@
 # Test Suite Structure Specification
 
-Status: Accepted — authorized by Decision 030 on 2026-08-23
+Status: Accepted — authorized by Decision 030 on 2026-08-23; amended by
+Decision 031 on 2026-08-24
 Related decisions: Decision 015 — Proportional Rigor, Decision 021 — Runtime
 Convergence, Decision 028 — Stock InferencePipeline Host, Decision 030 — Test
-Suite Structure
+Suite Structure, Decision 031 — Pytest Timeout and Parallel Execution Plugins
 Related specifications: 001 (runtime convergence), 003 (stock inference
 pipeline), 004 (streaming capability sessions)
 Scope: layout, naming, tiering, shared infrastructure, and hermeticity rules
@@ -115,6 +116,8 @@ Register in `pyproject.toml`:
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+timeout = 120
+timeout_method = "thread"
 markers = [
   "unit: hermetic module-mapped tests (no sockets, no subprocess network)",
   "contract: executable invariants pinned to a governing document",
@@ -128,7 +131,12 @@ automatically, so selection works by path (`pytest tests/unit`) and by marker
 are errors (`--strict-markers`).
 
 The default command remains `python3 -m pytest -q tests` and continues to run
-every tier; tiering adds selectability, not a smaller default.
+every tier under the default per-test timeout; tiering adds selectability, not
+a smaller default. With the optional test dependencies installed,
+`python3 -m pytest -q -n auto tests` is the supported fast local full-suite
+path. Parallel execution is not placed in `addopts` so the default command
+continues to work in environments that have pytest but have not installed the
+optional test extra.
 
 ## 3. Naming
 
@@ -227,8 +235,8 @@ message). A migration commit never edits an assertion.
 - No rewrite of test content, mocking philosophy, or assertion style; the
   existing pytest + `monkeypatch` + hand-rolled-fakes idiom is affirmed as
   the standard.
-- No new test frameworks, plugins beyond `pytest-cov`, or property-based
-  testing mandates.
+- No new test frameworks, plugins beyond `pytest-cov`, `pytest-timeout`, and
+  `pytest-xdist`, or property-based testing mandates.
 - No paid/live test tier, recorded-provider replay modes, or evidence
   machinery in the suite (Decision 021 boundaries apply to tests as to
   product code).
