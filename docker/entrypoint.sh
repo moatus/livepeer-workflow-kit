@@ -15,7 +15,6 @@ Livepeer + Roboflow media workbench
 
 Commands:
   run-workflow WORKFLOW [args...] Run arbitrary Roboflow workflow JSON with runtime parameters
-  run-session WORKFLOW [args...]  Run arbitrary workflow JSON as a persisted session
   test [pytest args...]          Run local tests
   shell                          Start bash
 
@@ -32,15 +31,6 @@ EOF
     fi
     shift
     exec python3 scripts/run_livepeer_workflow_runtime.py "${workflow_json}" "$@"
-    ;;
-  run-session)
-    workflow_json="${1:-}"
-    if [[ -z "${workflow_json}" ]]; then
-      echo "usage: livepeer-poc run-session WORKFLOW_JSON [runtime args...]" >&2
-      exit 2
-    fi
-    shift
-    exec python3 scripts/run_workflow_session.py "${workflow_json}" "$@"
     ;;
   test)
     if [[ $# -eq 0 ]]; then

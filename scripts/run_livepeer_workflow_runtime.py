@@ -12,12 +12,10 @@ from typing import Any, Dict
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ROBOFLOW_REFERENCE = REPO_ROOT / "references" / "roboflow-inference"
 
-for path in (REPO_ROOT, ROBOFLOW_REFERENCE):
-    path_string = str(path)
-    if path_string not in sys.path:
-        sys.path.insert(0, path_string)
+path_string = str(REPO_ROOT)
+if path_string not in sys.path:
+    sys.path.insert(0, path_string)
 
 
 def _parse_runtime_params(args: argparse.Namespace) -> Dict[str, Any]:

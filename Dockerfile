@@ -2,7 +2,7 @@ FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/workspace/livepeer:/workspace/livepeer/references/roboflow-inference
+ENV PYTHONPATH=/workspace/livepeer
 ENV WORKFLOWS_PLUGIN_ONLY_CORE=true
 ENV WORKFLOWS_PLUGINS=roboflow_livepeer_blocks
 ENV DISABLE_VERSION_CHECK=true
@@ -52,6 +52,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml ./
 COPY docker/requirements.workbench.txt ./docker/requirements.workbench.txt
 COPY roboflow_livepeer_blocks ./roboflow_livepeer_blocks
+COPY livepeer_roboflow ./livepeer_roboflow
+COPY livepeer_roboflow_live_media ./livepeer_roboflow_live_media
+COPY runners.toml .env.example ./
+COPY capability-manifests ./capability-manifests
+COPY gates/gateway-sdk-primary/evidence ./gates/gateway-sdk-primary/evidence
+COPY example-workflows ./example-workflows
+COPY fixtures ./fixtures
+COPY production-workflows ./production-workflows
+COPY workflow-packs ./workflow-packs
+COPY graph-templates ./graph-templates
+COPY schemas ./schemas
+COPY skills/livepeer-workflow-construction ./skills/livepeer-workflow-construction
 
 RUN python3 -m pip install --break-system-packages --no-cache-dir \
     -r docker/requirements.workbench.txt \
@@ -59,8 +71,6 @@ RUN python3 -m pip install --break-system-packages --no-cache-dir \
 
 COPY scripts ./scripts
 COPY tests ./tests
-COPY references/raspberry_ninja ./references/raspberry_ninja
-COPY references/roboflow-inference ./references/roboflow-inference
 COPY docker/nginx-rtmp.conf /etc/nginx/livepeer-rtmp.conf
 COPY docker/entrypoint.sh /usr/local/bin/livepeer-poc
 RUN chmod +x /usr/local/bin/livepeer-poc
