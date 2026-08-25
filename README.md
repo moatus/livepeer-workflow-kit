@@ -50,11 +50,55 @@ python3 -m livepeer_roboflow stream --workflow stream.workflow.json \
   --json
 ```
 
-For Gateway SDK execution, configure `LIVEPEER_GATEWAY_TOKEN`. Add
-`--max-price-wei POSITIVE_INTEGER` only when the caller wants a hard cumulative
-ceiling; absence means unlimited SDK execution bounded by account allowance and
-the selected timeout. Never put provider, credential, budget, session, or source
-lifecycle settings in workflow JSON.
+Never put provider, credential, budget, session, or source lifecycle settings
+in workflow JSON.
+
+## Providers: endpoint and Gateway SDK
+
+Provider choice is a runtime option, not workflow content. The same workflow
+or pack runs against either provider:
+
+- `--provider endpoint` uses the HTTP endpoint provider.
+- `--provider gateway_sdk` executes through the installed `livepeer-gateway`
+  SDK connection adapters.
+
+Gateway SDK credentials come only from the environment, resolved through
+public SDK APIs. Configure exactly one credential origin: the composite
+`LIVEPEER_GATEWAY_TOKEN`, or decomposed signer/discovery fields — never both.
+Product code never decodes or retains token contents.
+
+```bash
+livepeer-roboflow doctor meeting-memory --provider gateway_sdk  # preflight
+livepeer-roboflow run meeting-memory \
+  --provider gateway_sdk \
+  --max-price-wei 1000000000000000 \
+  --input image='"/absolute/path/to/frame.png"' \
+  --input video_metadata='{"source":"sample"}' \
+  --json
+```
+
+Add `--max-price-wei POSITIVE_INTEGER` only when the caller wants a hard
+cumulative native spend ceiling; absence means SDK execution bounded by
+account allowance and the selected timeout.
+
+## Workflow Packs
+
+Packs are portable, source-agnostic Roboflow workflow graphs shipped with the
+kit: `meeting-memory`, `auto-clipper`, and `highlight-extraction`. A pack runs
+by name through the same finite host as any workflow JSON:
+
+```bash
+livepeer-roboflow list --json
+livepeer-roboflow run meeting-memory \
+  --provider endpoint \
+  --input image='"/absolute/path/to/frame.png"' \
+  --input video_metadata='{"source":"sample"}' \
+  --json
+livepeer-roboflow eject meeting-memory --output workflow.json  # plain editable JSON
+```
+
+Each pack directory under `workflow-packs/` documents its inputs, required
+capabilities, and run examples.
 
 ## Authoring Loop
 
@@ -63,10 +107,16 @@ Use the CLI as the source of truth:
 ```bash
 livepeer-roboflow blocks --json
 livepeer-roboflow describe-block BLOCK_TYPE --json
+livepeer-roboflow build PACK_OR_GOLDEN_ID --output workflow.json --json
 livepeer-roboflow validate workflow.json --json
+livepeer-roboflow doctor [PACK] --provider PROVIDER
 livepeer-roboflow run --workflow workflow.json --json
 livepeer-roboflow stream --workflow workflow.json --source SOURCE --json
 ```
+
+Agent-facing authoring guidance lives in the
+`skills/livepeer-workflow-construction/` skill (block catalog usage, pack
+authoring, provider capabilities, source adapters, and recovery playbooks).
 
 Use `run` for finite inputs, bounded media files, batches, and workflow
 verification. Use `stream` for video sources that should be decoded and
@@ -122,12 +172,20 @@ documented fixture path so video runs through stock Roboflow `InferencePipeline`
 - `livepeer_roboflow/ingest/`: optional source normalization utilities.
 - `livepeer_roboflow_live_media/`: optional synchronized-media composition
   above stock `run` and `stream`.
+- `livepeer_roboflow/capabilities/`: capability drivers, registry, and Gateway
+  SDK connection adapters.
 - `example-workflows/`: portable workflow examples and golden metadata.
+- `workflow-packs/`: shipped portable workflow packs (`meeting-memory`,
+  `auto-clipper`, `highlight-extraction`).
 - `skills/livepeer-workflow-construction/`: agent-facing workflow construction
   skill, mirrored under `plugins/livepeer-agent-media/`.
 
-Historical gates, decisions, and workflow packs remain in the repository as
-context. They are not alternate execution products.
+The normative design record lives in `docs/specifications/` (runtime
+convergence in `001`, streaming capability sessions in `004`, synchronized
+media ingress in `005`) with authorizing entries under `decisions/`;
+`AGENTS.md` is the repository rulebook. `gates/` retains only frozen evidence
+referenced by packaging or manifests plus the self-hosted development gate —
+history and proof context, not alternate execution products.
 
 ## Validation
 
