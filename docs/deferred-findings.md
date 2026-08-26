@@ -245,6 +245,14 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
   --help` still describes Gateway authorization with old budget/signer wording;
   and `resolve-source --help` still exposes diagnostic session options. The
   skill and references do not use these terms as the normal authoring path.
+- [Runtime convergence Phase 8 background review, 2026-08-25] Informational —
+  the Opus review of the skill rewrite applies only to commit
+  `1bdd5ca0f5f6d3e7046946d2459f02629ba8840a`, which is no longer an ancestor
+  of the current branch. Current HEAD has moved past Phase 8, uses
+  `docs/specifications/001-gateway-sdk-block-runtime-refactor.md`, and the
+  skill now follows scalar `error`, top-level `error_code`, and
+  `suggested_fix` fields rather than the stale `error.actions` shape noted in
+  that point-in-time review.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
   runtime provider clients still contain temporary application/route bindings
   (`endpoint` OpenAI chat defaults, endpoint audio defaults, and the
