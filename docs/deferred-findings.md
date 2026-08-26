@@ -253,6 +253,19 @@ Format: `- [context, YYYY-MM-DD] classification — finding (source review)`
   skill now follows scalar `error`, top-level `error_code`, and
   `suggested_fix` fields rather than the stale `error.actions` shape noted in
   that point-in-time review.
+- [Runtime convergence Phase 8 background review, 2026-08-25] Informational —
+  the separate Opus final-acceptance review that returned **not acceptable**
+  was verified against clean commit
+  `56f6fe8` only. The current branch has advanced beyond that point, so its
+  findings and verdict must not be extrapolated to HEAD without a fresh
+  current-tree review.
+- [Runtime convergence Phase 9 background review, 2026-08-25] Informational —
+  the Phase 9 acceptance report for
+  `a4c72155e5d6c9b819a02aeeb1f2750d76e1ec7c` described the then-current
+  Gateway contract as requiring positive `max_price_wei`. Decision 023 later
+  amended that policy: `--max-price-wei` is now optional, with absence meaning
+  unlimited Gateway SDK execution. Treat that clause as historical; the Phase
+  9 verdict remains valid under the rules that applied to its commit.
 - [Runtime convergence Phase 4 re-review, 2026-08-18] Phase 5/6 debt —
   runtime provider clients still contain temporary application/route bindings
   (`endpoint` OpenAI chat defaults, endpoint audio defaults, and the
