@@ -902,7 +902,7 @@ sequenceDiagram
     GW->>Ledger: Request reservation
     Ledger-->>GW: Insufficient available authorization
     GW->>GW: Mark job AWAITING_TOPUP
-    GW-->>Runner: Pending; do not resubmit
+    GW-->>Runner: Pending - do not resubmit
     GW-->>Client: topup_required with safe quote
 
     alt Client approves before deadline
