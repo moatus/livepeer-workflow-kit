@@ -463,7 +463,439 @@ root.cancelled
 The event log is an observation and coordination surface. It is not a second
 Roboflow graph representation.
 
-## 8. End-to-End Sequence
+## 8. Media Storage and Data Flow
+
+The work queue carries control messages and immutable object references, not
+large media bodies. Durable input media, derived artifacts, and large provider
+results live in a gateway-controlled object store. The remote Roboflow runner
+and gateway workers use short-lived, narrowly scoped grants to read or write
+those objects. Decoded frames and ordinary intermediate values remain transient
+unless the workflow explicitly promotes them to durable artifacts.
+
+This section describes the target model. The current repository does not
+implement a central object store or delegated media queue.
+
+### 8.1 Current repository behavior
+
+The current local product has no single durable media store:
+
+- finite workflows normally consume caller-local paths, URLs, or bounded input
+  values;
+- stock `InferencePipeline` reads the configured source and holds decoded
+  frames transiently while scheduling workflow executions;
+- the optional synchronized-media application uses bounded in-memory queues
+  and an application-owned disk spool for backpressure;
+- bounded audio materializes temporary WAV windows and normally deletes them
+  after stock `ExecutionEngine` consumes them;
+- capability drivers may create bounded temporary files while adapting a block
+  input to an application protocol;
+- remote capability applications may return inline data or provider URLs
+  according to their reviewed contract;
+- there is no current gateway-owned lifecycle tying all of those locations to
+  one durable root execution.
+
+Moving Roboflow execution to a remote runner changes the problem. Caller-local
+paths are meaningless on another machine, media cannot be placed in queue
+messages safely, and temporary provider URLs are not a sufficient durable
+result contract. The gateway therefore becomes the authority for durable media
+identity and access.
+
+### 8.2 Target storage model
+
+| Data | Target location | Durability |
+|---|---|---|
+| Original uploaded image, audio, or video | Gateway-controlled object store | Root or tenant retention policy |
+| Derived media promoted by the workflow | Gateway-controlled object store | Root or tenant retention policy |
+| Large child-capability output | Imported into gateway-controlled object store | Result retention policy |
+| Root, job, object, grant, and funding metadata | Transactional gateway database | Audit and product policy |
+| Child queue message | Durable queue | Until terminal delivery and queue retention expiry |
+| Queue payload media | Prohibited | Not applicable |
+| Remote Roboflow scratch files | Runner-local bounded scratch directory | Ephemeral |
+| Decoded video frames | Runner memory or bounded decoder buffers | Transient |
+| Gateway worker temporary files | Worker-local bounded scratch directory | Ephemeral |
+| Persistent-stream frame buffers | Bounded memory plus optional encrypted spool | Transient unless explicitly retained |
+| Small normalized JSON results | Durable result record, optionally inline | Result retention policy |
+| Provider-owned temporary storage | Outside gateway control | Provider contract only |
+
+The object-store vendor is deliberately undecided. S3, GCS, MinIO, or another
+blob store may satisfy the contract. Product semantics depend on immutable
+object identity, scoped access, integrity validation, retention, and deletion,
+not on a vendor-specific URL.
+
+### 8.3 Object record
+
+Every durable object has gateway metadata separate from its storage address:
+
+```json
+{
+  "object_id": "obj_123",
+  "tenant_id": "tenant_456",
+  "root_execution_id": "exec_123",
+  "role": "root_input",
+  "content_type": "video/mp4",
+  "content_length": 48210392,
+  "sha256": "...",
+  "state": "available",
+  "created_at": "2026-08-28T18:00:00Z",
+  "retention_class": "execution_result",
+  "expires_at": "2026-09-04T18:00:00Z"
+}
+```
+
+An `object_id` is opaque and tenant-bound. It is not a bucket key, filesystem
+path, permanent public URL, or credential. The recorded digest and length are
+immutable after the object becomes `available`.
+
+Recommended object states are:
+
+```text
+ALLOCATED
+  -> UPLOADING
+  -> VERIFYING
+  -> AVAILABLE
+  -> RETENTION_PENDING
+  -> DELETING
+  -> DELETED
+
+Terminal alternatives:
+  REJECTED
+  QUARANTINED
+  DELETE_FAILED
+```
+
+No root or child job may consume an object before `AVAILABLE`.
+
+### 8.4 End-to-end media path
+
+```mermaid
+flowchart LR
+    Client[Client]
+    Upload[Gateway Upload API]
+    Store[(Gateway Object Store)]
+    Metadata[(Object Metadata)]
+    Coordinator[Execution Coordinator]
+    Outer[Remote Roboflow Runner]
+    Scratch[Ephemeral Runner Scratch]
+    Block[Livepeer Block]
+    Queue[Child Job Queue]
+    Worker[Gateway Capability Worker]
+    Child[Child Capability Runner]
+    Results[Root Result]
+
+    Client -->|bounded upload| Upload
+    Upload -->|media bytes| Store
+    Upload -->|digest, size, type| Metadata
+    Client -->|object_id| Coordinator
+    Coordinator -->|scoped read grant| Outer
+    Store -->|stream or download| Outer
+    Outer -->|optional materialization| Scratch
+    Scratch -->|local path or decoded input| Block
+    Block -->|object_ref, never raw large media| Queue
+    Queue --> Worker
+    Store -->|verified bytes or scoped URL| Worker
+    Worker -->|reviewed application protocol| Child
+    Child -->|inline or large output| Worker
+    Worker -->|import large output| Store
+    Worker -->|normalized result and object_ref| Outer
+    Outer --> Results
+    Results -->|object_ref| Client
+    Store -->|short-lived download grant| Client
+```
+
+The same object may be read by the outer runner and a child worker without
+being copied into a second durable object when the capability contract accepts
+the original encoding. A new object is created when a transformation changes
+bytes, encoding, ownership, or retention semantics.
+
+### 8.5 Initial client upload
+
+The preferred finite-input sequence is upload first, then create the root:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant GW as Gateway Upload API
+    participant Store as Object Store
+    participant DB as Object Metadata
+
+    Client->>GW: Request upload allocation with type and maximum size
+    GW->>DB: Create tenant-bound ALLOCATED object
+    GW-->>Client: Short-lived write grant and object_id
+    Client->>Store: Upload bounded media
+    Store-->>GW: Upload completion notification
+    GW->>Store: Read metadata or bounded verification stream
+    GW->>GW: Verify size, content type, and SHA-256
+    GW->>DB: Mark object AVAILABLE
+    GW-->>Client: Verified object reference
+    Client->>GW: Create root execution using object_id and digest
+```
+
+The gateway must not begin paid outer discovery or execution until every
+required input object is available and matches the root request. An abandoned
+or incomplete upload expires without creating a paid execution.
+
+For small JSON, text, or tightly bounded image inputs, the API may accept inline
+content and import it into the same object model. The resulting root contract
+still uses an immutable digest.
+
+### 8.6 Access by the remote Roboflow runner
+
+The coordinator grants the selected outer runner access only after validating
+the workflow contract, input objects, execution lease, and initial funding.
+Two transfer forms are reasonable:
+
+1. **Short-lived object-store grant.** The runner receives a read-only signed
+   URL scoped to one object and short expiration. This is operationally simple
+   but the outer orchestrator may observe application request contents, so a
+   replayable bearer URL should have minimal lifetime and audience.
+2. **Gateway-mediated read.** The runner reads
+   `/v1/executions/{root}/objects/{object_id}` using its runner-bound execution
+   proof. This gives the gateway stronger access control and revocation but
+   places gateway bandwidth in the entire media data path.
+
+Production planning should prefer proof-bound or audience-bound grants where
+the storage platform supports them. A permanent public URL is not acceptable.
+
+The remote runner chooses one of two stock-compatible forms:
+
+```text
+object read stream
+  -> bounded runner scratch file
+  -> local path supplied to a finite WorkflowParameter
+
+or
+
+short-lived HTTP source
+  -> stock InferencePipeline source decoder
+  -> transient frames supplied to WorkflowImage
+```
+
+Runner scratch policy must define an execution-specific directory, byte quota,
+filesystem permissions, cleanup deadline, and prohibition on arbitrary paths.
+The runner may expose an approved scratch path to a block only after resolving
+it beneath that execution directory.
+
+### 8.7 Derived media produced inside Roboflow
+
+A stock or third-party block may create an image, audio file, clip, or other
+media artifact in runner scratch. Before a delegated Livepeer block can use it
+as a child input, the delegated runtime promotes it into gateway storage:
+
+```mermaid
+sequenceDiagram
+    participant RF as Remote Roboflow Runner
+    participant DR as Delegated Runtime
+    participant GW as Gateway Object API
+    participant Store as Object Store
+    participant Queue as Child Job Queue
+
+    RF->>RF: Stock block creates approved scratch artifact
+    RF->>DR: Livepeer block passes bounded local artifact
+    DR->>DR: Resolve beneath execution scratch and inspect type/size
+    DR->>GW: Request child-input upload allocation
+    GW-->>DR: Short-lived write grant and object_id
+    DR->>Store: Upload artifact while hashing
+    Store-->>GW: Upload completion
+    GW->>GW: Verify digest, size, tenant, root, and role
+    GW-->>DR: AVAILABLE object reference
+    DR->>Queue: Submit semantic child job with object_ref
+    DR->>RF: Delete local artifact when no longer needed
+```
+
+The delegated runtime must reject paths outside approved scratch, symbolic-link
+escapes, device files, unknown media types, and files exceeding declared
+bounds. It must not turn arbitrary runner filesystem paths into downloadable
+objects.
+
+Promotion is optional when the block input already refers to an immutable
+gateway object in an encoding accepted by the child contract.
+
+### 8.8 Transfer from gateway worker to child runner
+
+The gateway worker resolves a child `object_ref`, verifies tenant/root access,
+checks digest and size, and then uses the transfer shape owned by the reviewed
+capability driver and connection adapter:
+
+| Child application input contract | Worker behavior |
+|---|---|
+| JSON media URL | Issue a short-lived child-scoped read grant and place it in the driver-owned request field. |
+| JSON base64 | Read a strictly bounded object, encode it, and enforce total request size before provider work. |
+| Raw HTTP body | Stream verified bytes through an SDK-supported paid request contract. |
+| Multipart | Materialize or stream bounded parts only when the public SDK supports enforceable paid multipart. |
+| Persistent frames | Use the reviewed streaming driver and bounded transport, not one object per frame. |
+
+The queue and coordinator remain media-agnostic. They validate the envelope and
+policy, while the driver owns application field names, encoding, paths, and
+response semantics.
+
+If the installed SDK cannot carry the reviewed media shape while preserving
+payment and spend controls, execution fails before media disclosure, signer
+I/O, or provider work. The worker must not bypass the SDK with private direct
+HTTP merely because it can resolve the object.
+
+### 8.9 Child output ingestion
+
+Small normalized results may remain inline. Large or externally hosted results
+should be imported before the child becomes `SUCCEEDED`:
+
+```text
+child result bytes or temporary provider URL
+  -> gateway worker validates declared result contract
+  -> bounded fetch or stream
+  -> malware/content policy where applicable
+  -> digest and size verification
+  -> gateway object store
+  -> immutable object_ref in normalized child result
+```
+
+The provider URL is an input to ingestion, not the durable user-facing result.
+It may expire, contain provider topology, or be readable outside the caller's
+tenant. Public results therefore prefer gateway object references.
+
+If provider work succeeded but durable output ingestion fails, the worker must
+retry only the storage/fetch finalization that is known safe. It must not repeat
+the provider operation. If the provider URL expires before recovery and the
+result cannot be reconstructed without another paid call, the job terminates
+with a result-persistence failure and retains its cost/charge metadata.
+
+### 8.10 Result delivery to the runner and client
+
+The remote block receives normalized domain data plus object references:
+
+```json
+{
+  "status": "completed",
+  "data": {
+    "transcript": "...",
+    "audio": {
+      "object_ref": "obj_output_789",
+      "sha256": "...",
+      "content_type": "audio/wav",
+      "content_length": 123456
+    }
+  },
+  "provider_metadata": {
+    "provider": "gateway_sdk"
+  }
+}
+```
+
+If a downstream Roboflow block requires a local path, the delegated runtime may
+materialize that object into the same bounded execution scratch area. This is a
+host adaptation and does not change the durable object identity returned in the
+outer result.
+
+The final client response contains inline JSON and opaque object references.
+An authorized client requests a fresh short-lived download grant when it wants
+the bytes. Results should not persist signed URLs because those URLs expire and
+act as bearer credentials.
+
+### 8.11 Retention and deletion
+
+Retention is a product and tenant policy, not a workflow field. Planning should
+define at least:
+
+| Object class | Suggested initial behavior |
+|---|---|
+| Incomplete uploads | Delete after a short upload timeout. |
+| Runner and worker scratch | Delete immediately after consumption or terminal cleanup. |
+| Root input objects | Retain for the root lifetime plus the tenant's input-retention period. |
+| Successful durable outputs | Retain according to result policy or explicit artifact retention. |
+| Failed-execution derived objects | Short diagnostic retention, then delete unless legally required. |
+| Quarantined objects | Isolate from execution and retain only for security review policy. |
+| Event and accounting metadata | Retain independently from media according to audit policy. |
+| Signed access grants | Expire in minutes and never outlive the object or root authorization. |
+
+Reference tracking prevents deletion while an active admitted or running job
+owns the object. Root completion releases execution references; tenant-level
+retention may keep selected inputs or results. Deletion is asynchronous,
+idempotent, and auditable.
+
+Deleting object bytes does not necessarily delete accounting records. Durable
+metadata should retain only the minimum non-sensitive digest, size, type,
+timestamps, and deletion proof required by audit policy.
+
+### 8.12 Cancellation and media cleanup
+
+Root cancellation:
+
+1. revokes or expires future runner and worker grants where supported;
+2. stops active gateway-mediated transfers;
+3. prevents new media promotions and child submissions;
+4. leaves already authorized provider attempts to the normal charge-ambiguity
+   and cleanup policy;
+5. deletes runner and worker scratch;
+6. releases active object references held by queued jobs;
+7. schedules unretained derived objects and incomplete outputs for deletion;
+8. preserves explicitly retained root inputs and completed outputs according to
+   tenant policy.
+
+An object-store deletion failure does not restart provider work. It produces a
+cleanup alert and retryable deletion task while the root's application result
+and cost outcome remain unchanged.
+
+### 8.13 Streaming exception
+
+Persistent audio or video should not create one durable object per frame:
+
+```text
+live source
+  -> bounded in-memory handoff
+  -> optional encrypted disk spool under pressure
+  -> gateway worker or retained child session
+  -> normalized incremental events
+```
+
+Only explicitly retained windows, clips, checkpoints, or final artifacts are
+promoted to the object store. The stream contract must define flow control,
+spool limits, discontinuities, cancellation, and ongoing funding. A spool is
+recoverable execution state, not a durable media archive.
+
+The first delegated-work implementation should remain finite. Persistent media
+extends both the job protocol and funding lifecycle and belongs to a later
+reviewed phase.
+
+### 8.14 Media-specific failures
+
+| Failure | Required behavior |
+|---|---|
+| Upload never completes | Expire allocation and reject root creation without paid work. |
+| Size or digest mismatch | Quarantine or delete object and fail validation. |
+| Unsupported content type | Reject before outer execution. |
+| Runner grant expires before read | Renew only while the same root and runner lease remain active. |
+| Runner scratch quota exceeded | Fail the workflow safely and clean partial files. |
+| Derived path escapes scratch | Treat as a security violation and cancel the root. |
+| Object deleted while referenced | Ledger/reference invariant violation and root failure. |
+| Child cannot consume declared media shape | Fail compatibility before provider work. |
+| Provider result URL cannot be fetched | Fail result persistence without repeating provider work. |
+| Object store unavailable before child admission | Keep job unadmitted or fail safely with no child charge. |
+| Object store fails after provider success | Retry storage finalization only and preserve charge metadata. |
+| Client download grant expires | Issue a new grant if object and caller authorization remain valid. |
+| Cancellation races with upload | Complete verification into an unreferenced object or abort, then apply deletion policy. |
+| Streaming spool fills | Emit an explicit gap/failure according to the streaming contract; never drop silently. |
+
+### 8.15 Open media decisions
+
+Planning must still decide:
+
+- object-store vendor and regional placement;
+- maximum inline, uploaded, derived, and downloaded object sizes;
+- whether initial uploads go directly to storage or through the gateway;
+- proof-bound signed URL support and acceptable exposure through the
+  orchestrator proxy;
+- encryption keys and tenant isolation model;
+- malware scanning and media-content validation requirements;
+- supported remote URL import policy, if any;
+- result retention defaults and user-controlled deletion;
+- data residency, privacy, and compliance obligations;
+- egress accounting and whether it is part of the root price;
+- recovery behavior when provider output is successful but cannot be imported;
+- whether the outer runner may stream an object directly into
+  `InferencePipeline` or must materialize it first;
+- the first persistent-media flow, if one is eventually admitted.
+
+## 9. End-to-End Sequence
 
 ```mermaid
 sequenceDiagram
@@ -544,7 +976,7 @@ sequenceDiagram
     GW-->>Client: Final outputs and cost summary
 ```
 
-## 9. Parallel Branches
+## 10. Parallel Branches
 
 Parallel Roboflow branches may produce independent child jobs. Admission is
 serialized only around the funding ledger, not around execution:
@@ -580,9 +1012,9 @@ wins. Recommended ordering is submission sequence within one root, combined
 with tenant-level fairness across roots. Do not let worker race timing decide
 which branch receives authorization.
 
-## 10. Root and Job State Machines
+## 11. Root and Job State Machines
 
-### 10.1 Root execution states
+### 11.1 Root execution states
 
 ```text
 CREATED
@@ -605,7 +1037,7 @@ Terminal alternatives from applicable states:
 have reached terminal cleanup. A successful Roboflow response alone is not
 enough if child cleanup or settlement is still unresolved.
 
-### 10.2 Child job states
+### 11.2 Child job states
 
 ```text
 SUBMITTED
@@ -632,9 +1064,9 @@ Every transition is conditional on the expected prior state and increments a
 monotonic record version. Terminal states are immutable except for additive
 settlement annotations.
 
-## 11. Contracts
+## 12. Contracts
 
-### 11.1 Root creation request
+### 12.1 Root creation request
 
 Illustrative shape:
 
@@ -671,7 +1103,7 @@ Integers representing wei are encoded as canonical decimal strings at API
 boundaries. Boolean, float, negative, zero where positive is required,
 fractional, over-precision, and overflow values are rejected.
 
-### 11.2 Execution lease
+### 12.2 Execution lease
 
 Illustrative public projection:
 
@@ -696,7 +1128,7 @@ observed. Production authorization should therefore be bound to the selected
 runner identity or an ephemeral runner key and should be useless when replayed
 by another party.
 
-### 11.3 Child job request
+### 12.3 Child job request
 
 ```json
 {
@@ -723,7 +1155,7 @@ The job does not contain provider credentials, signer URLs, runner URLs, SDK
 objects, or arbitrary callback URLs. The gateway decides provider routing from
 trusted installed bindings and root policy.
 
-### 11.4 Child result
+### 12.4 Child result
 
 ```json
 {
@@ -755,7 +1187,7 @@ Provider metadata cannot overwrite normalized domain data. Public errors never
 include raw SDK exceptions, credentials, runner URLs, payment material, or
 unredacted application payloads.
 
-## 12. Capability and Workflow Versioning
+## 13. Capability and Workflow Versioning
 
 Remote composition needs a compatibility handshake across four versions:
 
@@ -785,9 +1217,9 @@ An approved workflow manifest should declare:
 
 This manifest is deployment metadata, not portable workflow JSON.
 
-## 13. Pricing and Funding Model
+## 14. Pricing and Funding Model
 
-### 13.1 Pricing layers
+### 14.1 Pricing layers
 
 A composite execution may incur several economically distinct costs:
 
@@ -818,7 +1250,7 @@ The recommended model for this design is a caller-authorized root maximum with
 itemized outer and child native authorizations. The gateway owns enforcement
 and exposes a safe aggregate summary.
 
-### 13.2 Initial funding
+### 14.2 Initial funding
 
 Before invoking the outer runner, the gateway should require enough initial
 authorization for:
@@ -837,7 +1269,7 @@ If initial funding is below the minimum, the root remains
 `AWAITING_INITIAL_FUNDING` and no outer discovery, reservation, signer, or paid
 operation occurs.
 
-### 13.3 Reservation accounting
+### 14.3 Reservation accounting
 
 For a priced job:
 
@@ -865,7 +1297,7 @@ When the SDK authorizes value, the ledger moves the corresponding amount from
 reserved to authorized atomically. Unused reservation is released after a
 terminal result or confirmed pre-authorization failure.
 
-### 13.4 Top-up modes
+### 14.4 Top-up modes
 
 V1 should support two explicit modes:
 
@@ -888,7 +1320,7 @@ There is no unlimited or implicit automatic top-up. A top-up changes the root
 authorization limit; it never rewrites a job price or retroactively approves an
 attempt that was already rejected.
 
-### 13.5 Manual top-up sequence
+### 14.5 Manual top-up sequence
 
 ```mermaid
 sequenceDiagram
@@ -922,7 +1354,7 @@ The remote block waits under a bounded top-up deadline. Repeated submissions
 with the same idempotency key return the existing job and do not create new
 funding requests.
 
-### 13.6 Funding source choices
+### 14.6 Funding source choices
 
 Planning must choose one concrete initial funding model:
 
@@ -943,7 +1375,7 @@ This proposal recommends account allowance for an initial controlled service
 or a public per-root authorization primitive when available. It does not
 recommend sending a payer credential to the remote runner.
 
-### 13.7 Settlement and refunds
+### 14.7 Settlement and refunds
 
 The system must distinguish:
 
@@ -964,7 +1396,7 @@ If a paid attempt's outcome is ambiguous, its authorization remains consumed
 for root-limit purposes until authoritative charge clearance proves otherwise.
 The gateway must not top up and retry merely to conceal uncertainty.
 
-### 13.8 Outer runner waiting cost
+### 14.8 Outer runner waiting cost
 
 In v1, a Roboflow block waits while its child job runs. A metered outer session
 may therefore charge for time spent waiting. The quote must expose that fact.
@@ -980,23 +1412,23 @@ Mitigations include:
 The product must not claim that workflow suspension eliminates outer metering
 when the outer runner remains reserved.
 
-## 14. Idempotency and Delivery Semantics
+## 15. Idempotency and Delivery Semantics
 
 Distributed exactly-once execution is not assumed. The design uses at-least-once
 delivery and exactly-once logical admission.
 
-### 14.1 Root idempotency
+### 15.1 Root idempotency
 
 One tenant and root idempotency key map permanently, for the retention window,
 to one root execution and immutable request digest. Reuse with a different
 digest fails.
 
-### 14.2 Child idempotency
+### 15.2 Child idempotency
 
 One root and child idempotency key map to one immutable job. Duplicate
 submissions return the existing job state and result reference.
 
-### 14.3 Attempt ledger
+### 15.3 Attempt ledger
 
 Every provider attempt records:
 
@@ -1016,7 +1448,7 @@ ended_at
 Raw runner or orchestrator URLs remain protected internal data. Safe public
 records use approved identity digests and namespaced metadata.
 
-### 14.4 Retry policy
+### 15.4 Retry policy
 
 Automatic retry is allowed only when the gateway proves all of:
 
@@ -1030,7 +1462,7 @@ After authorization or ambiguous delivery, the default terminal state is
 `CHARGE_AMBIGUOUS`, not retry. Any future charged-candidate failover requires a
 separate reviewed policy and authoritative account charge clearance.
 
-## 15. Cancellation and Cleanup
+## 16. Cancellation and Cleanup
 
 Cancellation propagates from root to every component:
 
@@ -1068,7 +1500,7 @@ Cleanup ordering is:
 Every closer is idempotent. Cleanup failures are recorded without replacing a
 more important application or charge-ambiguity error.
 
-## 16. Failure and Error Scenarios
+## 17. Failure and Error Scenarios
 
 Public errors should use stable codes, safe summaries, retryability, and charge
 possibility. The table below is a planning baseline.
@@ -1113,7 +1545,7 @@ possibility. The table below is a planning baseline.
 | Object digest mismatch | Worker input validation | Security failure; cancel root | No child provider charge | No |
 | Provider result succeeds after root cancellation | Attempt reconciliation | Store suppressed late result and cost; never resume graph | Possibly | No |
 
-### 16.1 Error envelope
+### 17.1 Error envelope
 
 ```json
 {
@@ -1130,9 +1562,9 @@ possibility. The table below is a planning baseline.
 Internal diagnostics may contain richer cause chains under access control, but
 public output stays redacted and stable.
 
-## 17. Security and Trust Model
+## 18. Security and Trust Model
 
-### 17.1 Trust boundaries
+### 18.1 Trust boundaries
 
 ```text
 untrusted or partially trusted:
@@ -1154,7 +1586,7 @@ trusted gateway boundary:
 The remote Roboflow runner is trusted to execute an approved workflow but is
 not trusted with general account authority.
 
-### 17.2 Lease requirements
+### 18.2 Lease requirements
 
 The execution lease must be:
 
@@ -1167,7 +1599,7 @@ The execution lease must be:
 - replay-resistant;
 - unusable as a signer, discovery, top-up, or general account credential.
 
-### 17.3 Workflow safety
+### 18.3 Workflow safety
 
 Only reviewed workflow definitions may run remotely. Validation must reject:
 
@@ -1179,14 +1611,14 @@ Only reviewed workflow definitions may run remotely. Validation must reject:
 - secrets embedded in workflow JSON;
 - outputs capable of exposing runner-local paths or environment data.
 
-### 17.4 Payload safety
+### 18.4 Payload safety
 
 Object fetchers must prevent SSRF and tenant crossing. Prefer gateway-owned
 objects over arbitrary URLs. If remote URL inputs are supported, enforce scheme,
 host/IP policy, DNS rebinding protection, redirects, content length, media type,
 and download deadline.
 
-### 17.5 Recursion prevention
+### 18.5 Recursion prevention
 
 Every child request includes a dependency chain. Admission rejects:
 
@@ -1198,16 +1630,16 @@ Every child request includes a dependency chain. Admission rejects:
 
 Runtime checks remain mandatory even when static manifests appear acyclic.
 
-### 17.6 Tenant isolation
+### 18.6 Tenant isolation
 
 Queue partitions, object references, events, idempotency keys, and ledger rows
 are all tenant-bound. A runner lease may access only objects and child results
 for its root. Operators should assume job inputs and model outputs may be
 sensitive and define encryption, retention, deletion, and access-audit policy.
 
-## 18. Capacity, Backpressure, and Deadlock Risks
+## 19. Capacity, Backpressure, and Deadlock Risks
 
-### 18.1 Outer runner retention
+### 19.1 Outer runner retention
 
 The v1 waiting model holds the outer Roboflow runner while child jobs execute.
 This consumes capacity and may accrue metered cost. Each root therefore needs:
@@ -1219,7 +1651,7 @@ This consumes capacity and may accrue metered cost. Each root therefore needs:
 - maximum total child concurrency;
 - heartbeat and orphan-detection deadlines.
 
-### 18.2 Capacity cycles
+### 19.2 Capacity cycles
 
 A deadlock is possible when outer Roboflow runners and child capability runners
 share one saturated capacity pool:
@@ -1240,7 +1672,7 @@ Mitigations:
 - maximum child queue wait followed by deterministic failure;
 - never allow an outer workflow to call its own capability.
 
-### 18.3 Queue backpressure
+### 19.3 Queue backpressure
 
 The gateway must bound:
 
@@ -1256,7 +1688,7 @@ Overload should reject before paid outer work when predictable. Once an outer
 workflow is running, overload errors must be explicit rather than allowing
 indefinite paid waiting.
 
-### 18.4 Durable workflow suspension
+### 19.4 Durable workflow suspension
 
 True suspension would let the outer runner release compute while a child job
 runs and later resume the graph. Stock Roboflow currently owns in-memory graph
@@ -1265,7 +1697,7 @@ A custom checkpoint engine would conflict with this repository's stock-host
 boundary. It is therefore deferred unless upstream Roboflow exposes a supported
 continuation API or a separately governed host is approved.
 
-## 19. Streaming and Persistent Child Capabilities
+## 20. Streaming and Persistent Child Capabilities
 
 V1 should begin with finite outer workflow execution and finite child jobs.
 Persistent child capabilities require additional contracts:
@@ -1294,7 +1726,7 @@ POST /jobs/{id}/cancel     close without finish
 This is a later phase. It must reuse reviewed streaming capability drivers and
 must not expose raw provider connections to the remote runner.
 
-## 20. Observability and Audit
+## 21. Observability and Audit
 
 Operational telemetry should answer:
 
@@ -1333,7 +1765,7 @@ Logs and traces must redact credentials, signed object URLs, raw runner URLs,
 payment material, and sensitive model inputs. Correlation uses root, job,
 attempt, and safe candidate identity identifiers.
 
-## 21. Availability and Recovery
+## 22. Availability and Recovery
 
 The coordinator, ledger, queue, event store, and result store must recover from
 process restart without repeating provider work.
@@ -1361,7 +1793,7 @@ intent record
   -> terminal event
 ```
 
-## 22. Suggested Deployment Shape
+## 23. Suggested Deployment Shape
 
 The proposal does not mandate vendors, but a practical initial deployment
 needs:
@@ -1382,7 +1814,7 @@ and queue/event publication. Without it, a coordinator can commit job admission
 but fail before publishing the queue message, or publish a message before the
 funding reservation is durable.
 
-## 23. Relationship to the Current Repository
+## 24. Relationship to the Current Repository
 
 This proposal can preserve most current boundaries if implemented as follows:
 
@@ -1415,7 +1847,7 @@ runner, and govern the durable root funding ledger. Specifications 001, 004,
 and potentially 005 must then be amended without weakening native passthrough
 or the two current local stock hosts.
 
-## 24. Development Plan
+## 25. Development Plan
 
 ### Phase 0 - Decision and protocol review
 
@@ -1499,9 +1931,9 @@ invariants.
 Exit condition: one concrete persistent capability passes cancellation,
 backpressure, funding, reconnection, and discontinuity tests.
 
-## 25. Testing Strategy
+## 26. Testing Strategy
 
-### 25.1 Unit tests
+### 26.1 Unit tests
 
 - root and job transition legality;
 - canonical request digests and idempotency conflicts;
@@ -1512,7 +1944,7 @@ backpressure, funding, reconnection, and discontinuity tests.
 - error redaction and charge-possibility mapping;
 - result-contract version validation.
 
-### 25.2 Contract tests
+### 26.2 Contract tests
 
 - native-only remote workflow creates no child job;
 - mixed remote workflow injects exactly one delegated runtime;
@@ -1523,7 +1955,7 @@ backpressure, funding, reconnection, and discontinuity tests.
 - provider metadata cannot overwrite domain output;
 - terminal cleanup is idempotent.
 
-### 25.3 Integration tests
+### 26.3 Integration tests
 
 - loopback outer runner plus child capability worker;
 - duplicate HTTP submission and duplicate queue delivery;
@@ -1537,7 +1969,7 @@ backpressure, funding, reconnection, and discontinuity tests.
 - runner heartbeat loss and orphan cleanup;
 - object reference expiration and digest mismatch.
 
-### 25.4 Paid/live tests
+### 26.4 Paid/live tests
 
 Paid tests remain explicit manual operations. They must use:
 
@@ -1549,7 +1981,7 @@ Paid tests remain explicit manual operations. They must use:
 - post-run authorization and settlement reconciliation;
 - no model-container startup from tests or product code.
 
-## 26. Operational Alerts
+## 27. Operational Alerts
 
 Alert conditions should include:
 
@@ -1570,7 +2002,7 @@ Alert conditions should include:
 Runbooks must distinguish safe infrastructure replay from forbidden provider
 replay after an ambiguous paid attempt.
 
-## 27. Open Decisions
+## 28. Open Decisions
 
 The following questions must be resolved before implementation:
 
@@ -1601,7 +2033,7 @@ The following questions must be resolved before implementation:
     pre-funded balance?
 18. When, if ever, are persistent child capabilities admitted?
 
-## 28. Recommended Initial Product Slice
+## 29. Recommended Initial Product Slice
 
 The smallest useful and safe slice is:
 
@@ -1628,7 +2060,7 @@ Manual top-up should be the next funding feature, followed by bounded parallel
 children. Automatic pre-authorized top-up and persistent child sessions should
 remain later features because they multiply both financial and lifecycle risk.
 
-## 29. Acceptance Criteria for an Adopted Design
+## 30. Acceptance Criteria for an Adopted Design
 
 An implementation is not complete until it proves:
 
@@ -1651,7 +2083,7 @@ An implementation is not complete until it proves:
   URLs, or protected runner identity data;
 - live paid calls remain explicit and bounded.
 
-## 30. Planning Summary
+## 31. Planning Summary
 
 The proposed gateway work queue makes nested Livepeer capability use coherent:
 
@@ -1673,7 +2105,7 @@ with a small finite tracer first. It should not be introduced as an incidental
 extension to the existing in-process `LivepeerRuntime` or as queue fields in
 portable workflow JSON.
 
-## 31. References
+## 32. References
 
 Repository architecture:
 
