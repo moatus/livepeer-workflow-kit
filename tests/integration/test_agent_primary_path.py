@@ -154,7 +154,7 @@ def _product_command_names_from_examples() -> set[str]:
     for path in _skill_surface_files():
         text = path.read_text(encoding="utf-8")
         for block in re.findall(r"```bash\n(.*?)\n```", text, flags=re.DOTALL):
-            for raw_line in block.splitlines():
+            for raw_line in block.replace("\\\n", " ").splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith("#"):
                     continue
@@ -227,6 +227,49 @@ def test_skill_stream_options_match_cli_help(capsys: Any) -> None:
     ):
         assert option in documented
         assert option in help_text
+
+
+def test_skill_resolve_source_options_match_cli_help(capsys: Any) -> None:
+    documented = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [
+            SKILL_ROOT / "SKILL.md",
+            SKILL_ROOT / "references" / "source-adapters.md",
+            SKILL_ROOT / "references" / "cli-contract.md",
+        ]
+    )
+    parser = cli.build_parser()
+
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["resolve-source", "--help"])
+
+    help_text = capsys.readouterr().out
+    assert exc_info.value.code == 0
+    for option in (
+        "--materialize",
+        "--max-download-bytes",
+        "--max-duration-seconds",
+    ):
+        assert option in documented
+        assert option in help_text
+
+    args = parser.parse_args(
+        [
+            "resolve-source",
+            "https://www.youtube.com/watch?v=VIDEO_ID",
+            "--materialize",
+            "--max-download-bytes",
+            "500000000",
+            "--max-duration-seconds",
+            "600",
+            "--json",
+        ]
+    )
+    assert args.command == "resolve-source"
+    assert args.materialize is True
+    assert args.max_download_bytes == 500000000
+    assert args.max_duration_seconds == 600
+    assert args.json is True
 
 
 def test_plugin_skill_copy_matches_canonical_sources() -> None:

@@ -58,6 +58,7 @@ from .capabilities import (
     registry_from_foundation_discovery_feeds,
 )
 from .capabilities.audio_transcription import AudioTranscriptionDriver
+from .capabilities.bundles import capability_bundle_for_application
 from .capabilities.image_analysis import ImageAnalysisDriver
 from .capabilities.registry import gateway_connection_type_for_entry
 from .cli_contract import (
@@ -78,7 +79,13 @@ from .cli_sessions import (
     resolve_session_dir,
     verify_artifact,
 )
-from .ingest import default_registry
+from .ingest import (
+    MediaSelectionPolicy,
+    default_registry,
+    source_error_code,
+    source_error_code_from_preflight,
+    source_error_suggested_fix,
+)
 from .inference_environment import configure_workflow_only_inference
 from .finite_workflow import (
     FiniteWorkflowError,
@@ -610,7 +617,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                     application=args.gateway_application,
                     timeout=args.timeout,
                     target_execution_mode=gateway_doctor_mode(args.gateway_application),
-                    reviewed_application=GATEWAY_M5_REVIEWED_APPLICATION,
+                    reviewed_application=_gateway_doctor_reviewed_application(
+                        args.gateway_application
+                    ),
                 )
                 entries.append(
                     _gateway_sdk_doctor_entry(task, diagnostic, optional=True)
@@ -759,7 +768,9 @@ def _doctor_provider_checks(
             application=args.gateway_application,
             timeout=args.timeout,
             target_execution_mode=gateway_doctor_mode(args.gateway_application),
-            reviewed_application=GATEWAY_M5_REVIEWED_APPLICATION,
+            reviewed_application=_gateway_doctor_reviewed_application(
+                args.gateway_application
+            ),
         )
     except Exception as exc:  # noqa: BLE001 - stable diagnostic boundary
         diagnostic = {
@@ -834,6 +845,24 @@ def _gateway_sdk_doctor_entry(
     }
 
 
+def _gateway_doctor_reviewed_application(application: Any) -> str:
+    """Expose an application identity only when an installed profile reviews it."""
+
+    requested = str(application or "").strip()
+    if requested == GATEWAY_M5_REVIEWED_APPLICATION:
+        return GATEWAY_M5_REVIEWED_APPLICATION
+    bundle = capability_bundle_for_application(requested) if requested else None
+    if bundle is not None:
+        profile = next(
+            (item for item in bundle.profiles if item.app == requested),
+            None,
+        )
+        if profile is not None and profile.supports_provider(GATEWAY_SDK_PROVIDER):
+            return requested
+    # Preserve hash-only diagnostics for arbitrary, unreviewed app names.
+    return GATEWAY_M5_REVIEWED_APPLICATION
+
+
 def _doctor_global(args: argparse.Namespace) -> int:
     """Inspect the local agent environment without selecting or probing a pack."""
 
@@ -868,7 +897,9 @@ def _doctor_global(args: argparse.Namespace) -> int:
             application=args.gateway_application,
             timeout=args.timeout,
             target_execution_mode=gateway_doctor_mode(args.gateway_application),
-            reviewed_application=GATEWAY_M5_REVIEWED_APPLICATION,
+            reviewed_application=_gateway_doctor_reviewed_application(
+                args.gateway_application
+            ),
         )
         if observation_output:
             observation_path = Path(observation_output)
@@ -1268,19 +1299,32 @@ def _doctor_source_adapter_check(args: argparse.Namespace) -> Dict[str, Any]:
         if rows
         else f"no source adapter matches {args.source!r}"
     )
-    return {
+    error_code = source_error_code_from_preflight(rows)
+    entry = {
         "ok": False,
         "step": "source",
         "capability": f"media.source.{selected.get('adapter_id', 'unresolved')}",
         "message": message,
-        "suggested_fix": "; ".join(actions) or "Check the URI and adapter requirements.",
+        "suggested_fix": source_error_suggested_fix(
+            error_code,
+            actions=actions,
+            fallback="Check the URI and adapter requirements.",
+        ),
         "adapter": selected or None,
     }
+    entry["error_code"] = error_code
+    return entry
 
 
 def cmd_resolve_source(args: argparse.Namespace) -> int:
     """Preflight or normalize a source URI without owning pipeline execution."""
 
+    if not args.materialize and (
+        args.max_download_bytes is not None or args.max_duration_seconds is not None
+    ):
+        raise CLIUsageError(
+            "--max-download-bytes and --max-duration-seconds require --materialize"
+        )
     registry = default_registry(mediamtx_binary_path=args.mediamtx_binary)
     preflight = list(registry.preflight(args.source))
     public_source = str(_stream_source_identity(args.source)["reference"])
@@ -1296,6 +1340,7 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
             "retained": False,
         },
         "error": None,
+        "error_code": None,
         "suggested_fix": "",
     }
     passing = [row for row in preflight if row.get("ok") is True]
@@ -1303,12 +1348,16 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
         payload["ok"] = bool(passing)
         if not passing:
             payload["error"] = "no matching source adapter passed preflight"
+            payload["error_code"] = source_error_code_from_preflight(preflight)
             actions = [
                 action
                 for row in preflight
                 for action in (row.get("actions") or [])
             ]
-            payload["suggested_fix"] = "; ".join(dict.fromkeys(actions))
+            payload["suggested_fix"] = source_error_suggested_fix(
+                str(payload["error_code"] or "source_resolution_failed"),
+                actions=actions,
+            )
         _emit_resolve_source(payload, as_json=args.json)
         return 0 if payload["ok"] else 1
 
@@ -1316,15 +1365,31 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
     session_dir.mkdir(parents=True, exist_ok=True)
     resolved = None
     try:
+        source_policy = (
+            MediaSelectionPolicy(
+                mode="finite",
+                require_video=True,
+                allow_download=True,
+                max_download_bytes=args.max_download_bytes,
+                max_duration_seconds=args.max_duration_seconds,
+            )
+            if args.materialize
+            else None
+        )
         resolved = registry.resolve_source(
             args.source,
             session_id=args.session_id,
             session_dir=session_dir,
+            source_policy=source_policy,
         )
         payload["plan"] = _public_source_plan_dict(resolved.plan.as_dict())
         payload["lifecycle"]["started"] = True
+        if _should_retain_materialized_source(args, resolved.plan.as_dict()):
+            payload["lifecycle"]["retained"] = True
+            resolved = None
         payload["ok"] = True
     except Exception as exc:  # noqa: BLE001 - stable diagnostic envelope
+        payload["error_code"] = source_error_code(exc)
         payload["error"] = _public_resolve_source_error(
             exc,
             raw_source=args.source,
@@ -1335,9 +1400,10 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
             for row in preflight
             for action in (row.get("actions") or [])
         ]
-        payload["suggested_fix"] = (
-            "; ".join(dict.fromkeys(actions))
-            or "Run doctor with the same URI and install the reported requirements."
+        payload["suggested_fix"] = source_error_suggested_fix(
+            str(payload["error_code"]),
+            actions=actions,
+            materialize=bool(args.materialize),
         )
     finally:
         if resolved is not None:
@@ -1345,6 +1411,21 @@ def cmd_resolve_source(args: argparse.Namespace) -> int:
             payload["lifecycle"]["stopped"] = True
     _emit_resolve_source(payload, as_json=args.json)
     return 0 if payload["ok"] else 1
+
+
+def _should_retain_materialized_source(
+    args: argparse.Namespace,
+    plan: Mapping[str, Any],
+) -> bool:
+    if not bool(getattr(args, "materialize", False)):
+        return False
+    if plan.get("adapter_id") != "platform-url":
+        return False
+    metadata = plan.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return False
+    resolution = metadata.get("platform_resolution")
+    return isinstance(resolution, Mapping) and resolution.get("mode") == "finite"
 
 
 _SOURCE_PLAN_URI_KEYS = {
@@ -4208,6 +4289,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--preflight-only",
         action="store_true",
         help="check requirements without starting the adapter",
+    )
+    p_resolve.add_argument(
+        "--materialize",
+        action="store_true",
+        help="retain a finite platform media artifact; live platform URLs are refused",
+    )
+    p_resolve.add_argument(
+        "--max-download-bytes",
+        type=_positive_int,
+        default=None,
+        metavar="BYTES",
+        help="hard byte ceiling for --materialize finite platform downloads",
+    )
+    p_resolve.add_argument(
+        "--max-duration-seconds",
+        type=_positive_int,
+        default=None,
+        metavar="SECONDS",
+        help="hard duration ceiling for --materialize finite platform downloads",
     )
     _add_common(p_resolve)
     p_resolve.set_defaults(func=cmd_resolve_source)

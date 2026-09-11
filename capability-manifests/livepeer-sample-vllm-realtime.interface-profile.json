@@ -1,0 +1,172 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "livepeer-sample/vllm-realtime",
+  "mode": "persistent",
+  "apiProfileId": "livepeer.vllm-realtime.trickle-websocket@v1",
+  "offeringId": "livepeer-sample/vllm-realtime",
+  "tasks": [
+    "transcribe",
+    "transcription",
+    "audio.transcription"
+  ],
+  "features": [
+    "audio-transcription",
+    "persistent-session",
+    "realtime",
+    "pcm16-mono-16khz",
+    "trickle-input",
+    "websocket-events",
+    "incremental-transcript",
+    "acknowledged-backpressure"
+  ],
+  "request": {
+    "contentType": "application/json",
+    "path": "/transcribe",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST starts one retained session and returns a Trickle input channel plus the session WebSocket event path. Audio is PCM16LE mono at 16 kHz in audio/raw Trickle segments.",
+      "properties": {
+        "language": {
+          "type": "string",
+          "description": "Optional backend hint; the reviewed runner notes Voxtral vLLM 0.24 may ignore it."
+        }
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "The start response contains in and ws. The WebSocket then emits progress, delta, done, and stats JSON events.",
+      "required": [
+        "in",
+        "ws"
+      ],
+      "properties": {
+        "in": {
+          "type": "string",
+          "format": "uri"
+        },
+        "ws": {
+          "type": "string",
+          "const": "/ws"
+        }
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "path": "/transcribe",
+      "payload": {}
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "in": "https://example.invalid/trickle/session/input",
+        "ws": "/ws",
+        "websocketEvent": {
+          "type": "delta",
+          "delta": " hello",
+          "transcript": "hello",
+          "word_count": 1,
+          "sentiment": "neu"
+        }
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.vllm-realtime.trickle-websocket@v1",
+    "capabilityId": "audio.transcription",
+    "offeringId": "livepeer-sample/vllm-realtime",
+    "interactionMode": "persistent",
+    "connectionType": "trickle_session",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Wall-clock seconds while the retained runner session is reserved."
+    },
+    "pricePerUnitWei": "113837915753",
+    "pricingStatus": "observed",
+    "constraints": {
+      "mode": "persistent",
+      "requestContentType": "application/json",
+      "applicationContract": {
+        "method": "POST",
+        "path": "/transcribe",
+        "clientAudio": {
+          "encoding": "pcm_s16le",
+          "sampleRateHz": 16000,
+          "channels": 1,
+          "chunkMs": 40
+        },
+        "trickleInput": {
+          "mimeType": "audio/raw",
+          "responseField": "in",
+          "segmentMs": 500
+        },
+        "websocketEvents": {
+          "path": "/ws",
+          "responseField": "ws",
+          "deltaEventType": "delta",
+          "doneEventType": "done",
+          "statsEventType": "stats"
+        },
+        "backpressure": {
+          "eventType": "progress",
+          "audioBytesField": "audio_bytes",
+          "maximumInFlightSegments": 1
+        },
+        "serverEventSchema": "vllm_realtime_trickle_v1",
+        "partialSemantics": "append_delta_with_cumulative_transcript",
+        "limits": {
+          "maxEventBytes": 1048576,
+          "maxEvents": 20000,
+          "inputQueueSize": 32,
+          "eventQueueSize": 256
+        }
+      }
+    },
+    "extra": {
+      "typedBlock": "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1",
+      "model": "mistralai/Voxtral-Mini-4B-Realtime-2602",
+      "applicationRevision": "8890be3a9b409a3d5950b086b126c058b06d23be",
+      "sdkReservationSpendControls": "unavailable",
+      "runtimeSpendReporting": "unknown",
+      "launcherOverrideRequired": true
+    }
+  },
+  "provenance": [
+    {
+      "method": "source",
+      "sourceUrl": "https://github.com/livepeer/runner-app-examples/pull/28",
+      "summary": "Application revision 8890be3 defines the reserved-session POST /transcribe, audio/raw Trickle input, /ws progress/delta/done/stats events, one-segment acknowledgement backpressure, and exact session release lifecycle."
+    },
+    {
+      "method": "source",
+      "sourceUrl": "https://github.com/Gideonjon/vllm-realtime-livepeer-runner",
+      "summary": "The original runner and client document PCM16LE mono 16 kHz input and the hybrid Trickle/WebSocket protocol."
+    },
+    {
+      "method": "probe",
+      "sourcePath": "artifacts/manual/vllm-realtime-discovery-20260901.json",
+      "summary": "Read-only exact-application discovery observed one available reserved-session candidate at 113837915753 wei per second. The installed SDK lacked native reservation spend-control and metering hooks."
+    },
+    {
+      "method": "probe",
+      "sourcePath": "artifacts/manual/vllm-realtime-twitch-combined-20260901.jsonl",
+      "summary": "A bounded live Twitch probe used one retained session and recorded 40 incremental transcript deltas, a final transcript, runner stats, 705 stock InferencePipeline predictions, and coordinated source cleanup in one JSONL run."
+    }
+  ],
+  "verification": {
+    "status": "verified",
+    "verified": "2026-09-01"
+  },
+  "sweep": {
+    "date": "2026-09-01",
+    "source": "read-only signer discovery and primary-source review for livepeer-sample/vllm-realtime revision 8890be3",
+    "networkUsed": true
+  }
+}

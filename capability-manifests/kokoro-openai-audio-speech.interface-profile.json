@@ -1,0 +1,211 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "kokoro",
+  "mode": "single-shot",
+  "apiProfileId": "livepeer.audio-tts.openai-speech-json-binary@v1",
+  "offeringId": "kokoro",
+  "request": {
+    "contentType": "application/json",
+    "path": "/v1/audio/speech",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "input",
+        "voice",
+        "response_format"
+      ],
+      "properties": {
+        "model": {
+          "const": "kokoro"
+        },
+        "input": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "voice": {
+          "type": "string",
+          "default": "af_bella",
+          "enum": [
+            "af_bella",
+            "af_sarah",
+            "alloy",
+            "am_adam",
+            "am_michael",
+            "ash",
+            "ballad",
+            "bf_emma",
+            "bf_isabella",
+            "bm_george",
+            "bm_lewis",
+            "coral",
+            "echo",
+            "fable",
+            "nova",
+            "onyx",
+            "sage",
+            "shimmer",
+            "verse"
+          ]
+        },
+        "response_format": {
+          "type": "string",
+          "default": "wav",
+          "enum": [
+            "aac",
+            "flac",
+            "mp3",
+            "opus",
+            "pcm",
+            "wav"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/octet-stream",
+    "schema": {
+      "type": "string",
+      "contentEncoding": "base64"
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "path": "/v1/audio/speech",
+      "payload": {
+        "model": "kokoro",
+        "input": "Hello from Livepeer.",
+        "voice": "af_bella",
+        "response_format": "wav"
+      }
+    },
+    "response": {
+      "contentType": "application/octet-stream",
+      "payload": "UklGRg=="
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.audio-tts.openai-speech-json-binary@v1",
+    "capabilityId": "audio.text_to_speech",
+    "offeringId": "kokoro",
+    "interactionMode": "http-reqresp@v0",
+    "connectionType": "buffered_http",
+    "workUnit": {
+      "name": "characters",
+      "description": "Unicode input characters estimated by the client and reported by the broker.",
+      "usageField": "Livepeer-Work-Units"
+    },
+    "pricePerUnitWei": "252000000000",
+    "pricingStatus": "observed_paid_execution_metering_defect",
+    "constraints": {
+      "servedModel": "kokoro",
+      "logicalRequestPath": "/v1/audio/speech",
+      "brokerIngressPath": "/v1/cap",
+      "maxInputUtf8Bytes": 20000,
+      "maxResponseBytes": 25000000,
+      "nativeVoices": [
+        "af_bella",
+        "am_michael",
+        "bm_george",
+        "am_adam",
+        "af_sarah",
+        "bf_emma",
+        "bf_isabella",
+        "bm_lewis"
+      ],
+      "voiceAliases": {
+        "alloy": "af_bella",
+        "ash": "am_adam",
+        "ballad": "bm_lewis",
+        "coral": "bf_isabella",
+        "echo": "am_michael",
+        "fable": "bm_george",
+        "nova": "af_sarah",
+        "onyx": "am_adam",
+        "sage": "bf_emma",
+        "shimmer": "af_bella",
+        "verse": "am_michael"
+      },
+      "outputFormats": [
+        "aac",
+        "flac",
+        "mp3",
+        "opus",
+        "pcm",
+        "wav"
+      ]
+    },
+    "extra": {
+      "typedBlock": "roboflow_livepeer_blocks/livepeer_text_to_speech@v1",
+      "publicProviders": [
+        "endpoint"
+      ],
+      "clearinghouse": "https://loc.cloudspe.com",
+      "catalogCapability": "openai:audio-speech",
+      "catalogOffering": "kokoro",
+      "catalogProvider": "openai-tts-runner",
+      "backendModel": "hexgrad/Kokoro-82M",
+      "defaultVoice": "af_bella",
+      "routeCapacityVerified": true,
+      "paidExecutionVerified": true,
+      "validWavOutputVerified": true,
+      "probeInputCharacters": 3,
+      "probeReportedCharacters": 0,
+      "probeMeteringStatus": "upstream_runner_reported_zero_units",
+      "probeAuthorizedWei": "756000000000",
+      "probeReleasedWei": "756000000000",
+      "probeLedgerReleaseVerified": true,
+      "probeOutputSha256": "580544279be606a7e4c39b54fb7578a46fb089f87be36646d8d5d5f998e0023e",
+      "probeOutputBytes": 60044,
+      "catalogObservedAt": "2026-09-01"
+    }
+  },
+  "tasks": [
+    "audio.text_to_speech",
+    "text-to-speech"
+  ],
+  "features": [
+    "audio",
+    "tts",
+    "single-shot",
+    "openai-compatible",
+    "binary-response",
+    "kokoro"
+  ],
+  "provenance": [
+    {
+      "method": "source",
+      "sourceUrl": "https://developers.openai.com/api/docs/guides/text-to-speech",
+      "summary": "Official OpenAI documentation defines POST /v1/audio/speech with model, input, voice, response_format and binary audio output."
+    },
+    {
+      "method": "source",
+      "sourceUrl": "https://loc.cloudspe.com/openapi.json",
+      "summary": "Public LOC OpenAPI 1.3.3 defines capability discovery, route selection, one-shot job handoff, broker-reported work units, and settlement."
+    },
+    {
+      "method": "source",
+      "sourcePath": "tests/fixtures/loc-capabilities-2026-07-19.sanitized.json",
+      "summary": "Historical sanitized discovery records openai:audio-speech / kokoro at 252000000000 wei per character with the six declared output formats."
+    },
+    {
+      "method": "probe",
+      "sourceUrl": "https://loc.cloudspe.com/v1/capabilities",
+      "summary": "A bounded LOC job on 2026-09-01 returned a valid 60044-byte WAV for the three-character input 'Hi.' and settled successfully. The broker reported zero work units instead of three; the reviewed Cloud-SPE Kokoro runner does not emit the required work-unit header, so execution is verified while character metering remains an upstream defect. The authenticated ledger confirms that the 756000000000 wei authorization was fully released. The retained safe output SHA-256 is 580544279be606a7e4c39b54fb7578a46fb089f87be36646d8d5d5f998e0023e."
+    }
+  ],
+  "verification": {
+    "status": "verified",
+    "verified": "2026-09-01"
+  },
+  "sweep": {
+    "date": "2026-09-01",
+    "source": "authenticated LOC capability discovery, public LOC/OpenAI primary documentation, and a successful bounded LOC Kokoro execution with an upstream zero-unit metering defect",
+    "networkUsed": true
+  }
+}

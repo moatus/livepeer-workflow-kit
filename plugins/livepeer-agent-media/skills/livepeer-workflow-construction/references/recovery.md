@@ -52,8 +52,24 @@ configuration; do not vendor replacements.
 
 ### Source
 
-If source normalization fails, run `resolve-source SOURCE --json` and follow
-the returned actions. Do not add source or capture blocks to bypass the error.
+If source normalization fails, run
+`livepeer-roboflow resolve-source SOURCE --preflight-only --json` and follow
+`error_code` plus `suggested_fix`.
+
+Use direct media directly with `stream` when the source is already a native
+file, direct HTTP media, HLS, RTSP, or RTMP URL. Use
+`resolve-source --materialize` only for finite platform pages such as YouTube
+VOD, then pass `result.plan.video_uri` to a stock host. Use the optional
+live-media application for supported combined-rendition live pages; Twitch
+live is the supported manual V1 target. YouTube live pages that expose only
+separate audio/video renditions are a documented V1 limitation. If a
+recognized platform page reports `source_resolver_unavailable`, install the
+exact action from `suggested_fix`, for example
+`Install the platform extra: roboflow-livepeer-blocks[platform]`.
+
+Do not add source or capture blocks to bypass the error. Do not put source
+policy, credentials, headers, resolved URLs, providers, budgets, sessions, or
+evidence fields into workflow JSON.
 
 ## Product Bug Report
 

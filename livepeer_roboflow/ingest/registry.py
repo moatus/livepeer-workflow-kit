@@ -21,11 +21,13 @@ from .adapters import (
 )
 from .models import (
     DoctorResult,
+    MediaSelectionPolicy,
     MediaSession,
     SourceContext,
     SourcePlan,
     SourceResolutionError,
 )
+from .platform import PlatformUrlAdapter
 from .templates import TemplateValidationError, load_template_adapter
 
 
@@ -100,7 +102,14 @@ class SourceAdapterRegistry:
         self._adapters.append(adapter)
 
     def matching(self, uri: str) -> tuple[SourceAdapter, ...]:
-        return tuple(adapter for adapter in self._adapters if adapter.matches(uri))
+        candidates: list[SourceAdapter] = []
+        for adapter in self._adapters:
+            if not adapter.matches(uri):
+                continue
+            candidates.append(adapter)
+            if getattr(adapter, "terminal_match", False):
+                break
+        return tuple(candidates)
 
     def preflight(
         self,
@@ -119,20 +128,28 @@ class SourceAdapterRegistry:
         session_id: str,
         session_dir: Path,
         timebase: Optional[Mapping[str, Any] | Any] = None,
+        source_policy: MediaSelectionPolicy | None = None,
     ) -> ResolvedSource:
         context = _source_context(
             session_id=session_id,
             session_dir=session_dir,
             timebase=timebase,
+            source_policy=source_policy,
         )
         candidates = self.matching(uri)
         if not candidates:
             public_uri = _public_source_uri(uri)
-            raise SourceResolutionError(f"no source adapter matches {public_uri!r}")
+            raise SourceResolutionError(
+                f"no source adapter matches {public_uri!r}",
+                code="source_unsupported",
+            )
         failures: list[str] = []
+        failure_codes: list[str] = []
         for adapter in candidates:
             result = adapter.preflight(uri, context)
             if not result.ok:
+                if result.error_code:
+                    failure_codes.append(result.error_code)
                 actions = "; ".join(result.actions)
                 failures.append(
                     f"{adapter.adapter_id}: {result.error or 'preflight failed'}"
@@ -146,7 +163,8 @@ class SourceAdapterRegistry:
                 raise
         public_uri = _public_source_uri(uri)
         raise SourceResolutionError(
-            f"no matching adapter passed preflight for {public_uri!r}: {'; '.join(failures)}"
+            f"no matching adapter passed preflight for {public_uri!r}: {'; '.join(failures)}",
+            code=failure_codes[0] if failure_codes else "source_resolution_failed",
         )
 
     def open_media_session(
@@ -157,18 +175,24 @@ class SourceAdapterRegistry:
         session_dir: Path,
         timebase: Optional[Mapping[str, Any] | Any] = None,
         source_id: str = "source",
+        source_policy: MediaSelectionPolicy | None = None,
     ) -> MediaSession:
         context = _source_context(
             session_id=session_id,
             session_dir=session_dir,
             timebase=timebase,
             source_id=source_id,
+            source_policy=source_policy,
         )
         candidates = self.matching(uri)
         if not candidates:
             public_uri = _public_source_uri(uri)
-            raise SourceResolutionError(f"no source adapter matches {public_uri!r}")
+            raise SourceResolutionError(
+                f"no source adapter matches {public_uri!r}",
+                code="source_unsupported",
+            )
         failures: list[str] = []
+        failure_codes: list[str] = []
         for adapter in candidates:
             if not isinstance(adapter, MediaSourceAdapter):
                 failures.append(
@@ -177,6 +201,8 @@ class SourceAdapterRegistry:
                 continue
             result = adapter.preflight(uri, context)
             if not result.ok:
+                if result.error_code:
+                    failure_codes.append(result.error_code)
                 actions = "; ".join(result.actions)
                 failures.append(
                     f"{adapter.adapter_id}: {result.error or 'preflight failed'}"
@@ -184,20 +210,23 @@ class SourceAdapterRegistry:
                 )
                 continue
             try:
-                return _ManagedMediaSession(adapter, adapter.open(uri, context))
+                session = adapter.open(uri, context)
+                if getattr(adapter, "session_owns_cleanup", False):
+                    return session
+                return _ManagedMediaSession(adapter, session)
             except Exception:
                 adapter.stop()
                 raise
         public_uri = _public_source_uri(uri)
         raise SourceResolutionError(
-            f"no matching adapter opened typed media for {public_uri!r}: {'; '.join(failures)}"
+            f"no matching adapter opened typed media for {public_uri!r}: {'; '.join(failures)}",
+            code=failure_codes[0] if failure_codes else "source_open_failed",
         )
 
     def doctor(self, uri: Optional[str] = None) -> DoctorResult:
         rows: list[dict[str, Any]] = []
-        for adapter in self._adapters:
-            if uri is not None and not adapter.matches(uri):
-                continue
+        adapters = self.matching(uri) if uri is not None else tuple(self._adapters)
+        for adapter in adapters:
             if uri is None:
                 requirements = adapter.requirements()
                 checks = [
@@ -282,6 +311,10 @@ def default_registry(
             adapters.append(adapter_type())
     # Numeric device references must win over scheme-less file matching.
     adapters.sort(key=lambda adapter: 0 if adapter.adapter_id == "device" else 1)
+    http_index = next(
+        index for index, adapter in enumerate(adapters) if adapter.adapter_id == "http"
+    )
+    adapters.insert(http_index, PlatformUrlAdapter(binary_resolver=binary_resolver))
     return SourceAdapterRegistry(adapters)
 
 
@@ -292,12 +325,14 @@ def resolve_source(
     session_dir: Path,
     registry: Optional[SourceAdapterRegistry] = None,
     timebase: Optional[Mapping[str, Any] | Any] = None,
+    source_policy: MediaSelectionPolicy | None = None,
 ) -> ResolvedSource:
     return (registry or default_registry()).resolve_source(
         uri,
         session_id=session_id,
         session_dir=session_dir,
         timebase=timebase,
+        source_policy=source_policy,
     )
 
 
@@ -309,6 +344,7 @@ def open_media_session(
     registry: Optional[SourceAdapterRegistry] = None,
     timebase: Optional[Mapping[str, Any] | Any] = None,
     source_id: str = "source",
+    source_policy: MediaSelectionPolicy | None = None,
 ) -> MediaSession:
     return (registry or default_registry()).open_media_session(
         uri,
@@ -316,6 +352,7 @@ def open_media_session(
         session_dir=session_dir,
         timebase=timebase,
         source_id=source_id,
+        source_policy=source_policy,
     )
 
 
@@ -366,6 +403,7 @@ def _source_context(
     session_dir: Path,
     timebase: Optional[Mapping[str, Any] | Any],
     source_id: str = "source",
+    source_policy: MediaSelectionPolicy | None = None,
 ) -> SourceContext:
     if isinstance(timebase, Mapping):
         timebase_dict = dict(timebase)
@@ -378,6 +416,7 @@ def _source_context(
         session_dir=Path(session_dir),
         timebase=timebase_dict,
         source_id=source_id,
+        source_policy=source_policy,
     )
 
 

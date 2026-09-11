@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "inputs": [
+    {
+      "type": "WorkflowParameter",
+      "name": "text",
+      "default_value": "Hi."
+    }
+  ],
+  "steps": [
+    {
+      "type": "roboflow_livepeer_blocks/livepeer_text_to_speech@v1",
+      "name": "speech",
+      "text": "$inputs.text",
+      "voice": "af_bella",
+      "output_format": "wav"
+    }
+  ],
+  "outputs": [
+    {
+      "type": "JsonField",
+      "name": "audio_base64",
+      "selector": "$steps.speech.audio_base64"
+    },
+    {
+      "type": "JsonField",
+      "name": "content_type",
+      "selector": "$steps.speech.content_type"
+    },
+    {
+      "type": "JsonField",
+      "name": "artifact",
+      "selector": "$steps.speech.artifact"
+    },
+    {
+      "type": "JsonField",
+      "name": "result",
+      "selector": "$steps.speech.result"
+    }
+  ]
+}

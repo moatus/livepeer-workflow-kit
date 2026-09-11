@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import math
 from dataclasses import dataclass
+import mimetypes
 from pathlib import Path
 import time
 from typing import Any, Mapping, Protocol
@@ -14,6 +16,8 @@ from typing import Any, Mapping, Protocol
 IMAGE_ANALYSIS_TASK = "image.analysis"
 IMAGE_ANALYSIS_PROFILE = "livepeer.image-analysis.http-json.v1"
 IMAGE_ANALYSIS_DEFAULT_TASKS = ("<CAPTION>",)
+IMAGE_ANALYSIS_REQUEST_PATH = "/v1/vision/analyze"
+IMAGE_ANALYSIS_MAX_MEDIA_BYTES = 1024 * 1024
 
 
 class ImageAnalysisProtocolError(ValueError):
@@ -28,8 +32,10 @@ class ImageAnalysisProtocolError(ValueError):
 @dataclass(frozen=True)
 class PreparedImageAnalysisCall:
     image_path: str
+    image_data_url: str
     image_sha256: str
     image_bytes: int
+    media_type: str
     meeting_context_prompt: str
     tasks: tuple[str, ...]
     timeout_seconds: float
@@ -59,6 +65,17 @@ class ImageAnalysisDriver:
 
     driver_id = "image.analysis.http-json@v1"
 
+    def __init__(
+        self,
+        *,
+        app: str = "",
+        profile: str = IMAGE_ANALYSIS_PROFILE,
+        request_path: str = IMAGE_ANALYSIS_REQUEST_PATH,
+    ) -> None:
+        self.app = str(app or "")
+        self.profile = str(profile or IMAGE_ANALYSIS_PROFILE)
+        self.request_path = str(request_path or IMAGE_ANALYSIS_REQUEST_PATH)
+
     async def prepare(
         self, inputs: Mapping[str, Any], *, deadline: float
     ) -> PreparedImageAnalysisCall:
@@ -78,6 +95,16 @@ class ImageAnalysisDriver:
             raise ImageAnalysisProtocolError(
                 "image_input_invalid", "image input is not a readable local file"
             ) from exc
+        if not image_bytes or len(image_bytes) > IMAGE_ANALYSIS_MAX_MEDIA_BYTES:
+            raise ImageAnalysisProtocolError(
+                "image_size_invalid",
+                "image payload must be non-empty and no larger than 1 MiB",
+            )
+        media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if not media_type.startswith("image/"):
+            raise ImageAnalysisProtocolError(
+                "image_media_type_invalid", "image input must use an image media type"
+            )
         tasks = _tasks(inputs.get("tasks", IMAGE_ANALYSIS_DEFAULT_TASKS))
         max_total_units = _optional_positive_int(
             inputs.get("max_total_units"),
@@ -96,8 +123,13 @@ class ImageAnalysisDriver:
             )
         return PreparedImageAnalysisCall(
             image_path=str(path),
+            image_data_url=(
+                f"data:{media_type};base64,"
+                + base64.b64encode(image_bytes).decode("ascii")
+            ),
             image_sha256=hashlib.sha256(image_bytes).hexdigest(),
             image_bytes=len(image_bytes),
+            media_type=media_type,
             meeting_context_prompt=str(inputs.get("meeting_context_prompt") or ""),
             tasks=tasks,
             timeout_seconds=max(0.001, deadline - time.monotonic()),
@@ -111,18 +143,39 @@ class ImageAnalysisDriver:
         application: ImageAnalysisApplicationClient,
         prepared: PreparedImageAnalysisCall,
     ) -> Mapping[str, Any]:
-        raw = await application.analyze_image(
-            image_path=prepared.image_path,
-            meeting_context_prompt=prepared.meeting_context_prompt,
-            tasks=prepared.tasks,
-            timeout_seconds=prepared.timeout_seconds,
-            capability=prepared.capability,
-            offering=prepared.offering,
-            max_total_units=prepared.max_total_units,
-        )
+        execute = getattr(application, "execute", None)
+        if callable(execute):
+            payload: dict[str, Any] = {
+                "image": prepared.image_data_url,
+                "prompt": prepared.tasks[0],
+            }
+            if prepared.meeting_context_prompt:
+                payload["frame_metadata"] = {
+                    "meeting_context_prompt": prepared.meeting_context_prompt
+                }
+            raw = await execute(
+                payload=payload,
+                request_path=self.request_path,
+                method="POST",
+            )
+        else:
+            raw = await application.analyze_image(
+                image_path=prepared.image_path,
+                meeting_context_prompt=prepared.meeting_context_prompt,
+                tasks=prepared.tasks,
+                timeout_seconds=prepared.timeout_seconds,
+                capability=prepared.capability,
+                offering=prepared.offering,
+                max_total_units=prepared.max_total_units,
+            )
+        if not isinstance(raw, Mapping):
+            raise ImageAnalysisProtocolError(
+                "malformed_result", "image application returned a non-object result"
+            )
         return {
             "raw": dict(raw),
             "application": application.application,
+            "protocol": self.profile if callable(execute) else IMAGE_ANALYSIS_PROFILE,
             "request": prepared,
         }
 
@@ -171,11 +224,12 @@ class ImageAnalysisDriver:
                 "timeout_seconds": prepared.timeout_seconds,
                 "image_sha256": prepared.image_sha256,
                 "image_bytes": prepared.image_bytes,
+                "media_type": prepared.media_type,
             }
         metadata: dict[str, Any] = {
             "driver_id": self.driver_id,
             "application": str(result.get("application") or ""),
-            "protocol": IMAGE_ANALYSIS_PROFILE,
+            "protocol": str(result.get("protocol") or self.profile),
             "request_bounds": request_bounds,
             **({"response_sha256": raw_digest} if raw_digest else {}),
         }
@@ -275,6 +329,7 @@ def _json_safe(value: Any) -> bool:
 __all__ = [
     "IMAGE_ANALYSIS_DEFAULT_TASKS",
     "IMAGE_ANALYSIS_PROFILE",
+    "IMAGE_ANALYSIS_REQUEST_PATH",
     "IMAGE_ANALYSIS_TASK",
     "ImageAnalysisApplicationClient",
     "ImageAnalysisDriver",

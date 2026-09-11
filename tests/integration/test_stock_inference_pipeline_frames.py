@@ -484,6 +484,46 @@ def test_frame_image_temporary_media_cleanup_on_success_and_failure(
     assert not any(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    ("analysis_mode", "expected_task"),
+    [
+        ("image_understanding", "<CAPTION>"),
+        ("screen", "<OCR>"),
+        ("detailed_caption", "<DETAILED_CAPTION>"),
+    ],
+)
+def test_frame_image_analysis_modes_each_use_one_bounded_operation(
+    analysis_mode: str,
+    expected_task: str,
+) -> None:
+    class Runtime:
+        inputs: Mapping[str, Any] | None = None
+
+        async def execute_capability(
+            self, _capability_id: str, inputs: Mapping[str, Any]
+        ) -> Mapping[str, Any]:
+            self.inputs = dict(inputs)
+            return {
+                "status": "completed",
+                "data": {"response": "ok"},
+                "usage": {"images": 1},
+                "events": [],
+                "provider_metadata": {"provider": "endpoint"},
+            }
+
+    runtime = Runtime()
+    result = LivepeerImageScreenUnderstandingV1(livepeer_runtime=runtime).run(
+        image=_numpy_frame(1),
+        analysis_mode=analysis_mode,
+        max_total_units=1,
+    )
+
+    assert result[0]["status"] == "completed"
+    assert runtime.inputs is not None
+    assert runtime.inputs["tasks"] == (expected_task,)
+    assert runtime.inputs["max_total_units"] == 1
+
+
 def _run_pipeline_subprocess(
     workflow_path: Path, video_path: Path, *, load_livepeer_plugin: bool
 ) -> list[dict[str, Any]]:

@@ -725,6 +725,9 @@ class CapabilityRegistry:
                     _interface_profile_entry(
                         raw,
                         path=path,
+                        endpoint_configured=bool(
+                            env.get("LIVEPEER_OPEN_CLEARINGHOUSE_API_KEY")
+                        ),
                         gateway_configured=bool(gateway_configured),
                     )
                 )
@@ -1103,6 +1106,7 @@ def _interface_profile_entry(
     raw: Mapping[str, Any],
     *,
     path: Path,
+    endpoint_configured: bool,
     gateway_configured: bool,
 ) -> CapabilityManifestEntry:
     record_type = str(raw.get("recordType") or "").strip()
@@ -1118,6 +1122,7 @@ def _interface_profile_entry(
             app=app,
             mode=mode,
             offering=offering,
+            endpoint_configured=endpoint_configured,
             gateway_configured=gateway_configured,
         )
     if record_type == "research_failed":
@@ -1139,6 +1144,7 @@ def _profile_manifest_entry(
     app: str,
     mode: str,
     offering: str,
+    endpoint_configured: bool,
     gateway_configured: bool,
 ) -> CapabilityManifestEntry:
     api_profile_id = str(raw.get("apiProfileId") or "").strip()
@@ -1157,6 +1163,28 @@ def _profile_manifest_entry(
     response = _profile_body(raw.get("response"), path=path, field="response")
     work_unit = network_binding.get("workUnit")
     work_unit = dict(work_unit) if isinstance(work_unit, Mapping) else {}
+    network_extra = network_binding.get("extra")
+    network_extra = dict(network_extra) if isinstance(network_extra, Mapping) else {}
+    declared_providers = network_extra.get("publicProviders")
+    if declared_providers is None:
+        providers = ("gateway_sdk",)
+    elif isinstance(declared_providers, list):
+        providers = _unique(declared_providers)
+        invalid_providers = set(providers).difference({"endpoint", "gateway_sdk"})
+        if not providers or invalid_providers:
+            raise ValueError(
+                f"interface profile {path} networkBinding.extra.publicProviders invalid"
+            )
+    else:
+        raise ValueError(
+            f"interface profile {path} networkBinding.extra.publicProviders must be a list"
+        )
+    provider_availability = {
+        provider: (
+            endpoint_configured if provider == "endpoint" else gateway_configured
+        )
+        for provider in providers
+    }
     tasks = _unique(raw.get("tasks") or ())
     if not tasks:
         tasks = _derive_tasks(
@@ -1207,19 +1235,32 @@ def _profile_manifest_entry(
             network_binding=network_binding,
         ),
     )
+    endpoint_transport = _transport_for_mode(
+        str(network_binding.get("interactionMode") or "")
+    )
+    profile_transports = _unique(
+        (
+            endpoint_transport if "endpoint" in providers else "",
+            (
+                _transport_for_profile(mode, request_content_type)
+                if "gateway_sdk" in providers
+                else ""
+            ),
+        )
+    )
     return CapabilityManifestEntry(
         capability=capability,
         offering=offering,
         tasks=tasks,
         features=_unique(raw.get("features") or ()),
-        transports=_unique((_transport_for_profile(mode, request_content_type),)),
-        providers=("gateway_sdk",),
+        transports=profile_transports,
+        providers=providers,
         sources=(LOCAL_MANIFEST_SOURCE,),
         runner_app=app,
         work_unit=str(work_unit.get("name") or ""),
         price_per_work_unit_wei=str(network_binding.get("pricePerUnitWei") or ""),
-        configured=gateway_configured,
-        provider_availability={"gateway_sdk": gateway_configured},
+        configured=any(provider_availability.values()),
+        provider_availability=provider_availability,
         api_profile_id=api_profile_id,
         session_type=_session_type_for_mode(mode),
         metadata={
@@ -1230,13 +1271,19 @@ def _profile_manifest_entry(
                 "connectionType": connection_type,
                 **({"requestPath": request_path} if request_path else {}),
             },
-            "gateway_sdk": {
-                "application": app,
-                "connection_type": connection_type,
-                "expected_execution_mode": _gateway_execution_mode(mode),
-                "expected_price_unit": str(work_unit.get("name") or ""),
-                "application_contract": application_contract,
-            },
+            **(
+                {
+                    "gateway_sdk": {
+                        "application": app,
+                        "connection_type": connection_type,
+                        "expected_execution_mode": _gateway_execution_mode(mode),
+                        "expected_price_unit": str(work_unit.get("name") or ""),
+                        "application_contract": application_contract,
+                    }
+                }
+                if "gateway_sdk" in providers
+                else {}
+            ),
         },
     )
 

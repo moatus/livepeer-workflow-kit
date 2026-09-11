@@ -1,59 +1,80 @@
 {
   "schemaVersion": "livepeer.interface_profile.v1",
   "recordType": "profile",
-  "app": "image-generation/black-forest-labs/FLUX.1-dev",
+  "app": "black-forest-labs/FLUX.1-dev",
   "mode": "single-shot",
   "apiProfileId": "livepeer.image-text-to-image.single-shot-json@v1",
-  "offeringId": "image-generation/black-forest-labs/FLUX.1-dev",
+  "offeringId": "black-forest-labs/FLUX.1-dev",
   "request": {
     "contentType": "application/json",
+    "path": "/v1/images/generations",
     "schema": {
       "type": "object",
       "additionalProperties": false,
       "required": ["prompt"],
       "properties": {
-        "prompt": {"type": "string", "minLength": 1},
-        "width": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 1024},
-        "height": {"type": "integer", "minimum": 1, "maximum": 2048, "default": 1024},
-        "format": {"type": "string", "default": "png"},
-        "seed": {"type": "integer", "minimum": 1},
-        "num_inference_steps": {"type": "integer", "minimum": 1},
-        "guidance_scale": {"type": "number"}
+        "model": {"type": ["string", "null"], "default": null},
+        "prompt": {"type": "string"},
+        "n": {"type": "integer", "minimum": 1, "maximum": 10, "default": 1},
+        "size": {"type": ["string", "null"], "default": null},
+        "response_format": {"type": ["string", "null"], "default": "b64_json"},
+        "quality": {"type": ["string", "null"], "default": null},
+        "num_inference_steps": {"type": ["integer", "null"], "default": null},
+        "guidance_scale": {"type": ["number", "null"], "default": null},
+        "negative_prompt": {"type": ["string", "null"], "default": null},
+        "seed": {"type": ["integer", "null"], "default": null}
       }
     }
   },
   "response": {
     "contentType": "application/json",
+    "path": "/v1/images/generations",
     "schema": {
       "type": "object",
-      "additionalProperties": true,
+      "additionalProperties": false,
+      "required": ["created", "data"],
       "properties": {
-        "images": {"type": "array"},
-        "image_url": {"type": "string"},
-        "url": {"type": "string"},
-        "image_base64": {"type": "string"},
-        "base64": {"type": "string"},
-        "content_type": {"type": "string"}
+        "created": {"type": "integer"},
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "b64_json": {"type": ["string", "null"]},
+              "url": {"type": ["string", "null"]},
+              "revised_prompt": {"type": ["string", "null"]}
+            }
+          }
+        }
       }
     }
   },
   "workedExample": {
     "request": {
       "contentType": "application/json",
+      "path": "/v1/images/generations",
       "payload": {
-        "prompt": "red dot",
-        "width": 1024,
-        "height": 1024,
-        "format": "png"
+        "model": "black-forest-labs/FLUX.1-dev",
+        "prompt": "a red paper circle on a white background",
+        "n": 1,
+        "size": "512x512",
+        "response_format": "b64_json",
+        "num_inference_steps": 28,
+        "guidance_scale": 3.5,
+        "seed": 7
       }
     },
     "response": {
       "contentType": "application/json",
+      "path": "/v1/images/generations",
       "payload": {
-        "images": [
+        "created": 1788264000,
+        "data": [
           {
-            "image_url": "https://example.invalid/flux.png",
-            "content_type": "image/png"
+            "b64_json": "iVBORw0KGgo=",
+            "url": null,
+            "revised_prompt": null
           }
         ]
       }
@@ -62,40 +83,44 @@
   "networkBinding": {
     "apiProfileId": "livepeer.image-text-to-image.single-shot-json@v1",
     "capabilityId": "image.text_to_image",
-    "offeringId": "image-generation/black-forest-labs/FLUX.1-dev",
-    "interactionMode": "single-shot",
+    "offeringId": "black-forest-labs/FLUX.1-dev",
+    "interactionMode": "http-reqresp@v0",
+    "connectionType": "buffered_http",
     "workUnit": {
-      "name": "seconds",
-      "description": "Execution time reported by the Gateway route.",
-      "usageField": "usage.seconds"
+      "name": "images",
+      "description": "Generated images reported by the Open Clearinghouse broker.",
+      "usageField": "usage.actual_units"
     },
-    "pricePerUnitWei": "45174031628",
+    "pricePerUnitWei": "12177000000000",
     "pricingStatus": "observed",
     "constraints": {
-      "mode": "single-shot",
-      "requestContentType": "application/json",
-      "mediaPayload": "driver_owned_generated_image_url_or_base64",
+      "capability": "openai:images-generations",
+      "model": "black-forest-labs/FLUX.1-dev",
+      "logicalRequestPath": "/v1/images/generations",
+      "brokerIngressPath": "/v1/cap",
+      "responseFormat": "b64_json",
+      "graphOutputCountMaximum": 4,
+      "aggregateDecodedImageBytesMaximum": 10000000,
       "localFilesystemPaths": "forbidden_remote_payload"
     },
     "extra": {
-      "probeStatus": "route_contract_unresolved",
-      "latestProbe": {
-        "date": "2026-08-20",
-        "probeType": "route_contract_review",
-        "configuredDiscoveryStatus": "routable_with_price",
-        "outcome": "route_contract_unresolved",
-        "authorizedWei": "0",
-        "paidWei": "0",
-        "pricePerUnitWei": "45174031628",
-        "summary": "Priced single-shot routes exist in captured discovery, but the successful request/response contract remains unverified after prior provider-transport failure."
-      },
-      "priorPaidAttempt": {
-        "date": "2026-08-19",
-        "probeType": "generic_gateway_call",
-        "outcome": "provider_transport_failed",
-        "authorizedWei": "0",
-        "paidWei": "0"
-      }
+      "probeStatus": "paid_execution_verified",
+      "runnerSourceCommit": "3ea3f1725272aa9b0adabdfc7fc58f36e028a0af",
+      "catalogEvidenceDate": "2026-09-01",
+      "catalogPriceDisplay": "12.18 Twei per image (rounded portal display)",
+      "catalogExactPricePerUnitWei": "12177000000000",
+      "authorizedWei": "12177000000000",
+      "settledUnits": 1,
+      "settledWei": "12177000000000",
+      "ledgerDebitVerified": true,
+      "paidExecutionVerified": true,
+      "validPngOutputVerified": true,
+      "probeOutputSha256": "f00a748050990d81b24d4274fca139fdcfd75f82cfc76bf1b4b7c6d9abfc5583",
+      "probeOutputBytes": 26040,
+      "probeOutputWidth": 256,
+      "probeOutputHeight": 256,
+      "priorFailedProbeLedgerReleaseVerified": true,
+      "liveProbeDate": "2026-09-01"
     }
   },
   "tasks": [
@@ -105,30 +130,36 @@
     "image",
     "text-to-image",
     "flux",
-    "json",
-    "driver-owned-media"
+    "openai-compatible",
+    "bounded-base64-artifact"
   ],
   "provenance": [
     {
-      "method": "convention",
-      "summary": "Phase 5 promotes the FLUX text-to-image family to a typed JSON prompt contract with driver-normalized image URL/base64 outputs; this is not live verification of the advertised app."
+      "method": "source",
+      "sourceUrl": "https://github.com/Cloud-SPE/livepeer-modules-openai-runners/blob/3ea3f1725272aa9b0adabdfc7fc58f36e028a0af/openai-image-generation-runner/src/openai_image_generation_runner/app.py",
+      "summary": "Primary runner source defines POST /v1/images/generations, its Pydantic request and response models, FLUX defaults, and b64_json PNG output."
     },
     {
       "method": "source",
-      "sourcePath": "docs/advertised-capability-phase3-live-baseline.md",
-      "summary": "Phase 3 sweep found priced single-shot discovery for this app but no published exact schema."
+      "sourcePath": "tests/fixtures/loc-capabilities-2026-07-19.sanitized.json",
+      "summary": "The captured LOC catalog independently records the openai:images-generations capability, exact FLUX.1-dev offering, image work unit, and an earlier exact price observation."
+    },
+    {
+      "method": "convention",
+      "summary": "Authenticated current LOC API evidence on 2026-09-01 advertises the same capability and offering at exactly 12177000000000 wei per generated image; the portal rounds this to 12.18 Twei."
     },
     {
       "method": "probe",
-      "summary": "A prior generic Gateway probe failed with provider_transport_failed before payment; Phase 5 leaves the route contract unresolved rather than marking the profile verified."
+      "summary": "After correcting broker handoff to POST /v1/cap, a bounded paid LOC job on 2026-09-01 generated a valid 256x256 PNG, reported one image work unit, settled successfully, and produced a verified 12177000000000 wei ledger debit. The retained safe evidence is a 26040-byte artifact with SHA-256 f00a748050990d81b24d4274fca139fdcfd75f82cfc76bf1b4b7c6d9abfc5583."
     }
   ],
   "verification": {
-    "status": "unverified"
+    "status": "verified",
+    "verified": "2026-09-01"
   },
   "sweep": {
-    "date": "2026-08-19",
-    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
+    "date": "2026-09-01",
+    "source": "authenticated LOC catalog evidence, Cloud-SPE runner source review at commit 3ea3f1725272aa9b0adabdfc7fc58f36e028a0af, and a successful bounded paid LOC generation",
     "networkUsed": true
   }
 }

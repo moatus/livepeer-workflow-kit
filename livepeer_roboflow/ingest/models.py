@@ -11,6 +11,7 @@ from typing import Any, AsyncIterator, Callable, Literal, Optional, Protocol, Un
 VideoReference = Union[str, int, Callable[[], Any]]
 AdapterTier = Literal[1, 2, 3]
 TimestampQuality = Literal["source_pts", "fixed_rate", "wall_clock"]
+MediaResolutionMode = Literal["auto", "finite", "live"]
 MediaStatusType = Literal[
     "media.started",
     "media.discontinuity",
@@ -46,15 +47,35 @@ class PreflightResult:
     checks: tuple[dict[str, Any], ...] = ()
     error: Optional[str] = None
     actions: tuple[str, ...] = ()
+    error_code: Optional[str] = None
+    suggested_fix: Optional[str] = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "ok": self.ok,
             "adapter_id": self.adapter_id,
             "checks": list(self.checks),
             "error": self.error,
             "actions": list(self.actions),
         }
+        if self.error_code is not None:
+            payload["error_code"] = self.error_code
+        if self.suggested_fix is not None:
+            payload["suggested_fix"] = self.suggested_fix
+        return payload
+
+
+@dataclass(frozen=True)
+class MediaSelectionPolicy:
+    """Application-owned public-platform media selection policy."""
+
+    mode: MediaResolutionMode = "auto"
+    require_video: bool = True
+    require_audio: bool = False
+    max_height: int | None = None
+    allow_download: bool = True
+    max_download_bytes: int | None = None
+    max_duration_seconds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +163,7 @@ class SourceContext:
     timebase: dict[str, Any]
     source_id: str = "source"
     timeline: Optional["MediaTimeline"] = None
+    source_policy: Optional[MediaSelectionPolicy] = None
 
     def media_timeline(self) -> "MediaTimeline":
         if self.timeline is not None:
@@ -390,6 +412,15 @@ class DoctorResult:
 class SourceResolutionError(RuntimeError):
     """Raised when no source adapter can resolve a URI or preflight fails."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "source_resolution_failed",
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+
 
 def _parse_context_origin(timebase: dict[str, Any]) -> Optional[datetime]:
     raw = (
@@ -449,7 +480,9 @@ __all__ = [
     "DoctorResult",
     "FrameTimestampMapper",
     "ListenerPlan",
+    "MediaResolutionMode",
     "MediaSession",
+    "MediaSelectionPolicy",
     "MediaStatus",
     "MediaStatusType",
     "MediaTimeline",

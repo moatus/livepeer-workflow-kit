@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 import inspect
 import json
+import math
 from pathlib import Path
 import time
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal, Mapping, Sequence
@@ -21,13 +22,17 @@ from livepeer_roboflow.cli_contract import redact
 from livepeer_roboflow.ingest import (
     AudioFrame,
     AudioPort,
+    MediaSelectionPolicy,
     MediaSession,
     MediaStatus,
     MediaTimeline,
     RoboflowVideoBinding,
     SourceContext,
+    SourceResolutionError,
     VideoPort,
     default_registry,
+    normalize_source_error_payload,
+    source_error_suggested_fix,
 )
 from livepeer_roboflow.runtime import (
     create_streaming_capability_driver,
@@ -164,6 +169,7 @@ class LiveMediaStreamingApplication:
         streaming_profile: StreamingAudioProfile,
         video_binding: Mapping[str, Any] | None = None,
         source_adapter: str = "unknown",
+        require_stream_entrypoint: bool = False,
     ) -> LiveMediaValidationReport:
         resolved_profile = self._resolved_profile(streaming_profile)
         profile = resolved_profile.as_dict()
@@ -175,9 +181,12 @@ class LiveMediaStreamingApplication:
         elif not resolved_profile.profile_available:
             ok = False
             reason = "reviewed streaming profile is unavailable"
-        elif resolved_profile.connection_type != "persistent_websocket":
+        elif resolved_profile.connection_type not in {
+            "persistent_websocket",
+            "trickle_session",
+        }:
             ok = False
-            reason = "streaming transcription v1 requires persistent_websocket"
+            reason = "selected connection is not an executable audio stream family"
         elif not resolved_profile.connector_available:
             ok = False
             reason = "application protocol connector is unavailable"
@@ -187,6 +196,11 @@ class LiveMediaStreamingApplication:
         elif not resolved_profile.executable:
             ok = False
             reason = resolved_profile.reason or "streaming profile is unavailable"
+        elif require_stream_entrypoint and not self._has_stream_entrypoint():
+            ok = False
+            reason = (
+                "runtime does not expose a persistent streaming capability entrypoint"
+            )
         return LiveMediaValidationReport(
             ok=ok,
             audio_mode=audio_mode,
@@ -202,6 +216,11 @@ class LiveMediaStreamingApplication:
             },
             reason=reason,
         )
+
+    def _has_stream_entrypoint(self) -> bool:
+        if self.stream_factory is not None:
+            return True
+        return callable(getattr(self.runtime, "open_stream", None))
 
     def _resolved_profile(
         self,
@@ -291,6 +310,7 @@ class LiveMediaStreamingApplication:
                 "selected_before_execution": binding.selected_before_execution,
             },
             source_adapter="typed_media_session",
+            require_stream_entrypoint=True,
         )
         if not validation.ok:
             raise LiveMediaApplicationError(validation.reason)
@@ -450,11 +470,7 @@ class LiveMediaStreamingApplication:
                 start_ns=status.start_ns,
                 end_ns=status.end_ns,
                 state="final" if status.event_type != "media.error" else "error",
-                payload={
-                    "message": status.message,
-                    "status_sequence": status.sequence,
-                    **dict(status.metadata),
-                },
+                payload=_media_status_payload(status),
             )
             if _status_rotates_audio_stream(status):
                 status_queue.put_nowait(status)
@@ -559,11 +575,11 @@ class LiveMediaStreamingApplication:
             raise LiveMediaApplicationError(
                 "audio execution style changed after validation"
             )
-        self._paid_work_started = True
         if self.stream_factory is not None:
             stream = self.stream_factory(profile, first_frame)
             if inspect.isawaitable(stream):
                 stream = await stream
+            self._paid_work_started = True
             return stream
         open_stream = getattr(self.runtime, "open_stream", None)
         if not callable(open_stream):
@@ -596,6 +612,7 @@ class LiveMediaStreamingApplication:
         )
         if inspect.isawaitable(stream):
             stream = await stream
+        self._paid_work_started = True
         return stream
 
     async def _consume_stream_events(
@@ -642,6 +659,8 @@ async def run_streaming_source_application(
     stream_factory: StreamFactory | None = None,
     stream_driver: Any = None,
     stream_inputs: Mapping[str, Any] | None = None,
+    max_duration_seconds: float | None = None,
+    max_video_height: int | None = None,
     pipeline_factory: PipelineFactory | None = None,
     on_event: StreamEventHandler | None = None,
     source_id: str = "source",
@@ -650,6 +669,8 @@ async def run_streaming_source_application(
     environ: Mapping[str, str] | None = None,
     registry: Any = None,
 ) -> StreamingAudioRunResult:
+    duration_limit = _validated_max_duration(max_duration_seconds)
+    video_height_limit = _validated_max_video_height(max_video_height)
     app = LiveMediaStreamingApplication(
         run_id=run_id,
         runtime=runtime,
@@ -663,6 +684,7 @@ async def run_streaming_source_application(
         audio_mode="stream",
         streaming_profile=streaming_profile,
         source_adapter="pending_preflight",
+        require_stream_entrypoint=True,
     )
     if not validation.ok:
         raise LiveMediaApplicationError(validation.reason)
@@ -677,17 +699,48 @@ async def run_streaming_source_application(
             "origin_utc": "2026-08-23T00:00:00Z",
         },
     )
-    session = registry.open_media_session(
-        source,
-        session_id=context.session_id,
-        session_dir=context.session_dir,
-        source_id=context.source_id,
-        timebase=context.timebase,
+    source_policy = MediaSelectionPolicy(
+        mode="auto",
+        require_video=True,
+        require_audio=True,
+        max_height=video_height_limit,
+        max_duration_seconds=(
+            max(1, int(duration_limit))
+            if duration_limit is not None
+            else None
+        ),
     )
     try:
+        session = registry.open_media_session(
+            source,
+            session_id=context.session_id,
+            session_dir=context.session_dir,
+            source_id=context.source_id,
+            timebase=context.timebase,
+            source_policy=source_policy,
+        )
+    except SourceResolutionError as exc:
+        if on_event is not None:
+            on_event(source_resolution_error_event(run_id, source_id, context, exc))
+        raise LiveMediaApplicationError(_source_error_message(exc)) from None
+    duration_task: asyncio.Task[None] | None = None
+    try:
         if session.video is None or session.audio is None:
+            exc = SourceResolutionError(
+                "streaming live-media command requires one synchronized audio/video source",
+                code="source_no_compatible_rendition",
+            )
+            if on_event is not None:
+                on_event(source_resolution_error_event(run_id, source_id, context, exc))
             raise LiveMediaApplicationError(
                 "streaming live-media command requires one synchronized audio/video source"
+            )
+        if duration_limit is not None:
+            duration_task = asyncio.create_task(
+                _close_media_session_after(
+                    session,
+                    max_duration_seconds=duration_limit,
+                )
             )
         return await app.run_beside_inference_pipeline(
             video_port=session.video,
@@ -698,15 +751,104 @@ async def run_streaming_source_application(
             pipeline_factory=pipeline_factory,
             video_binding=video_binding,
             media_statuses=session.status,
+            min_video_predictions=1,
             on_event=on_event,
         )
     finally:
+        if duration_task is not None and not duration_task.done():
+            duration_task.cancel()
+        if duration_task is not None:
+            await asyncio.gather(duration_task, return_exceptions=True)
         await session.aclose()
 
 
+async def _close_media_session_after(
+    session: MediaSession,
+    *,
+    max_duration_seconds: float,
+) -> None:
+    duration = _validated_max_duration(max_duration_seconds)
+    assert duration is not None
+    await asyncio.sleep(duration)
+    await session.aclose()
+
+
+def _validated_max_duration(value: float | None) -> float | None:
+    if value is None:
+        return None
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(float(value))
+        or value <= 0
+    ):
+        raise LiveMediaApplicationError("max duration must be a positive finite number")
+    return float(value)
+
+
+def _validated_max_video_height(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise LiveMediaApplicationError("max video height must be a positive integer")
+    return value
+
+
+def source_resolution_error_event(
+    run_id: str,
+    source_id: str,
+    context: SourceContext,
+    exc: SourceResolutionError,
+) -> TimelineEvent:
+    return TimelineEvent(
+        schema_version=SCHEMA_VERSION,
+        run_id=run_id,
+        source_id=source_id,
+        timeline_id=str(context.timebase.get("timeline_id") or run_id),
+        discontinuity_id=0,
+        event_sequence=0,
+        event_type="media.error",
+        start_ns=None,
+        end_ns=None,
+        state="error",
+        payload=redact(
+            {
+                "message": _source_error_message(exc),
+                "error_code": exc.code,
+                "suggested_fix": source_error_suggested_fix(exc.code),
+            }
+        ),
+    )
+
+
+def _source_error_message(exc: SourceResolutionError) -> str:
+    code = str(exc.code or "source_resolution_failed")
+    if code == "source_resolver_unavailable":
+        return "platform source resolver is unavailable"
+    if code == "source_unsupported":
+        return "source is not supported by the live-media application"
+    if code == "source_no_compatible_rendition":
+        return "source has no compatible synchronized audio/video rendition"
+    if code == "source_download_limit_exceeded":
+        return "finite platform source exceeded the requested acquisition limit"
+    if code == "source_access_denied":
+        return "platform source access was denied"
+    if code == "source_drm_unsupported":
+        return "platform source requires unsupported protected playback"
+    if code == "source_refresh_failed":
+        return "live platform source refresh failed"
+    if code == "source_open_failed":
+        return "source could not be opened"
+    return "source resolution failed"
+
+
 def event_to_jsonl(event: TimelineEvent) -> str:
+    row = event.as_dict()
+    payload = row.get("payload")
+    if isinstance(payload, Mapping):
+        row["payload"] = normalize_source_error_payload(payload)
     return json.dumps(
-        event.as_dict(),
+        row,
         sort_keys=True,
         separators=(",", ":"),
         default=_jsonl_default,
@@ -736,11 +878,17 @@ async def _media_status_event(
         start_ns=status.start_ns,
         end_ns=status.end_ns,
         state="final" if status.event_type != "media.error" else "error",
-        payload={
+        payload=_media_status_payload(status),
+    )
+
+
+def _media_status_payload(status: MediaStatus) -> dict[str, Any]:
+    return normalize_source_error_payload(
+        {
             "message": status.message,
             "status_sequence": status.sequence,
             **dict(status.metadata),
-        },
+        }
     )
 
 
@@ -759,15 +907,29 @@ def _project_stream_event(
     anchor_ns: int,
 ) -> dict[str, Any]:
     event_type = str(event.get("event_type") or event.get("type") or "").strip()
-    if event_type not in {"transcript.segment", "speaker.update"}:
-        event_type = "transcript.segment"
-    payload = deepcopy(dict(event.get("payload") if isinstance(event.get("payload"), Mapping) else event))
+    if not event_type:
+        event_type = "audio.stream.event"
+    payload = deepcopy(
+        dict(
+            event.get("payload")
+            if isinstance(event.get("payload"), Mapping)
+            else event
+        )
+    )
     provider_metadata = payload.pop("provider_metadata", None)
     if isinstance(provider_metadata, Mapping):
         payload["provider"] = dict(provider_metadata)
     start_ns = _event_time_ns(event, "start_ns", "start", "start_seconds", anchor_ns)
     end_ns = _event_time_ns(event, "end_ns", "end", "end_seconds", anchor_ns)
-    final = event.get("final")
+    if end_ns is None and event_type == "transcript.session.finished":
+        duration = event.get("duration_seconds")
+        if isinstance(duration, (int, float)) and not isinstance(duration, bool):
+            end_ns = anchor_ns + int(float(duration) * 1_000_000_000)
+    final = event.get("is_final", event.get("final"))
+    if final is None:
+        final = payload.get("is_final", payload.get("final"))
+    if event_type == "transcript.session.finished":
+        final = True
     state = "final" if final is True else "provisional"
     return {
         "event_type": event_type,
@@ -867,10 +1029,13 @@ def _event_order(event_type: str) -> int:
         "media.gap": 2,
         "visual.prediction": 3,
         "audio.window.completed": 4,
-        "transcript.segment": 5,
-        "speaker.update": 6,
-        "media.ended": 7,
-        "media.summary": 8,
+        "session.snapshot": 5,
+        "audio.frame.received": 6,
+        "speaker.update": 7,
+        "transcript.segment": 8,
+        "transcript.session.finished": 9,
+        "media.ended": 10,
+        "media.summary": 11,
     }.get(event_type, 50)
 
 
@@ -896,5 +1061,6 @@ __all__ = [
     "StreamingAudioRunResult",
     "event_to_jsonl",
     "run_streaming_source_application",
+    "source_resolution_error_event",
     "write_jsonl_events",
 ]

@@ -148,8 +148,9 @@ class LivepeerTextToSpeechManifest(WorkflowBlockManifest):
             "version": "v1",
             "short_description": "Synthesize speech audio from text through a typed TTS app.",
             "long_description": (
-                "Promoted typed block for livepeer/parler-tts-mini. The driver "
-                "owns request encoding and audio result normalization."
+                "Typed text-to-speech over provider-compatible reviewed profiles. "
+                "The driver owns profile-specific request encoding, bounded binary "
+                "audio normalization, and artifact metadata."
             ),
             "license": "Apache-2.0",
             "block_type": "model",
@@ -161,13 +162,13 @@ class LivepeerTextToSpeechManifest(WorkflowBlockManifest):
             },
             "capability": {
                 "task": "audio.text_to_speech",
-                "offering": "livepeer/parler-tts-mini",
-                "application": "livepeer/parler-tts-mini",
-                "api_profile": "livepeer.audio-tts.single-shot-json@v1",
-                "transport": "gateway-sdk-json",
+                "offering": "provider-selected-reviewed-profile",
+                "application": "provider-selected-reviewed-profile",
+                "api_profile": "provider-selected",
+                "transport": "profile-selected",
                 "execution_mode": "single_shot",
-                "price_unit": "seconds",
-                "catalog_only": True,
+                "price_unit": "profile-selected",
+                "catalog_only": False,
             },
         }
     )
@@ -178,11 +179,11 @@ class LivepeerTextToSpeechManifest(WorkflowBlockManifest):
     )
     voice: Union[Selector(kind=[STRING_KIND]), str, None] = Field(
         default=None,
-        description="Optional voice/style name.",
+        description="Optional reviewed voice/style name; the selected profile may supply a default.",
     )
     output_format: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default="wav",
-        description="Requested audio format.",
+        description="Requested audio format supported by the selected profile.",
     )
     sample_rate: Union[Selector(kind=[INTEGER_KIND]), int, None] = Field(
         default=None,
@@ -199,6 +200,7 @@ class LivepeerTextToSpeechManifest(WorkflowBlockManifest):
             OutputDefinition(name="audio_base64", kind=[STRING_KIND]),
             OutputDefinition(name="content_type", kind=[STRING_KIND]),
             OutputDefinition(name="duration_seconds", kind=[FLOAT_KIND]),
+            OutputDefinition(name="artifact", kind=[DICTIONARY_KIND]),
             OutputDefinition(name="provider_metadata", kind=[DICTIONARY_KIND]),
             OutputDefinition(name="result", kind=[DICTIONARY_KIND]),
         ]
@@ -207,7 +209,7 @@ class LivepeerTextToSpeechManifest(WorkflowBlockManifest):
     def get_air_gapped_availability(cls) -> AirGappedAvailability:
         return AirGappedAvailability(
             False,
-            "requires gateway_sdk execution against an advertised TTS application",
+            "requires endpoint or gateway_sdk execution against a reviewed TTS profile",
         )
 
     @classmethod
@@ -388,6 +390,7 @@ class LivepeerTextToSpeechV1(WorkflowBlock):
             "audio_base64": data.get("audio_base64", ""),
             "content_type": data.get("content_type", ""),
             "duration_seconds": float(data.get("duration_seconds") or 0.0),
+            "artifact": data.get("artifact", {}),
             "provider_metadata": result["provider_metadata"],
             "result": result,
         }

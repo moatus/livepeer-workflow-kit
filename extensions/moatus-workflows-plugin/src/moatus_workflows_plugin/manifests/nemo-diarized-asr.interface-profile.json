@@ -1,0 +1,147 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "nemo-diarized-asr",
+  "mode": "persistent",
+  "apiProfileId": "livepeer.audio-diarized-transcription.websocket@v1",
+  "offeringId": "nemo-diarized-asr",
+  "request": {
+    "contentType": "application/json",
+    "path": "/v1/audio/transcriptions/stream",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pcm16_base64"],
+      "properties": {
+        "pcm16_base64": {
+          "type": "string",
+          "description": "Binary WebSocket frames after base64 decoding: little-endian 16 kHz mono int16 PCM."
+        },
+        "stream_key": {"type": "string"},
+        "frame_bytes": {"type": "integer", "minimum": 2},
+        "language": {"type": "string", "enum": ["en"]},
+        "preset": {"type": "string", "enum": ["meeting"]},
+        "max_speakers": {"type": "integer", "minimum": 1, "maximum": 4}
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["events"],
+      "properties": {
+        "events": {"type": "array"},
+        "session_id": {"type": "string"},
+        "text": {"type": "string"},
+        "segments": {"type": "array"},
+        "speakers": {"type": "array"},
+        "duration_seconds": {"type": "number", "minimum": 0}
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/json",
+      "path": "/v1/audio/transcriptions/stream",
+      "payload": {
+        "pcm16_base64": "AAAAAA==",
+        "stream_key": "offline-example",
+        "frame_bytes": 2560,
+        "language": "en",
+        "preset": "meeting",
+        "max_speakers": 4
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "events": [
+          {"event_type": "session.snapshot", "session_id": "offline-example"},
+          {"event_type": "speaker.update", "speaker": "speaker_0", "speaker_confidence": 0.98},
+          {"event_type": "transcript.segment", "speaker": "speaker_0", "text": "hello", "is_final": true},
+          {"event_type": "transcript.session.finished", "session_id": "offline-example"}
+        ],
+        "text": "hello",
+        "speakers": ["speaker_0"]
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.audio-diarized-transcription.websocket@v1",
+    "capabilityId": "audio.diarized_transcription.stream",
+    "offeringId": "nemo-diarized-asr",
+    "interactionMode": "persistent",
+    "connectionType": "persistent_websocket",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Audio seconds streamed through the persistent session.",
+      "usageField": "usage.audio_seconds"
+    },
+    "pricingStatus": "unpriced_offering_requires_explicit_override",
+    "constraints": {
+      "mode": "persistent",
+      "audioEncoding": "pcm_s16le",
+      "sampleRate": 16000,
+      "channels": 1,
+      "path": "/v1/audio/transcriptions/stream",
+      "controlMessages": ["ping", "finish"],
+      "queryParameters": {
+        "language": {"type": "string", "default": "en"},
+        "preset": {"type": "string", "default": "meeting"},
+        "max_speakers": {"type": "integer", "default": 4, "minimum": 1, "maximum": 4},
+        "sample_rate": {"type": "integer", "default": 16000}
+      },
+      "eventTypes": [
+        "session.snapshot",
+        "audio.frame.received",
+        "speaker.update",
+        "transcript.segment",
+        "transcript.session.finished"
+      ]
+    },
+    "extra": {
+      "advertisedBindingVerification": "unverified",
+      "sourceProtocolVerification": "exact_local_source",
+      "boundedMultipartRoute": {
+        "path": "/v1/audio/transcriptions",
+        "connectionType": "multipart_http",
+        "executable": false,
+        "reason": "gateway_sdk_multipart_unsupported"
+      }
+    }
+  },
+  "tasks": ["audio.diarized_transcription.stream", "transcription", "diarization"],
+  "features": [
+    "audio",
+    "diarization",
+    "speaker-labels",
+    "websocket",
+    "persistent",
+    "pcm16",
+    "segment-timestamps"
+  ],
+  "provenance": [
+    {
+      "method": "source",
+      "sourcePath": "../audio-diarized-transcription-runner/README.md",
+      "summary": "The sibling runner documents binary little-endian 16 kHz mono int16 PCM frames, the JSON finish control, query tuning, and the public streaming event families."
+    },
+    {
+      "method": "source",
+      "sourcePath": "../audio-diarized-transcription-runner/audio-diarized-transcription-runner/src/audio_diarized_transcription_runner/app.py",
+      "summary": "The true-streaming WebSocket route and control handler confirm the path, initial snapshot, query parameters, terminal event, and close behavior."
+    },
+    {
+      "method": "convention",
+      "summary": "The 2026-08-19 discovery sweep observed the nemo-diarized-asr application name. An authorized 2026-08-31 Gateway reservation attempt found no compatible runner; no application protocol call occurred and no charge was reported."
+    }
+  ],
+  "verification": {"status": "unverified"},
+  "sweep": {
+    "date": "2026-08-31",
+    "source": "live discovery on 2026-08-19 plus an authorized Gateway reservation attempt on 2026-08-31 and offline review of the exact sibling runner documentation and source; the reservation found no runner and no application protocol call occurred",
+    "networkUsed": true
+  }
+}

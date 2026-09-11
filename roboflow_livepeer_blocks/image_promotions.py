@@ -1,4 +1,4 @@
-"""Typed promoted image task blocks backed by advertised Gateway apps."""
+"""Typed promoted image task blocks backed by advertised Livepeer apps."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - lightweight authoring path
     from .block import (
         DICTIONARY_KIND,
-        FLOAT_KIND,
         INTEGER_KIND,
         LIST_OF_VALUES_KIND,
         STRING_KIND,
@@ -36,6 +35,7 @@ except ModuleNotFoundError:  # pragma: no cover - lightweight authoring path
         WorkflowBlock,
         WorkflowBlockManifest,
     )
+    FLOAT_KIND = "Float"
 
 
 IMAGE_BACKGROUND_REMOVAL_BLOCK_TYPE = (
@@ -212,11 +212,11 @@ class LivepeerTextToImageManifest(WorkflowBlockManifest):
         json_schema_extra={
             "name": "Livepeer Text To Image",
             "version": "v1",
-            "short_description": "Generate image artifacts from text through a typed FLUX Gateway app.",
+            "short_description": "Generate bounded FLUX.1-dev image artifacts from text.",
             "long_description": (
                 "Promoted typed block for the FLUX single-shot text-to-image "
-                "family. The driver owns prompt JSON encoding and image result "
-                "normalization."
+                "application. The driver owns the reviewed OpenAI-compatible "
+                "request contract and bounded image normalization."
             ),
             "license": "Apache-2.0",
             "block_type": "model",
@@ -228,13 +228,7 @@ class LivepeerTextToImageManifest(WorkflowBlockManifest):
             },
             "capability": {
                 "task": "image.text_to_image",
-                "offering": "image-generation/black-forest-labs/FLUX.1-dev",
-                "application": "image-generation/black-forest-labs/FLUX.1-dev",
-                "api_profile": "livepeer.image-text-to-image.single-shot-json@v1",
-                "transport": "gateway-sdk-json",
                 "execution_mode": "single_shot",
-                "price_unit": "seconds",
-                "catalog_only": True,
             },
         }
     )
@@ -245,33 +239,41 @@ class LivepeerTextToImageManifest(WorkflowBlockManifest):
     )
     width: Union[Selector(kind=[INTEGER_KIND]), int] = Field(
         default=1024,
-        ge=1,
+        ge=128,
         le=2048,
+        multiple_of=8,
         description="Requested image width in pixels.",
     )
     height: Union[Selector(kind=[INTEGER_KIND]), int] = Field(
         default=1024,
-        ge=1,
+        ge=128,
         le=2048,
+        multiple_of=8,
         description="Requested image height in pixels.",
-    )
-    output_format: Union[Selector(kind=[STRING_KIND]), str] = Field(
-        default="png",
-        description="Requested output image format.",
     )
     seed: Union[Selector(kind=[INTEGER_KIND]), int, None] = Field(
         default=None,
-        ge=1,
-        description="Optional positive generation seed.",
+        ge=0,
+        le=2**32 - 1,
+        description="Optional non-negative generation seed.",
     )
-    num_inference_steps: Union[Selector(kind=[INTEGER_KIND]), int, None] = Field(
-        default=None,
+    num_inference_steps: Union[Selector(kind=[INTEGER_KIND]), int] = Field(
+        default=28,
         ge=1,
-        description="Optional positive step count.",
+        le=100,
+        description="Bounded denoising step count.",
     )
-    guidance_scale: Union[Selector(kind=[FLOAT_KIND, INTEGER_KIND]), float, int, None] = Field(
-        default=None,
-        description="Optional finite guidance scale.",
+    guidance_scale: Union[Selector(kind=[FLOAT_KIND, INTEGER_KIND]), float, int] = Field(
+        default=3.5,
+        ge=0,
+        le=20,
+        description="Prompt guidance scale.",
+    )
+    num_images_per_prompt: Union[Selector(kind=[INTEGER_KIND]), int] = Field(
+        default=1,
+        ge=1,
+        le=4,
+        description="Number of generated images, bounded to four.",
     )
     timeout_seconds: Union[
         Selector(kind=[FLOAT_KIND, INTEGER_KIND]), float, int, None
@@ -286,6 +288,7 @@ class LivepeerTextToImageManifest(WorkflowBlockManifest):
             OutputDefinition(name="image_base64", kind=[STRING_KIND]),
             OutputDefinition(name="content_type", kind=[STRING_KIND]),
             OutputDefinition(name="artifacts", kind=[LIST_OF_VALUES_KIND]),
+            OutputDefinition(name="usage", kind=[DICTIONARY_KIND]),
             OutputDefinition(name="provider_metadata", kind=[DICTIONARY_KIND]),
             OutputDefinition(name="result", kind=[DICTIONARY_KIND]),
         ]
@@ -294,7 +297,7 @@ class LivepeerTextToImageManifest(WorkflowBlockManifest):
     def get_air_gapped_availability(cls) -> AirGappedAvailability:
         return AirGappedAvailability(
             False,
-            "requires gateway_sdk execution against an advertised text-to-image application",
+            "requires endpoint execution against an advertised text-to-image offering",
         )
 
     @classmethod
@@ -400,10 +403,10 @@ class LivepeerTextToImageV1(WorkflowBlock):
         prompt: str,
         width: int = 1024,
         height: int = 1024,
-        output_format: str = "png",
         seed: int | None = None,
-        num_inference_steps: int | None = None,
-        guidance_scale: float | int | None = None,
+        num_inference_steps: int = 28,
+        guidance_scale: float | int = 3.5,
+        num_images_per_prompt: int = 1,
         timeout_seconds: float | int | None = None,
     ) -> BlockResult:
         result = _execute_capability(
@@ -413,10 +416,10 @@ class LivepeerTextToImageV1(WorkflowBlock):
                 "prompt": prompt,
                 "width": width,
                 "height": height,
-                "output_format": output_format,
                 "seed": seed,
                 "num_inference_steps": num_inference_steps,
                 "guidance_scale": guidance_scale,
+                "num_images_per_prompt": num_images_per_prompt,
                 "timeout_seconds": timeout_seconds,
             },
             capability="text to image",
@@ -429,6 +432,7 @@ class LivepeerTextToImageV1(WorkflowBlock):
             "image_base64": data.get("image_base64", ""),
             "content_type": data.get("content_type", ""),
             "artifacts": data.get("artifacts", []),
+            "usage": result.get("usage", {}),
             "provider_metadata": result["provider_metadata"],
             "result": result,
         }

@@ -16,10 +16,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import inspect
+import json
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping
+from urllib.parse import urlsplit, urlunsplit
+
+import aiohttp
 
 
 class GatewaySessionAdapterError(RuntimeError):
@@ -225,6 +229,330 @@ class ReservedWebSocketAdapter:
             await _cleanup(close, config=config)
 
 
+@dataclass(frozen=True)
+class TrickleSessionDescriptor:
+    """Profile-selected wire declaration for a Trickle/WS application session."""
+
+    start_path: str
+    websocket_path: str
+    input_url_field: str
+    websocket_path_field: str
+    input_mime_type: str
+    start_payload: Mapping[str, Any] = field(default_factory=dict)
+    max_event_bytes: int = 1024 * 1024
+    max_events: int = 20_000
+
+    def __post_init__(self) -> None:
+        for field_name in ("start_path", "websocket_path"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not value.startswith("/"):
+                raise GatewaySessionAdapterError(
+                    "gateway_session_invalid_request",
+                    f"{field_name} must be an absolute application path",
+                )
+        for field_name in (
+            "input_url_field",
+            "websocket_path_field",
+            "input_mime_type",
+        ):
+            _required_string(getattr(self, field_name), field_name=field_name)
+        for field_name in ("max_event_bytes", "max_events"):
+            value = getattr(self, field_name)
+            if type(value) is not int or value <= 0:
+                raise GatewaySessionAdapterError(
+                    "gateway_session_invalid_request",
+                    f"{field_name} must be a positive integer",
+                )
+
+
+class TrickleSessionConnection:
+    """Driver-safe ordered byte/event primitives for one reserved session.
+
+    Session ids, control URLs, channel URLs, payment objects, and SDK publisher
+    objects remain private to this adapter.
+    """
+
+    def __init__(
+        self,
+        *,
+        session: Any,
+        publisher: Any,
+        websocket: Any,
+        http_session: Any,
+        descriptor: TrickleSessionDescriptor,
+        config: GatewaySessionConfig,
+        operation_timeout_seconds: float,
+    ) -> None:
+        self._session = session
+        self._publisher = publisher
+        self._websocket = websocket
+        self._http_session = http_session
+        self._descriptor = descriptor
+        self._config = config
+        self._operation_timeout_seconds = operation_timeout_seconds
+        self._send_lock = asyncio.Lock()
+        self._close_lock = asyncio.Lock()
+        self._input_finished = False
+        self._closed = False
+        self._event_count = 0
+        self.sent_segment_count = 0
+        self.sent_bytes = 0
+        self.close_count = 0
+
+    async def send_segment(self, payload: bytes) -> None:
+        if self._closed or self._input_finished:
+            raise GatewaySessionAdapterError(
+                "gateway_session_closed", "cannot publish after Trickle input closure"
+            )
+        if not isinstance(payload, bytes) or not payload:
+            raise GatewaySessionAdapterError(
+                "gateway_session_invalid_request", "Trickle segment must be non-empty bytes"
+            )
+
+        async def publish() -> None:
+            writer = await self._publisher.next()
+            async with writer:
+                await writer.write(payload)
+
+        async with self._send_lock:
+            await self._retained_operation(publish(), "trickle_segment_publish")
+            self.sent_segment_count += 1
+            self.sent_bytes += len(payload)
+
+    async def send_control(self, payload: Mapping[str, Any]) -> None:
+        if self._closed:
+            raise GatewaySessionAdapterError(
+                "gateway_session_closed", "cannot send control after session closure"
+            )
+        try:
+            encoded = json.dumps(
+                dict(payload), sort_keys=True, separators=(",", ":"), allow_nan=False
+            )
+        except (TypeError, ValueError) as exc:
+            raise GatewaySessionAdapterError(
+                "gateway_session_invalid_request", "control event must be JSON serializable"
+            ) from exc
+        await self._retained_operation(
+            self._websocket.send_str(encoded), "trickle_session_control_send"
+        )
+
+    def events(self) -> AsyncIterator[Mapping[str, Any]]:
+        async def iterate() -> AsyncIterator[Mapping[str, Any]]:
+            while not self._closed:
+                message = await self._retained_operation(
+                    self._websocket.receive(), "trickle_session_event_receive"
+                )
+                if message.type == aiohttp.WSMsgType.TEXT:
+                    raw = message.data
+                    if not isinstance(raw, str) or len(raw.encode("utf-8")) > self._descriptor.max_event_bytes:
+                        raise GatewaySessionAdapterError(
+                            "gateway_session_event_limit_exceeded",
+                            "Trickle session event exceeded the reviewed byte limit",
+                        )
+                    try:
+                        event = json.loads(raw)
+                    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                        raise GatewaySessionAdapterError(
+                            "gateway_session_event_malformed",
+                            "Trickle session returned non-JSON text",
+                        ) from exc
+                    if not isinstance(event, Mapping):
+                        raise GatewaySessionAdapterError(
+                            "gateway_session_event_malformed",
+                            "Trickle session event must be a JSON object",
+                        )
+                    self._event_count += 1
+                    if self._event_count > self._descriptor.max_events:
+                        raise GatewaySessionAdapterError(
+                            "gateway_session_event_limit_exceeded",
+                            "Trickle session exceeded the reviewed event limit",
+                        )
+                    yield dict(event)
+                    continue
+                if message.type in {
+                    aiohttp.WSMsgType.CLOSE,
+                    aiohttp.WSMsgType.CLOSED,
+                    aiohttp.WSMsgType.CLOSING,
+                }:
+                    return
+                if message.type == aiohttp.WSMsgType.ERROR:
+                    raise GatewaySessionAdapterError(
+                        "gateway_session_transport_failed",
+                        "Trickle session WebSocket ended with an error",
+                    )
+                raise GatewaySessionAdapterError(
+                    "gateway_session_event_malformed",
+                    "Trickle session returned a non-text event",
+                )
+
+        return iterate()
+
+    async def finish_input(self) -> None:
+        if self._closed or self._input_finished:
+            return
+        self._input_finished = True
+        await self._retained_operation(
+            _call_close(self._publisher), "trickle_input_close"
+        )
+
+    async def aclose(self) -> None:
+        async with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self.close_count += 1
+        first_error: BaseException | None = None
+        resources = [self._websocket, self._http_session, self._session]
+        if not self._input_finished:
+            resources.insert(0, self._publisher)
+            self._input_finished = True
+        for resource in resources:
+            try:
+                await _cleanup(
+                    lambda item=resource: _call_close(item), config=self._config
+                )
+            except BaseException as exc:
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+
+    async def _retained_operation(self, awaitable: Awaitable[Any], operation: str) -> Any:
+        try:
+            return await asyncio.wait_for(
+                _run_until_cancelled(
+                    awaitable,
+                    config=self._config,
+                    operation=operation,
+                ),
+                timeout=self._operation_timeout_seconds,
+            )
+        except TimeoutError as exc:
+            raise GatewaySessionAdapterError(
+                "gateway_session_operation_timeout",
+                f"{operation} exceeded the operation timeout",
+            ) from exc
+
+
+class TrickleSessionAdapter:
+    """Reserve one SDK session and open profile-declared Trickle/WS channels."""
+
+    connection_type = "trickle_session"
+
+    def __init__(self, *, sdk: Any, session_factory: Any = aiohttp.ClientSession) -> None:
+        _require_callable(sdk, "reserve_session")
+        _require_callable(sdk, "TricklePublisher")
+        self._sdk = sdk
+        self._session_factory = session_factory
+
+    async def open_persistent(
+        self,
+        *,
+        application: str,
+        config: GatewaySessionConfig,
+        descriptor: TrickleSessionDescriptor,
+        operation_timeout_seconds: float,
+    ) -> TrickleSessionConnection:
+        app = _required_string(application, field_name="application")
+        if (
+            not isinstance(operation_timeout_seconds, (int, float))
+            or isinstance(operation_timeout_seconds, bool)
+            or not math.isfinite(float(operation_timeout_seconds))
+            or operation_timeout_seconds <= 0
+        ):
+            raise GatewaySessionAdapterError(
+                "invalid_operation_timeout",
+                "operation_timeout_seconds must be positive and finite",
+            )
+        paid = bool(config.signer_url or config.signer_headers)
+        _require_spend_controls_or_override(
+            self._sdk.reserve_session,
+            config=config,
+            surface="runner reservations",
+            code="sdk_session_spend_controls_unavailable",
+            paid=paid,
+        )
+        reserve_kwargs = _selection_kwargs(config, self._sdk.reserve_session)
+        reserve_kwargs.update(app=app, timeout=_remaining(config))
+        session = await _run_bounded(
+            self._sdk.reserve_session(**reserve_kwargs),
+            config=config,
+            operation="reserve_session",
+        )
+        session_close = getattr(session, "aclose", None)
+        if not callable(session_close):
+            raise GatewaySessionAdapterError(
+                "invalid_sdk_session", "reserve_session returned a session without aclose()"
+            )
+        http_session = None
+        publisher = None
+        websocket = None
+        try:
+            app_url = _required_string(getattr(session, "app_url", ""), field_name="app_url")
+            http_session = self._session_factory()
+            start_url = _application_url(app_url, descriptor.start_path)
+            response = await _run_bounded(
+                http_session.post(
+                    start_url,
+                    json=dict(descriptor.start_payload),
+                    timeout=_remaining(config),
+                ),
+                config=config,
+                operation="trickle_session_start",
+            )
+            try:
+                if int(getattr(response, "status", 0)) < 200 or int(
+                    getattr(response, "status", 0)
+                ) >= 300:
+                    raise GatewaySessionAdapterError(
+                        "gateway_session_start_failed",
+                        "Trickle application rejected session startup",
+                    )
+                body = await _bounded_json_response(response, descriptor.max_event_bytes)
+            finally:
+                release = getattr(response, "release", None)
+                if callable(release):
+                    release()
+            input_url = _validated_http_url(body.get(descriptor.input_url_field))
+            returned_ws_path = body.get(descriptor.websocket_path_field)
+            if returned_ws_path not in (None, descriptor.websocket_path):
+                raise GatewaySessionAdapterError(
+                    "gateway_session_start_malformed",
+                    "Trickle application returned an unexpected WebSocket path",
+                )
+            ws_url = _websocket_url(app_url, descriptor.websocket_path)
+            publisher = self._sdk.TricklePublisher(
+                input_url,
+                descriptor.input_mime_type,
+            )
+            websocket = await _run_bounded(
+                http_session.ws_connect(
+                    ws_url,
+                    heartbeat=20,
+                    max_msg_size=descriptor.max_event_bytes,
+                ),
+                config=config,
+                operation="trickle_session_websocket_open",
+            )
+            return TrickleSessionConnection(
+                session=session,
+                publisher=publisher,
+                websocket=websocket,
+                http_session=http_session,
+                descriptor=descriptor,
+                config=config,
+                operation_timeout_seconds=float(operation_timeout_seconds),
+            )
+        except BaseException:
+            for resource in (publisher, websocket, http_session, session):
+                if resource is None:
+                    continue
+                try:
+                    await _cleanup(lambda item=resource: _call_close(item), config=config)
+                except BaseException:
+                    pass
+            raise
+
 def _selection_kwargs(config: GatewaySessionConfig, reserve: Any) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "signer_url": config.signer_url or None,
@@ -411,6 +739,82 @@ def _remaining(config: GatewaySessionConfig) -> float:
     return max(0.001, remaining)
 
 
+def _application_url(app_url: str, path: str) -> str:
+    parsed = urlsplit(str(app_url or "").strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise GatewaySessionAdapterError(
+            "invalid_sdk_session", "reserved session omitted a valid application URL"
+        )
+    joined_path = parsed.path.rstrip("/") + path
+    return urlunsplit((parsed.scheme, parsed.netloc, joined_path, parsed.query, ""))
+
+
+def _websocket_url(app_url: str, path: str) -> str:
+    parsed = urlsplit(_application_url(app_url, path))
+    scheme = "wss" if parsed.scheme == "https" else "ws"
+    return urlunsplit((scheme, parsed.netloc, parsed.path, parsed.query, ""))
+
+
+def _validated_http_url(value: Any) -> str:
+    url = _required_string(value, field_name="Trickle input URL")
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise GatewaySessionAdapterError(
+            "gateway_session_start_malformed",
+            "Trickle application returned an invalid input channel URL",
+        )
+    return url
+
+
+async def _bounded_json_response(response: Any, maximum: int) -> Mapping[str, Any]:
+    content_length = getattr(response, "content_length", None)
+    if type(content_length) is int and content_length > maximum:
+        raise GatewaySessionAdapterError(
+            "gateway_session_start_malformed",
+            "Trickle application startup response exceeded the byte limit",
+        )
+    read = getattr(response, "read", None)
+    if callable(read):
+        raw = await read()
+        if not isinstance(raw, bytes) or len(raw) > maximum:
+            raise GatewaySessionAdapterError(
+                "gateway_session_start_malformed",
+                "Trickle application startup response exceeded the byte limit",
+            )
+        try:
+            body = json.loads(raw)
+        except (UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
+            raise GatewaySessionAdapterError(
+                "gateway_session_start_malformed",
+                "Trickle application startup response was not JSON",
+            ) from exc
+    else:
+        json_method = getattr(response, "json", None)
+        if not callable(json_method):
+            raise GatewaySessionAdapterError(
+                "gateway_session_start_malformed",
+                "Trickle application startup response was unreadable",
+            )
+        body = await json_method()
+    if not isinstance(body, Mapping):
+        raise GatewaySessionAdapterError(
+            "gateway_session_start_malformed",
+            "Trickle application startup response must be an object",
+        )
+    return dict(body)
+
+
+async def _call_close(resource: Any) -> None:
+    close = getattr(resource, "aclose", None)
+    if not callable(close):
+        close = getattr(resource, "close", None)
+    if not callable(close):
+        return
+    result = close()
+    if inspect.isawaitable(result):
+        await result
+
+
 def _result_envelope(
     connection_type: str,
     result: Any,
@@ -474,4 +878,7 @@ __all__ = [
     "GatewaySessionConfig",
     "ReservedApplicationView",
     "ReservedWebSocketAdapter",
+    "TrickleSessionAdapter",
+    "TrickleSessionConnection",
+    "TrickleSessionDescriptor",
 ]

@@ -32,7 +32,9 @@ from .models import (
     DoctorResult,
     FrameTimestampMapper,
     ListenerPlan,
+    MediaResolutionMode,
     MediaSession,
+    MediaSelectionPolicy,
     MediaStatus,
     MediaStatusType,
     MediaTimeline,
@@ -45,6 +47,11 @@ from .models import (
     VideoFrameTiming,
     VideoPort,
 )
+from .platform import (
+    MediaCandidate,
+    PlatformResolutionOutcome,
+    PlatformUrlAdapter,
+)
 from .roboflow_binding import (
     BindingMode,
     BoundRoboflowVideo,
@@ -53,6 +60,13 @@ from .roboflow_binding import (
     RoboflowVideoBindingSelection,
     RoboflowVideoFrameProducer,
     installed_roboflow_supports_callable_video_reference,
+)
+from .source_errors import (
+    SOURCE_ERROR_CODES,
+    normalize_source_error_payload,
+    source_error_code,
+    source_error_code_from_preflight,
+    source_error_suggested_fix,
 )
 from .registry import (
     ChainedResolvedSource,
@@ -88,15 +102,20 @@ __all__ = [
     "HlsAdapter",
     "HttpAdapter",
     "ListenerPlan",
+    "MediaResolutionMode",
     "MediaSession",
     "MediaSourceAdapter",
     "MediaMtxAdapter",
+    "MediaCandidate",
+    "MediaSelectionPolicy",
     "MediaStatus",
     "MediaStatusType",
     "MediaTimeline",
     "MicrophoneAdapter",
     "MissingMediaTrackError",
     "ObsAdapter",
+    "PlatformResolutionOutcome",
+    "PlatformUrlAdapter",
     "PreflightResult",
     "ResolvedSource",
     "BoundRoboflowVideo",
@@ -109,6 +128,7 @@ __all__ = [
     "ScreenAdapter",
     "SourceAdapter",
     "SourceAdapterRegistry",
+    "SOURCE_ERROR_CODES",
     "SourceContext",
     "SourcePlan",
     "SourceResolutionError",
@@ -123,7 +143,11 @@ __all__ = [
     "installed_roboflow_supports_callable_video_reference",
     "load_template_adapter",
     "materialize_audio_windows",
+    "normalize_source_error_payload",
     "open_media_session",
     "resolve_source",
+    "source_error_code",
+    "source_error_code_from_preflight",
+    "source_error_suggested_fix",
     "validate_template_definition",
 ]

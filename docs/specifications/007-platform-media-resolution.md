@@ -1,6 +1,7 @@
 # Platform Media Resolution Specification
 
-Status: Proposed — requires Decision 032 before implementation
+Status: Adopted — authorized by Decision 032 — Platform Media Resolution
+(2026-08-25)
 Builds on: Specification 003 (stock InferencePipeline) and Specification 005
 (synchronized media ingress)
 Scope: optional resolution of public platform page URLs into existing direct
@@ -444,7 +445,7 @@ optional live-media CLI project it into the existing JSON envelope's
 | `source_drm_unsupported` | The media requires unsupported protected playback. |
 | `source_resolution_failed` | Metadata or a usable selected rendition could not be resolved. |
 | `source_no_compatible_rendition` | No rendition contains the tracks required by policy. |
-| `source_download_limit_exceeded` | Finite materialization exceeded or could not prove a hard bound. |
+| `source_download_limit_exceeded` | Finite materialization exceeded a duration, progress, or post-download size bound. |
 | `source_refresh_failed` | An established live source could not be re-resolved. |
 | `source_open_failed` | The normalized finite or live media could not be opened. |
 
@@ -534,9 +535,10 @@ Implementation uses small focused changes and introduces no phase gates:
    live JSONL delivery through the existing event callback.
 6. Update README and workflow-construction skill routing, then add the clean-
    agent contract test.
-7. Manually verify one public YouTube VOD, one YouTube live source, and one
-   Twitch live source. If `yt-dlp` cannot support a required live target,
-   propose a focused amendment before adding Streamlink.
+7. Manually verify one public YouTube VOD and one Twitch live source. Record
+   YouTube live pages that expose only separate audio/video live renditions as
+   a V1 limitation and amendment candidate before considering Streamlink,
+   owned A/V muxing, or a video-only live path.
 
 Each change preserves direct and native behavior. No real platform call enters
 the ordinary test suite.
@@ -569,8 +571,9 @@ This specification is complete when:
 1. Decision 032 authorizes the single-adapter, `yt-dlp`-only V1 boundary.
 2. A supported public finite page resolves to bounded local media and runs
    through an existing stock host.
-3. A supported public live page resolves to one combined synchronized media
-   session feeding stock Roboflow video and the existing audio path.
+3. A supported public live page, with Twitch live as the manual V1 target,
+   resolves to one combined synchronized media session feeding stock Roboflow
+   video and the existing audio path.
 4. Direct sources and the base installation remain unchanged and need no
    optional resolver dependency.
 5. The adapter is selected by explicit registry order without HTTP page
@@ -587,7 +590,8 @@ This specification is complete when:
 10. Static validation remains network-free, core `stream` remains stock, and
     native/direct parity tests pass with the optional extra installed or
     absent.
-11. A clean agent can route direct HLS, YouTube VOD, and Twitch live inputs
+11. A clean agent can route direct HLS, YouTube VOD, and supported
+    combined-rendition live inputs, with Twitch live as the manual V1 target,
     using only the skill and structured CLI output; live JSONL is observable
     before the source terminates.
 12. Real platform verification remains explicit and manual; automated tests

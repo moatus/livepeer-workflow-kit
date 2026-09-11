@@ -390,6 +390,7 @@ def test_resolve_source_file_json_starts_and_stops_adapter(
     assert rc == 0
     assert payload["command"] == "resolve-source"
     assert payload["ok"] is True
+    assert payload["error_code"] is None
     assert payload["plan"]["adapter_id"] == "file"
     assert payload["plan"]["video_uri"] == str(source.resolve())
     assert payload["lifecycle"] == {
@@ -413,6 +414,48 @@ def test_resolve_source_failure_is_actionable_json(
     assert payload["preflight"][0]["adapter_id"] == "file"
     assert payload["error"].startswith("SourceResolutionError:")
     assert payload["suggested_fix"]
+
+
+def test_resolve_source_preflight_projects_platform_error_code(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class FakeRegistry:
+        def preflight(self, uri: str) -> list[Dict[str, Any]]:
+            assert uri == "https://www.youtube.com/watch?v=public-video"
+            return [
+                {
+                    "ok": False,
+                    "adapter_id": "platform-url",
+                    "error": "platform resolver backend is unavailable",
+                    "actions": [
+                        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+                    ],
+                    "error_code": "source_resolver_unavailable",
+                    "suggested_fix": (
+                        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+                    ),
+                }
+            ]
+
+    monkeypatch.setattr(cli, "default_registry", lambda **_kwargs: FakeRegistry())
+
+    rc = cli.main(
+        [
+            "resolve-source",
+            "https://www.youtube.com/watch?v=public-video",
+            "--preflight-only",
+            "--json",
+        ]
+    )
+
+    payload = _last_json(capsys)
+    assert rc == 1
+    assert payload["ok"] is False
+    assert payload["error_code"] == "source_resolver_unavailable"
+    assert payload["suggested_fix"] == (
+        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+    )
 
 
 def test_resolve_source_json_does_not_leak_uri_credentials(
@@ -555,6 +598,185 @@ def test_resolve_source_full_error_does_not_leak_uri_credentials(
     )
     for forbidden in ("alice", "hunter2", "token=query-secret", "frag"):
         assert forbidden not in encoded
+
+
+def test_resolve_source_materialize_retains_finite_platform_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    artifact = tmp_path / "resolution" / "platform" / "finite.mp4"
+    stopped = {"count": 0}
+
+    class FakePlan:
+        def as_dict(self) -> Dict[str, Any]:
+            return {
+                "adapter_id": "platform-url",
+                "tier": 1,
+                "source_uri": "https://www.youtube.com/watch",
+                "video_uri": str(artifact),
+                "audio_tap": {"uri": str(artifact), "transport": "demux"},
+                "timebase": {},
+                "listener": None,
+                "metadata": {
+                    "platform_resolution": {
+                        "mode": "finite",
+                        "requested_mode": "finite",
+                        "selected": {"candidate_id": "candidate-1"},
+                    }
+                },
+            }
+
+    class FakeResolved:
+        plan = FakePlan()
+
+        def stop(self) -> None:
+            stopped["count"] += 1
+
+    class FakeRegistry:
+        def preflight(self, _uri: str) -> list[Dict[str, Any]]:
+            return [{"ok": True, "adapter_id": "platform-url"}]
+
+        def resolve_source(self, _uri: str, **kwargs: Any) -> FakeResolved:
+            policy = kwargs["source_policy"]
+            assert policy.mode == "finite"
+            assert policy.max_download_bytes == 12_345
+            assert policy.max_duration_seconds == 67
+            artifact.parent.mkdir(parents=True, exist_ok=True)
+            artifact.write_bytes(b"finite")
+            return FakeResolved()
+
+    monkeypatch.setattr(cli, "default_registry", lambda **_kwargs: FakeRegistry())
+
+    rc = cli.main(
+        [
+            "resolve-source",
+            "https://www.youtube.com/watch?v=public-video",
+            "--session-dir",
+            str(tmp_path / "resolution"),
+            "--materialize",
+            "--max-download-bytes",
+            "12345",
+            "--max-duration-seconds",
+            "67",
+            "--json",
+        ]
+    )
+
+    payload = _last_json(capsys)
+    assert rc == 0
+    assert payload["ok"] is True
+    assert payload["plan"]["adapter_id"] == "platform-url"
+    assert payload["plan"]["video_uri"] == str(artifact)
+    assert payload["lifecycle"] == {
+        "started": True,
+        "stopped": False,
+        "retained": True,
+    }
+    assert stopped["count"] == 0
+    assert artifact.exists()
+
+
+def test_resolve_source_materialize_limits_require_materialize(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = cli.main(
+        [
+            "resolve-source",
+            "https://www.youtube.com/watch?v=public-video",
+            "--max-download-bytes",
+            "12345",
+            "--json",
+        ]
+    )
+
+    payload = _last_json(capsys)
+    assert rc == 2
+    assert payload["command"] == "resolve-source"
+    assert payload["ok"] is False
+    assert "--max-download-bytes" in payload["error"]
+
+
+def test_resolve_source_materialize_refuses_live_platform_without_leaking_url(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    class FakeRegistry:
+        def preflight(self, _uri: str) -> list[Dict[str, Any]]:
+            return [{"ok": True, "adapter_id": "platform-url"}]
+
+        def resolve_source(self, _uri: str, **kwargs: Any) -> None:
+            assert kwargs["source_policy"].mode == "finite"
+            raise SourceResolutionError(
+                "platform source is live; open it as a media session",
+                code="source_open_failed",
+            )
+
+    monkeypatch.setattr(cli, "default_registry", lambda **_kwargs: FakeRegistry())
+
+    rc = cli.main(
+        [
+            "resolve-source",
+            "https://www.twitch.tv/channel?token=query-secret",
+            "--session-dir",
+            str(tmp_path / "resolution"),
+            "--materialize",
+            "--json",
+        ]
+    )
+
+    payload = _last_json(capsys)
+    encoded = json.dumps(payload, sort_keys=True)
+    assert rc == 1
+    assert payload["ok"] is False
+    assert payload["error_code"] == "source_open_failed"
+    assert "live-media application" in payload["suggested_fix"]
+    assert "query-secret" not in encoded
+    assert "Authorization" not in encoded
+
+
+def test_doctor_source_check_projects_stable_error_code(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    class FakeRegistry:
+        def preflight(self, _uri: str) -> list[Dict[str, Any]]:
+            return [
+                {
+                    "ok": False,
+                    "adapter_id": "platform-url",
+                    "error": "platform resolver backend is unavailable",
+                    "actions": [
+                        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+                    ],
+                    "error_code": "source_resolver_unavailable",
+                }
+            ]
+
+    monkeypatch.setattr(cli, "default_registry", lambda **_kwargs: FakeRegistry())
+
+    rc = cli.main(
+        [
+            "doctor",
+            "meeting-memory",
+            "--source",
+            "https://www.youtube.com/watch?v=public-video",
+            "--sessions-root",
+            str(tmp_path / "sessions"),
+            "--json",
+        ]
+    )
+
+    payload = _last_json(capsys)
+    source = next(row for row in payload["checks"] if row["step"] == "source")
+    assert rc == 1
+    assert source["ok"] is False
+    assert source["error_code"] == "source_resolver_unavailable"
+    assert source["suggested_fix"] == (
+        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+    )
 
 
 def test_doctor_pack_does_not_depend_on_runner_broker(

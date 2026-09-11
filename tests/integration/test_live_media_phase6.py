@@ -4,8 +4,11 @@ import asyncio
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import sys
 import time
 from typing import Any, Mapping
+
+import pytest
 
 from livepeer_roboflow.capabilities.bundles import (
     CapabilityBundle,
@@ -13,6 +16,7 @@ from livepeer_roboflow.capabilities.bundles import (
     InterfaceProfileDeclaration,
 )
 from livepeer_roboflow.runtime import CancellationState, LivepeerRuntime, RunLimits
+from livepeer_roboflow.ingest import AudioFrame
 from livepeer_roboflow_live_media import (
     MeetingFlowConfig,
     StreamingAudioProfile,
@@ -28,6 +32,10 @@ from livepeer_roboflow_live_media import (
 )
 import livepeer_roboflow_live_media.cli as live_media_cli
 import livepeer_roboflow_live_media.streaming_audio as streaming_audio_module
+
+_PLUGIN_SRC = Path(__file__).resolve().parents[2] / "extensions/moatus-workflows-plugin/src"
+if str(_PLUGIN_SRC) not in sys.path:
+    sys.path.insert(0, str(_PLUGIN_SRC))
 
 
 LIVEPEER_AUDIO = "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1"
@@ -432,6 +440,195 @@ def test_phase6_cli_real_stock_host_serializes_file_and_stdout_jsonl(
     assert stdout_lines[0]["ok"] is True
     assert "Traceback" not in stdout_capture.err
     assert any(row.get("event_type") == "visual.prediction" for row in stdout_lines[1:])
+
+
+def test_phase6_cli_stream_fake_capability_client_uses_persistent_stream_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Any,
+) -> None:
+    video = tmp_path / "video.workflow.json"
+    output = tmp_path / "stream-events.jsonl"
+    video.write_text(json.dumps(_native_video_workflow()), encoding="utf-8")
+    monkeypatch.setenv("WORKFLOWS_PLUGINS", "moatus_workflows_plugin")
+
+    rc = live_media_cli.main(
+        [
+            "synthetic-av://aligned",
+            str(video),
+            "--audio-mode",
+            "stream",
+            "--fake-capability-client",
+            "--offline-fixture-host",
+            "--jsonl-output",
+            str(output),
+        ]
+    )
+
+    report = json.loads(capsys.readouterr().out)
+    rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+    event_types = {row["event_type"] for row in rows}
+
+    assert rc == 0
+    assert report["ok"] is True
+    assert report["audio_style"] == "persistent_capability_stream"
+    assert event_types >= {
+        "media.started",
+        "visual.prediction",
+        "transcript.segment",
+        "speaker.update",
+    }
+    assert any(
+        row["event_type"] == "transcript.segment"
+        and row["payload"].get("text") == "click"
+        for row in rows
+    )
+
+
+def test_phase6_stream_mode_rejects_runtime_without_open_stream_before_source_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WORKFLOWS_PLUGINS", "moatus_workflows_plugin")
+
+    class RegistryMustNotOpen:
+        def open_media_session(self, *_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("source acquisition must not happen")
+
+    with pytest.raises(
+        streaming_audio_module.LiveMediaApplicationError,
+        match="persistent streaming capability entrypoint",
+    ):
+        asyncio.run(
+            streaming_audio_module.run_streaming_source_application(
+                run_id="missing-stream-entrypoint",
+                source="https://www.twitch.tv/channel",
+                video_workflow=_native_video_workflow(),
+                runtime=object(),
+                streaming_profile=StreamingAudioProfile(),
+                session_dir=tmp_path,
+                registry=RegistryMustNotOpen(),
+            )
+        )
+
+
+def test_phase6_cli_stream_runtime_preflight_prints_not_ok_without_source_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: Any,
+) -> None:
+    video = tmp_path / "video.workflow.json"
+    video.write_text(json.dumps(_native_video_workflow()), encoding="utf-8")
+    monkeypatch.setenv("WORKFLOWS_PLUGINS", "moatus_workflows_plugin")
+    runtime_options: dict[str, Any] = {}
+
+    def create_runtime(**kwargs: Any) -> object:
+        runtime_options.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(live_media_cli, "create_livepeer_runtime", create_runtime)
+
+    def fail_registry(_source: str) -> Any:
+        raise AssertionError("source registry must not be opened")
+
+    monkeypatch.setattr(live_media_cli, "_registry_for_source", fail_registry)
+
+    rc = live_media_cli.main(
+        [
+            "https://www.twitch.tv/channel",
+            str(video),
+            "--audio-mode",
+            "stream",
+            "--allow-unpriced-gateway-spend",
+        ]
+    )
+
+    report = json.loads(capsys.readouterr().out)
+    assert rc == 2
+    assert report["ok"] is False
+    assert report["reason"] == (
+        "runtime does not expose a persistent streaming capability entrypoint"
+    )
+    assert report["source_adapter"] == "runtime_preflight"
+    assert runtime_options["allow_unpriced_gateway_spend"] is True
+
+
+def test_phase6_cli_binds_direct_endpoint_client_before_source_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    video = tmp_path / "video.workflow.json"
+    video.write_text(json.dumps(_native_video_workflow()), encoding="utf-8")
+    monkeypatch.setenv("WORKFLOWS_PLUGINS", "moatus_workflows_plugin")
+    runtime_options: dict[str, Any] = {}
+
+    def create_runtime(**kwargs: Any) -> object:
+        runtime_options.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(live_media_cli, "create_livepeer_runtime", create_runtime)
+
+    def fail_registry(_source: str) -> Any:
+        raise AssertionError("source registry must not be opened")
+
+    monkeypatch.setattr(live_media_cli, "_registry_for_source", fail_registry)
+
+    rc = live_media_cli.main(
+        [
+            "https://www.twitch.tv/channel",
+            str(video),
+            "--audio-mode",
+            "stream",
+            "--provider",
+            "endpoint",
+            "--audio-application",
+            "nemo-diarized-asr",
+            "--audio-endpoint-url",
+            "http://192.168.4.147:8080",
+        ]
+    )
+
+    report = json.loads(capsys.readouterr().out)
+    assert rc == 2
+    assert report["reason"] == (
+        "runtime does not expose a persistent streaming capability entrypoint"
+    )
+    assert runtime_options["provider"] == "endpoint"
+    clients = runtime_options["application_clients"]
+    assert len(clients) == 1
+    client = next(iter(clients.values()))
+    assert client.application == "nemo-diarized-asr"
+    assert client.status()["state"] == "direct_endpoint_configured"
+
+
+def test_phase6_missing_stream_entrypoint_is_not_paid_work_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WORKFLOWS_PLUGINS", "moatus_workflows_plugin")
+    app = streaming_audio_module.LiveMediaStreamingApplication(
+        run_id="missing-entrypoint",
+        runtime=object(),
+    )
+    first_frame = AudioFrame(
+        source_id="source",
+        sequence=0,
+        start_ns=0,
+        end_ns=80_000_000,
+        discontinuity_id=0,
+        pcm=b"\0" * 320,
+        sample_rate=16_000,
+        channels=1,
+        sample_format="pcm_s16le",
+    )
+
+    with pytest.raises(
+        streaming_audio_module.LiveMediaApplicationError,
+        match="persistent streaming capability entrypoint",
+    ):
+        asyncio.run(app._open_stream(StreamingAudioProfile(), first_frame))
+
+    assert app._paid_work_started is False
 
 
 def test_phase6_jsonl_serializer_projects_nested_datetime_iso8601() -> None:

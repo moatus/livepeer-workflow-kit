@@ -14,6 +14,11 @@ import pytest
 
 from livepeer_roboflow import cli
 from livepeer_roboflow.capabilities.gateway_call import GenericGatewayCallDriver
+from livepeer_roboflow.capabilities.image_analysis import (
+    IMAGE_ANALYSIS_REQUEST_PATH,
+    IMAGE_ANALYSIS_TASK,
+    ImageAnalysisDriver,
+)
 from livepeer_roboflow.capabilities.bundles import (
     GATEWAY_JSON_APPLICATION_CLIENT,
     CapabilityBundle,
@@ -135,7 +140,7 @@ def _success_response(app: str) -> Mapping[str, Any]:
     raise AssertionError(app)
 
 
-@pytest.mark.parametrize("name", ["background", "upscale", "text_to_image"])
+@pytest.mark.parametrize("name", ["background", "upscale"])
 def test_image_promotion_drivers_succeed_through_fake_gateway_sdk(
     name: str,
     tmp_path: Path,
@@ -215,16 +220,84 @@ def test_image_background_removal_accepts_byte_image_response_and_hashes_raw_byt
     assert result["provider_metadata"]["content_encoding"] == "base64"
 
 
+@pytest.mark.parametrize("app", ["florence-2", "moatus/florence-2-large"])
+def test_screen_understanding_succeeds_through_fake_gateway_sdk(
+    app: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = FakeGatewaySDK(
+        {
+            app: {
+                "response": "screen text",
+                "model": "florence-2-large",
+                "results": [{"prompt": "<OCR>", "response": "screen text"}],
+                "usage": {"images": 1, "work_units": 1},
+            }
+        }
+    )
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        result = runtime_module.run_async_sync(
+            runtime.execute_capability(
+                IMAGE_ANALYSIS_TASK,
+                {
+                    "image_path": str(_image_file(tmp_path)),
+                    "tasks": ["<OCR>"],
+                    "offering": app,
+                    "max_total_units": 1,
+                },
+            )
+        )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert result["status"] == "completed"
+    assert result["data"]["response"] == "screen text"
+    assert result["provider_metadata"]["driver_id"] == ImageAnalysisDriver.driver_id
+    assert result["provider_metadata"]["application"] == app
+    assert sdk.selector_calls[0]["app"] == app
+    request = sdk.call_runner_calls[0]
+    assert request["runner_url"] == f"https://runner.invalid{IMAGE_ANALYSIS_REQUEST_PATH}"
+    assert request["payload"]["prompt"] == "<OCR>"
+    assert request["payload"]["image"].startswith("data:image/png;base64,")
+    assert str(tmp_path) not in json.dumps(request["payload"])
+
+
+def test_screen_understanding_rejects_unknown_gateway_offering_before_sdk_calls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk = FakeGatewaySDK({"florence-2": {"response": "unused"}})
+    runtime = _runtime_with_sdk(monkeypatch, sdk)
+
+    try:
+        with pytest.raises(FiniteWorkflowError) as exc_info:
+            runtime_module.run_async_sync(
+                runtime.execute_capability(
+                    IMAGE_ANALYSIS_TASK,
+                    {
+                        "image_path": str(_image_file(tmp_path)),
+                        "tasks": ["<CAPTION>"],
+                        "offering": "unknown/vision-app",
+                        "max_total_units": 1,
+                    },
+                )
+            )
+    finally:
+        runtime_module.close_runtime_sync(runtime)
+
+    assert exc_info.value.code == "capability_profile_missing"
+    assert sdk.selector_calls == []
+    assert sdk.call_runner_calls == []
+
+
 @pytest.mark.parametrize(
     ("name", "bad_response", "expected_code"),
     [
         ("background", {}, "image_background_removal_response_malformed"),
         ("upscale", {"image_url": "file:///tmp/out.png"}, "image_upscale_response_malformed"),
-        (
-            "text_to_image",
-            {"images": [{"url": "/tmp/flux.png"}]},
-            "image_text_to_image_response_malformed",
-        ),
     ],
 )
 def test_image_promotion_drivers_fail_closed_on_malformed_response(
@@ -253,7 +326,6 @@ def test_image_promotion_drivers_fail_closed_on_malformed_response(
     [
         IMAGE_BACKGROUND_REMOVAL_APPLICATION,
         IMAGE_UPSCALE_APPLICATION,
-        IMAGE_TEXT_TO_IMAGE_APPLICATION,
     ],
 )
 def test_generic_gateway_call_remains_usable_for_promoted_image_apps(
@@ -322,9 +394,12 @@ def test_image_typed_blocks_have_catalog_manifests_and_profile_cross_links(
     assert block["discriminator"] == block_type
     assert block["livepeer"]["capability_id"] == capability
     assert block["livepeer"]["driver_id"] == driver_id
-    assert block["livepeer"]["providers"] == ["gateway_sdk"]
+    expected_provider = (
+        "endpoint" if capability == IMAGE_TEXT_TO_IMAGE_CAPABILITY else "gateway_sdk"
+    )
+    assert block["livepeer"]["providers"] == [expected_provider]
     assert block["livepeer"]["interface_profiles"][0]["manifest"]
-    assert block["livepeer"]["executability"]["gateway_sdk"] == {
+    assert block["livepeer"]["executability"][expected_provider] == {
         "executable": True,
         "reason": "provider_binding_available",
     }
@@ -480,11 +555,11 @@ def test_image_catalog_access_is_false_until_profiles_verify(
         "executable"
     ] is False
     assert by_app[IMAGE_TEXT_TO_IMAGE_APPLICATION]["catalog_access"]["reason"] == (
-        "route_contract_unresolved"
+        "unverified_profile"
     )
 
 
-def test_screen_understanding_gateway_blocker_remains_visible(
+def test_screen_understanding_gateway_profiles_are_visible_and_executable(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     rc = cli.main(["describe-block", IMAGE_SCREEN_BLOCK, "--json"])
@@ -494,20 +569,27 @@ def test_screen_understanding_gateway_blocker_remains_visible(
     ]
 
     assert rc == 0
-    assert gateway_status["executable"] is False
-    assert gateway_status["reason"] == "gateway_image_payload_unsupported"
-    deferred = (ROOT / "docs/deferred-findings.md").read_text(encoding="utf-8")
-    assert "Advertised capability Phase 5 image lane" in deferred
-    assert "livepeer_image_screen_understanding@v1" in deferred
+    assert gateway_status == {
+        "executable": True,
+        "reason": "provider_binding_available",
+    }
+    block = output["result"]["block"]
+    assert [
+        profile["app"] for profile in block["livepeer"]["interface_profiles"]
+    ] == ["florence-2", "moatus/florence-2-large"]
+    assert {
+        item["app"]: item["request_path"]
+        for item in block["interface_profile_catalog"]["items"]
+    } == {
+        "florence-2": IMAGE_ANALYSIS_REQUEST_PATH,
+        "moatus/florence-2-large": IMAGE_ANALYSIS_REQUEST_PATH,
+    }
 
 
 def test_image_profiles_keep_live_smoke_unverified_until_success() -> None:
     expected = {
         "rembg-bg-remove.interface-profile.json": "failed_provider_transport",
         "real-esrgan-upscale.interface-profile.json": "discovery_unroutable",
-        "image-generation-black-forest-labs-flux.1-dev.interface-profile.json": (
-            "route_contract_unresolved"
-        ),
     }
     for filename, outcome in expected.items():
         record = json.loads((ROOT / "capability-manifests" / filename).read_text())

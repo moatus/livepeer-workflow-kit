@@ -1014,9 +1014,9 @@ Scope:
   every tick but still accumulates `authorized_wei` when an attempt exposes
   it, so results keep honest cost observability. Remove the old
   missing-ceiling rejection and update M5-era required-budget tests.
-- Decouple executability from spend controls: on stock SDK 1.0, Gateway text
-  and audio report `executable: true`; image remains
-  `gateway_image_payload_unsupported`. Spend-controls detection gates only the
+- Decouple executability from spend controls: on stock SDK 1.0, Gateway text,
+  audio, and profile-backed image analysis report `executable: true`.
+  Spend-controls detection gates only the
   ceiling option. Stock-shaped Gateway clients call the SDK without
   `max_price` or `payment_authorizer` when no ceiling is set; SDKs exposing
   spend hooks may receive `payment_authorizer` without `max_price` in

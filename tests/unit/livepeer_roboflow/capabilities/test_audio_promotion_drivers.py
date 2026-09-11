@@ -487,7 +487,12 @@ def test_audio_typed_blocks_have_catalog_manifests_and_profile_cross_links(
     assert block["discriminator"] == block_type
     assert block["livepeer"]["capability_id"] == capability
     assert block["livepeer"]["driver_id"] == driver_id
-    assert block["livepeer"]["providers"] == ["gateway_sdk"]
+    expected_providers = (
+        ["endpoint", "gateway_sdk"]
+        if capability == AUDIO_TTS_CAPABILITY
+        else ["gateway_sdk"]
+    )
+    assert block["livepeer"]["providers"] == expected_providers
     assert block["livepeer"]["executability"]["gateway_sdk"] == {
         "executable": True,
         "reason": "provider_binding_available",
@@ -495,9 +500,10 @@ def test_audio_typed_blocks_have_catalog_manifests_and_profile_cross_links(
     assert "provider_metadata" in block["output_schema"]["properties"]
     profile_catalog = block["interface_profile_catalog"]
     assert profile_catalog["verified_count"] == 0
-    assert profile_catalog["unverified_count"] == 1
-    assert len(profile_catalog["items"]) == 1
-    item = profile_catalog["items"][0]
+    expected_profile_count = 2 if capability == AUDIO_TTS_CAPABILITY else 1
+    assert profile_catalog["unverified_count"] == expected_profile_count
+    assert len(profile_catalog["items"]) == expected_profile_count
+    item = next(candidate for candidate in profile_catalog["items"] if candidate["app"] == app)
     assert item["record_type"] == "profile"
     assert item["app"] == app
     assert item["mode"] == "single-shot"

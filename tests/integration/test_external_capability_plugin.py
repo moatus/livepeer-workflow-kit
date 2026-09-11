@@ -173,9 +173,14 @@ def test_installed_external_plugin_is_imported_discovered_and_statically_validat
         "audio.diarized_transcription.stream",
     ]
     assert observed["stream_offerings"] == [
-        "moatus/audio-diarized-transcription-stream"
+        "moatus/audio-diarized-transcription-stream",
+        "nemo-diarized-asr",
     ]
-    assert observed["verification"] == ["unverified", "unverified"]
+    assert observed["verification"] == [
+        "unverified",
+        "unverified",
+        "unverified",
+    ]
     assert observed["validated"] is True
     assert observed["needs_runtime"] is True
 
@@ -364,7 +369,8 @@ def test_external_block_receives_runtime_selects_profile_adapter_and_executes_fa
     assert 0 < observed["reserve_calls"][0]["timeout"] <= 30
     assert observed["session_close_count"] == 1
     assert observed["connector_calls"][0]["uri"] == (
-        "wss://runner.invalid/app/v1/audio/transcriptions/stream?session_id=fixture"
+        "wss://runner.invalid/app/v1/audio/transcriptions/stream"
+        "?session_id=fixture&sample_rate=16000"
     )
     assert observed["sent_binary_frames"] == 1
     assert observed["sent_finish"] == {"type": "finish"}
@@ -377,6 +383,268 @@ def test_external_block_receives_runtime_selects_profile_adapter_and_executes_fa
     }
     assert observed["batch_reserved"] is False
     assert observed["runner_call_count"] == 0
+
+
+def test_nemo_profile_selection_reserves_nemo_and_runs_retained_stream(
+    installed_plugin: Path,
+) -> None:
+    observed = _run_installed(
+        installed_plugin,
+        f"""
+        import asyncio
+        import json
+        import time
+        from types import SimpleNamespace
+        import websockets.asyncio.client as websocket_client
+
+        import livepeer_roboflow.runtime as runtime_module
+        from livepeer_roboflow.runtime import (
+            create_livepeer_runtime,
+            create_streaming_capability_driver,
+            resolve_streaming_capability_profile,
+        )
+
+        CAPABILITY = "audio.diarized_transcription.stream"
+        PROFILE = "livepeer.audio-diarized-transcription.websocket@v1"
+        APPLICATION = "nemo-diarized-asr"
+
+        class FakeSocket:
+            def __init__(self):
+                self.sent = []
+                self.close_count = 0
+                self.events = asyncio.Queue()
+                self.events.put_nowait({{
+                    "event_type": "session.snapshot",
+                    "session_id": "nemo-fixture",
+                    "duration_seconds": 0,
+                }})
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, traceback):
+                self.close_count += 1
+                return False
+
+            async def send(self, value):
+                self.sent.append(value)
+                if isinstance(value, bytes):
+                    await self.events.put({{
+                        "event_type": "speaker.update",
+                        "session_id": "nemo-fixture",
+                        "speaker": "speaker_0",
+                        "speaker_confidence": 0.98,
+                    }})
+                    await self.events.put({{
+                        "event_type": "transcript.segment",
+                        "session_id": "nemo-fixture",
+                        "speaker": "speaker_0",
+                        "text": "profile selected",
+                        "start": 0.0,
+                        "end": 0.000125,
+                        "is_final": True,
+                    }})
+                else:
+                    assert json.loads(value) == {{"type": "finish"}}
+                    await self.events.put({{
+                        "event_type": "transcript.session.finished",
+                        "session_id": "nemo-fixture",
+                        "duration_seconds": 0.000125,
+                    }})
+
+            async def recv(self):
+                return json.dumps(await self.events.get())
+
+        class FakeConnector:
+            def __init__(self):
+                self.socket = FakeSocket()
+                self.calls = []
+
+            def __call__(self, uri, **kwargs):
+                self.calls.append({{"uri": uri, **kwargs}})
+                return self.socket
+
+        class FakeSession:
+            app_url = "https://runner.invalid/app"
+
+            def __init__(self):
+                self.close_count = 0
+
+            async def aclose(self):
+                self.close_count += 1
+
+        class FakeSDK:
+            def __init__(self):
+                self.session = FakeSession()
+                self.reserve_calls = []
+
+            async def reserve_session(
+                self,
+                *,
+                app,
+                timeout,
+                max_price=None,
+                payment_authorizer=None,
+                **kwargs,
+            ):
+                self.reserve_calls.append({{
+                    "app": app,
+                    "timeout": timeout,
+                    "max_price": max_price,
+                    "has_authorizer": callable(payment_authorizer),
+                }})
+                return self.session
+
+            async def runner_selector(self, **kwargs):
+                raise AssertionError("retained WebSocket selection must reserve the profile app")
+
+            async def call_runner(self, **kwargs):
+                raise AssertionError("retained WebSocket selection must not call a runner")
+
+        async def scenario():
+            sdk = FakeSDK()
+            connector = FakeConnector()
+            websocket_client.connect = connector
+            runtime_module.detect_gateway_sdk_spend_controls = lambda sdk_override=None: (
+                runtime_module.GatewaySDKSpendControls(
+                    sdk=sdk,
+                    available=True,
+                    missing_capabilities=(),
+                )
+            )
+            gateway_env = {{
+                "LIVEPEER_GATEWAY_SIGNER_URL": "https://signer.invalid",
+                "LIVEPEER_GATEWAY_SIGNER_HEADERS_JSON": '{{"Authorization":"Bearer offline-fixture"}}',
+                "WORKFLOWS_PLUGINS": "{PLUGIN_MODULE}",
+            }}
+            status = resolve_streaming_capability_profile(
+                capability=CAPABILITY,
+                profile_id=PROFILE,
+                application=APPLICATION,
+                provider="gateway_sdk",
+                environ=gateway_env,
+                sdk=sdk,
+            )
+            driver = create_streaming_capability_driver(
+                capability=CAPABILITY,
+                profile_id=PROFILE,
+                application=APPLICATION,
+                environ=gateway_env,
+            )
+            validation_errors = []
+            base_stream_inputs = {{
+                "sample_rate": 16000,
+                "channels": 1,
+                "sample_format": "pcm_s16le",
+                "frame_bytes": 4,
+                "operation_timeout_seconds": 1,
+            }}
+            for invalid in (
+                {{"language": "fr"}},
+                {{"preset": "general"}},
+                {{"max_speakers": 5}},
+            ):
+                try:
+                    await driver.prepare_stream(
+                        {{**base_stream_inputs, **invalid}},
+                        deadline=time.monotonic() + 5,
+                    )
+                except Exception as error:
+                    validation_errors.append(getattr(error, "code", ""))
+            runtime = create_livepeer_runtime(
+                provider="gateway_sdk",
+                max_price_wei=None,
+                timeout_seconds="30",
+                allow_unpriced_gateway_spend=True,
+                environ=gateway_env,
+            )
+            stream = await runtime.open_stream(
+                driver,
+                {{
+                    "sample_rate": 16000,
+                    "channels": 1,
+                    "sample_format": "pcm_s16le",
+                    "frame_bytes": 4,
+                    "stream_key": "nemo-fixture",
+                    "language": "en",
+                    "preset": "meeting",
+                    "max_speakers": 3,
+                    "operation_timeout_seconds": 1,
+                }},
+            )
+            events = stream.events()
+            collected = [await events.__anext__()]
+            await stream.send(SimpleNamespace(pcm=b"\\x00\\x00\\x01\\x00"))
+            await stream.finish()
+            collected.extend([event async for event in events])
+            await runtime.aclose()
+            return {{
+                "status": {{
+                    "executable": status.executable,
+                    "profile_available": status.profile_available,
+                    "connector_available": status.connector_available,
+                    "application": status.application,
+                    "profile_id": status.profile_id,
+                }},
+                "driver_app": driver.app,
+                "validation_errors": validation_errors,
+                "reserve_calls": sdk.reserve_calls,
+                "session_close_count": sdk.session.close_count,
+                "connector_calls": connector.calls,
+                "socket_close_count": connector.socket.close_count,
+                "sent_binary_frames": sum(
+                    isinstance(value, bytes) for value in connector.socket.sent
+                ),
+                "sent_finish": json.loads(connector.socket.sent[-1]),
+                "events": collected,
+                "runtime_close_count": runtime.close_count,
+            }}
+
+        print(json.dumps(asyncio.run(scenario()), sort_keys=True))
+        """,
+    )
+
+    assert observed["status"] == {
+        "application": "nemo-diarized-asr",
+        "connector_available": True,
+        "executable": True,
+        "profile_available": True,
+        "profile_id": "livepeer.audio-diarized-transcription.websocket@v1",
+    }
+    assert observed["driver_app"] == "nemo-diarized-asr"
+    assert observed["validation_errors"] == [
+        "audio_stream_language_invalid",
+        "audio_stream_preset_invalid",
+        "audio_stream_max_speakers_invalid",
+    ]
+    assert len(observed["reserve_calls"]) == 1
+    assert observed["reserve_calls"][0]["app"] == "nemo-diarized-asr"
+    assert observed["reserve_calls"][0]["has_authorizer"] is True
+    assert observed["reserve_calls"][0]["max_price"] is None
+    assert 0 < observed["reserve_calls"][0]["timeout"] <= 30
+    assert observed["connector_calls"] == [
+        {
+            "max_size": 1048576,
+            "uri": (
+                "wss://runner.invalid/app/v1/audio/transcriptions/stream"
+                "?session_id=nemo-fixture&language=en&preset=meeting"
+                "&max_speakers=3&sample_rate=16000"
+            ),
+        }
+    ]
+    assert observed["sent_binary_frames"] == 1
+    assert observed["sent_finish"] == {"type": "finish"}
+    assert [event["event_type"] for event in observed["events"]] == [
+        "session.snapshot",
+        "speaker.update",
+        "transcript.segment",
+        "transcript.session.finished",
+    ]
+    assert observed["events"][1]["speaker_confidence"] == 0.98
+    assert observed["events"][2]["is_final"] is True
+    assert observed["session_close_count"] == 1
+    assert observed["socket_close_count"] == 1
+    assert observed["runtime_close_count"] == 1
 
 
 def test_multipart_driver_fails_before_empty_sdk_request(

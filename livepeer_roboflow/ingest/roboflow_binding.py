@@ -405,9 +405,13 @@ class RoboflowVideoFrameProducer:
         if callable(aclose) and not self._loop.is_closed():
             try:
                 self._loop.run_until_complete(aclose())
-            except Exception:
+            except BaseException:
                 pass
         if not self._loop.is_closed():
+            try:
+                self._loop.run_until_complete(self._loop.shutdown_asyncgens())
+            except BaseException:
+                pass
             self._loop.close()
 
     def discover_source_properties(self) -> Any:

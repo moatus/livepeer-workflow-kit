@@ -7,6 +7,7 @@
   "offeringId": "florence-2",
   "request": {
     "contentType": "application/json",
+    "path": "/v1/vision/analyze",
     "schema": {
       "type": "object",
       "additionalProperties": true,
@@ -89,6 +90,7 @@
   "workedExample": {
     "request": {
       "contentType": "application/json",
+      "path": "/v1/vision/analyze",
       "payload": {
         "image": "https://media.roboflow.com/dog.jpeg",
         "prompt": "<CAPTION>",
@@ -111,9 +113,10 @@
   },
   "networkBinding": {
     "apiProfileId": "livepeer.florence-2.vision-analyze-json@v1",
-    "capabilityId": "florence-2",
+    "capabilityId": "image.analysis",
     "offeringId": "florence-2",
     "interactionMode": "single-shot",
+    "connectionType": "buffered_http",
     "workUnit": {
       "name": "seconds",
       "description": "Execution time reported by the Gateway route.",

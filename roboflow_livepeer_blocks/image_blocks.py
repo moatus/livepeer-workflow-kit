@@ -68,7 +68,6 @@ except ModuleNotFoundError:
 
 from livepeer_roboflow.capabilities import (
     ENDPOINT_PROVIDER,
-    GATEWAY_SDK_PROVIDER,
     CapabilityProviderError,
     VisionCapabilityAdapter,
 )
@@ -81,7 +80,6 @@ from .config import (
     DEFAULT_VISION_OFFERING,
 )
 from .florence_client import (
-    DEFAULT_FLORENCE2_TASKS,
     MAX_PAID_IMAGE_BYTES,
     MAX_PAID_IMAGE_SIDE_PIXELS,
 )
@@ -90,9 +88,10 @@ from .providers import ProviderConfigurationError
 
 DETAILED_CAPTION_TASKS = ("<DETAILED_CAPTION>",)
 RUNTIME_IMAGE_ANALYSIS_TASKS = ("<CAPTION>",)
+SCREEN_ANALYSIS_TASKS = ("<OCR>",)
 ANALYSIS_MODES = {
     "image_understanding": RUNTIME_IMAGE_ANALYSIS_TASKS,
-    "screen": DEFAULT_FLORENCE2_TASKS,
+    "screen": SCREEN_ANALYSIS_TASKS,
     "detailed_caption": DETAILED_CAPTION_TASKS,
 }
 
@@ -301,15 +300,16 @@ class LivepeerImageScreenUnderstandingManifest(WorkflowBlockManifest):
     provider: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default=ENDPOINT_PROVIDER,
         description=(
-                "Capability provider path: endpoint or gateway_sdk."
-            ),
-        examples=[ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER],
+            "Legacy compatibility field. Provider selection is a run option; "
+            "leave this at its default."
+        ),
+        examples=[ENDPOINT_PROVIDER],
     )
     analysis_mode: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default="image_understanding",
         description=(
-            "Image-first understanding runs one model-agnostic operation. "
-            "Legacy screen/detailed_caption modes remain explicit compatibility options."
+            "Select one bounded Florence operation: caption, screen OCR, or "
+            "detailed caption."
         ),
         examples=["image_understanding", "screen", "detailed_caption"],
     )

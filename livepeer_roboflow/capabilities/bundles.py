@@ -23,12 +23,20 @@ from .audio_promotions import (
     AUDIO_STEM_SEPARATION_PROFILE,
     AUDIO_TTS_APPLICATION,
     AUDIO_TTS_CAPABILITY,
+    AUDIO_TTS_KOKORO_APPLICATION,
+    AUDIO_TTS_KOKORO_PROFILE,
     AUDIO_TTS_PROFILE,
     SingleShotASRDriver,
     StemSeparationDriver,
     TextToSpeechDriver,
 )
-from .audio_transcription import AudioTranscriptionDriver
+from .audio_transcription import (
+    GATEWAY_AUDIO_APPLICATION,
+    GATEWAY_AUDIO_PROFILE,
+    VLLM_REALTIME_APPLICATION,
+    VLLM_REALTIME_PROFILE,
+    AudioTranscriptionDriver,
+)
 from .gateway_call import GATEWAY_CALL_CAPABILITY, GenericGatewayCallDriver
 from .image_analysis import IMAGE_ANALYSIS_TASK, ImageAnalysisDriver
 from .image_promotions import (
@@ -50,6 +58,7 @@ from .registry import GATEWAY_CONNECTION_TYPES
 
 GATEWAY_JSON_APPLICATION_CLIENT = "gateway_json"
 GATEWAY_ADAPTER_APPLICATION_CLIENT = "gateway_connection_adapter"
+ENDPOINT_PAID_JSON_APPLICATION_CLIENT = "endpoint_paid_json"
 TEXT_APPLICATION_CLIENT = "text_completion"
 AUDIO_TRANSCRIPTION_APPLICATION_CLIENT = "audio_transcription"
 IMAGE_ANALYSIS_APPLICATION_CLIENT = "image_analysis"
@@ -64,17 +73,29 @@ class InterfaceProfileDeclaration:
     api_profile_id: str
     offering_id: str = ""
     connection_type: str = ""
+    providers: tuple[str, ...] = ()
+    workflow_offering_aliases: tuple[str, ...] = ()
 
-    def to_catalog_metadata(self) -> dict[str, str]:
+    def to_catalog_metadata(self) -> dict[str, Any]:
         # Keep the installed block metadata shape stable. The normalized
         # connection lives in the interface-profile catalog and runtime
         # binding, not in Roboflow's block schema.
-        return {
+        metadata: dict[str, Any] = {
             "manifest": self.manifest,
             "app": self.app,
             "api_profile_id": self.api_profile_id,
             "offering_id": self.offering_id or self.app,
         }
+        if self.providers:
+            metadata["providers"] = list(self.providers)
+        if self.workflow_offering_aliases:
+            metadata["workflow_offering_aliases"] = list(
+                self.workflow_offering_aliases
+            )
+        return metadata
+
+    def supports_provider(self, provider: str) -> bool:
+        return not self.providers or provider in self.providers
 
 
 @dataclass(frozen=True)
@@ -117,8 +138,51 @@ class CapabilityBundle:
             f"{default_app!r} is not declared"
         )
 
-    def catalog_profiles(self) -> list[dict[str, str]]:
+    def catalog_profiles(self) -> list[dict[str, Any]]:
         return [profile.to_catalog_metadata() for profile in self.profiles]
+
+    def profile_for_provider(
+        self,
+        provider: str,
+        *,
+        application_or_offering: str = "",
+    ) -> InterfaceProfileDeclaration | None:
+        selected_provider = str(provider or "").strip()
+        requested = str(application_or_offering or "").strip()
+        if requested:
+            matching = next(
+                (
+                    profile
+                    for profile in self.profiles
+                    if requested
+                    in {
+                        profile.app,
+                        profile.offering_id,
+                        *profile.workflow_offering_aliases,
+                    }
+                ),
+                None,
+            )
+            if matching is None:
+                return None
+            if not matching.supports_provider(selected_provider):
+                raise ValueError(
+                    f"capability {self.capability_id!r} profile {matching.app!r} "
+                    f"does not support provider {selected_provider!r}"
+                )
+            return matching
+        candidates = tuple(
+            profile
+            for profile in self.profiles
+            if profile.supports_provider(selected_provider)
+        )
+        if not candidates:
+            return None
+        default_app = str(self.default_profile_app or "").strip()
+        return next(
+            (profile for profile in candidates if profile.app == default_app),
+            candidates[0],
+        )
 
     def create_driver(
         self,
@@ -136,6 +200,8 @@ def _profile(
     api_profile_id: str,
     offering_id: str = "",
     connection_type: str = "buffered_http",
+    providers: tuple[str, ...] = (),
+    workflow_offering_aliases: tuple[str, ...] = (),
 ) -> InterfaceProfileDeclaration:
     return InterfaceProfileDeclaration(
         manifest=manifest,
@@ -143,6 +209,8 @@ def _profile(
         api_profile_id=api_profile_id,
         offering_id=offering_id or app,
         connection_type=connection_type,
+        providers=providers,
+        workflow_offering_aliases=workflow_offering_aliases,
     )
 
 
@@ -166,8 +234,28 @@ BUILTIN_CAPABILITY_BUNDLES: tuple[CapabilityBundle, ...] = (
         driver_id=AudioTranscriptionDriver.driver_id,
         block_type="roboflow_livepeer_blocks/livepeer_audio_transcribe@v1",
         providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
-        application_client_binding=AUDIO_TRANSCRIPTION_APPLICATION_CLIENT,
-        driver_factory=lambda _profile: AudioTranscriptionDriver(),
+        profiles=(
+            _profile(
+                "livepeer-example-realtime-transcription.interface-profile.json",
+                app=GATEWAY_AUDIO_APPLICATION,
+                api_profile_id=GATEWAY_AUDIO_PROFILE,
+                connection_type="persistent_websocket",
+                workflow_offering_aliases=(
+                    "openai:audio-transcriptions",
+                    "whisper-large-v3",
+                ),
+            ),
+            _profile(
+                "livepeer-sample-vllm-realtime.interface-profile.json",
+                app=VLLM_REALTIME_APPLICATION,
+                api_profile_id=VLLM_REALTIME_PROFILE,
+                connection_type="trickle_session",
+                providers=(GATEWAY_SDK_PROVIDER,),
+            ),
+        ),
+        default_profile_app=GATEWAY_AUDIO_APPLICATION,
+        application_client_binding=GATEWAY_ADAPTER_APPLICATION_CLIENT,
+        driver_factory=AudioTranscriptionDriver.from_declaration,
     ),
     CapabilityBundle(
         capability_id=GATEWAY_CALL_CAPABILITY,
@@ -198,12 +286,19 @@ BUILTIN_CAPABILITY_BUNDLES: tuple[CapabilityBundle, ...] = (
         capability_id=AUDIO_TTS_CAPABILITY,
         driver_id=TextToSpeechDriver.driver_id,
         block_type="roboflow_livepeer_blocks/livepeer_text_to_speech@v1",
-        providers=(GATEWAY_SDK_PROVIDER,),
+        providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
         profiles=(
             _profile(
                 "livepeer-parler-tts-mini.interface-profile.json",
                 app=AUDIO_TTS_APPLICATION,
                 api_profile_id=AUDIO_TTS_PROFILE,
+                providers=(GATEWAY_SDK_PROVIDER,),
+            ),
+            _profile(
+                "kokoro-openai-audio-speech.interface-profile.json",
+                app=AUDIO_TTS_KOKORO_APPLICATION,
+                api_profile_id=AUDIO_TTS_KOKORO_PROFILE,
+                providers=(ENDPOINT_PROVIDER,),
             ),
         ),
         application_client_binding=GATEWAY_JSON_APPLICATION_CLIENT,
@@ -274,7 +369,7 @@ BUILTIN_CAPABILITY_BUNDLES: tuple[CapabilityBundle, ...] = (
         capability_id=IMAGE_TEXT_TO_IMAGE_CAPABILITY,
         driver_id=TextToImageDriver.driver_id,
         block_type="roboflow_livepeer_blocks/livepeer_text_to_image@v1",
-        providers=(GATEWAY_SDK_PROVIDER,),
+        providers=(ENDPOINT_PROVIDER,),
         profiles=(
             _profile(
                 "image-generation-black-forest-labs-flux.1-dev.interface-profile.json",
@@ -282,7 +377,7 @@ BUILTIN_CAPABILITY_BUNDLES: tuple[CapabilityBundle, ...] = (
                 api_profile_id=IMAGE_TEXT_TO_IMAGE_PROFILE,
             ),
         ),
-        application_client_binding=GATEWAY_JSON_APPLICATION_CLIENT,
+        application_client_binding=ENDPOINT_PAID_JSON_APPLICATION_CLIENT,
         driver_factory=lambda profile: TextToImageDriver(
             app=profile.app if profile else IMAGE_TEXT_TO_IMAGE_APPLICATION,
             profile=profile.api_profile_id if profile else IMAGE_TEXT_TO_IMAGE_PROFILE,
@@ -293,18 +388,31 @@ BUILTIN_CAPABILITY_BUNDLES: tuple[CapabilityBundle, ...] = (
         driver_id=ImageAnalysisDriver.driver_id,
         block_type="roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1",
         providers=(ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER),
-        application_client_binding=IMAGE_ANALYSIS_APPLICATION_CLIENT,
-        driver_factory=lambda _profile: ImageAnalysisDriver(),
+        profiles=(
+            _profile(
+                "florence-2.interface-profile.json",
+                app="florence-2",
+                api_profile_id="livepeer.florence-2.vision-analyze-json@v1",
+            ),
+            _profile(
+                "moatus-florence-2-large.interface-profile.json",
+                app="moatus/florence-2-large",
+                api_profile_id="livepeer.florence-2.vision-analyze-json@v1",
+            ),
+        ),
+        default_profile_app="florence-2",
+        application_client_binding=GATEWAY_ADAPTER_APPLICATION_CLIENT,
+        driver_factory=lambda profile: ImageAnalysisDriver(
+            app=profile.app if profile else "florence-2",
+            profile=(
+                profile.api_profile_id
+                if profile
+                else "livepeer.florence-2.vision-analyze-json@v1"
+            ),
+        ),
         executability={
             ENDPOINT_PROVIDER: _status(True, "provider_binding_available"),
-            GATEWAY_SDK_PROVIDER: _status(
-                False,
-                "gateway_image_payload_unsupported",
-                message=(
-                    "gateway_sdk image analysis is not executable until a "
-                    "remote-safe image bytes or URL payload contract is available"
-                ),
-            ),
+            GATEWAY_SDK_PROVIDER: _status(True, "provider_binding_available"),
         },
     ),
 )
@@ -442,19 +550,26 @@ def gateway_adapter_application_bindings(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> tuple[CapabilityApplicationBinding, ...]:
-    """Return default application bindings for connection-adapter bundles."""
+    """Return every reviewed profile binding for connection-adapter bundles.
+
+    A driver family may expose more than one application behind the same
+    protocol.  Returning only the default profile would let profile selection
+    create the right driver while the runtime still reserved the wrong app.
+    """
 
     result: list[CapabilityApplicationBinding] = []
     for bundle in capability_bundles(extra_bundles, environ=environ):
         if bundle.application_client_binding != GATEWAY_ADAPTER_APPLICATION_CLIENT:
             continue
-        result.append(
-            capability_application_binding(
-                bundle.capability_id,
-                extra_bundles=extra_bundles,
-                environ=environ,
+        for profile in bundle.profiles:
+            result.append(
+                capability_application_binding(
+                    bundle.capability_id,
+                    app=profile.app,
+                    extra_bundles=extra_bundles,
+                    environ=environ,
+                )
             )
-        )
     return tuple(result)
 
 
@@ -506,7 +621,9 @@ def validate_bundle_profile_declarations(
                     entry.capability,
                 )
             actual_connection = str(
-                entry.metadata.get("gateway_sdk", {}).get("connection_type") or ""
+                entry.metadata.get("operation", {}).get("connectionType")
+                or entry.metadata.get("gateway_sdk", {}).get("connection_type")
+                or ""
             )
             if profile.connection_type and actual_connection != profile.connection_type:
                 mismatches["connection_type"] = (
@@ -557,6 +674,13 @@ def _validate_bundle_shape(bundle: CapabilityBundle) -> None:
             f"capability bundle {bundle.capability_id!r} declares no providers"
         )
     for profile in bundle.profiles:
+        invalid_providers = set(profile.providers).difference(bundle.providers)
+        if invalid_providers:
+            raise ValueError(
+                f"capability bundle {bundle.capability_id!r} profile "
+                f"{profile.app!r} declares providers outside its bundle: "
+                f"{sorted(invalid_providers)}"
+            )
         connection_type = str(profile.connection_type or "").strip()
         if connection_type and connection_type not in GATEWAY_CONNECTION_TYPES:
             raise ValueError(
@@ -675,6 +799,7 @@ __all__ = [
     "BUILTIN_CAPABILITY_BUNDLES",
     "CapabilityBundle",
     "CapabilityApplicationBinding",
+    "ENDPOINT_PAID_JSON_APPLICATION_CLIENT",
     "GATEWAY_ADAPTER_APPLICATION_CLIENT",
     "GATEWAY_JSON_APPLICATION_CLIENT",
     "IMAGE_ANALYSIS_APPLICATION_CLIENT",

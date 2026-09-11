@@ -64,6 +64,7 @@ class FakeGatewaySDK:
             candidates=[
                 SimpleNamespace(
                     runner_id=f"fake-{app}",
+                    url="https://runner.invalid",
                     app=app,
                     mode="single-shot",
                 )
@@ -74,11 +75,13 @@ class FakeGatewaySDK:
         self,
         *,
         runner: Any,
+        runner_url: str = "",
         payload: Mapping[str, Any],
         method: str = "POST",
         signer_url: str | None = None,
         signer_headers: Mapping[str, str] | None = None,
         timeout: float = 5.0,
+        stream: bool = False,
     ) -> Any:
         self.call_runner_calls.append(
             {
@@ -88,6 +91,8 @@ class FakeGatewaySDK:
                 "signer_url": signer_url,
                 "signer_headers": dict(signer_headers or {}),
                 "timeout": timeout,
+                "stream": stream,
+                **({"runner_url": runner_url} if runner_url else {}),
             }
         )
         response = self.responses[str(runner.app)]

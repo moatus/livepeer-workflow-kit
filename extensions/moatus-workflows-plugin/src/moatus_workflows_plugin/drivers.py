@@ -17,6 +17,7 @@ AUDIO_DIARIZED_STREAM_CAPABILITY = "audio.diarized_transcription.stream"
 AUDIO_DIARIZED_BATCH_CAPABILITY = "audio.diarized_transcription.batch"
 MOATUS_AUDIO_DIARIZED_STREAM_APP = "moatus/audio-diarized-transcription-stream"
 MOATUS_AUDIO_DIARIZED_BATCH_APP = "moatus/audio-diarized-transcription"
+NEMO_AUDIO_DIARIZED_STREAM_APP = "nemo-diarized-asr"
 AUDIO_DIARIZED_STREAM_PROFILE = "livepeer.audio-diarized-transcription.websocket@v1"
 AUDIO_DIARIZED_BATCH_PROFILE = "openai.audio-transcriptions.multipart@1"
 
@@ -49,6 +50,9 @@ class PreparedStreamingCall:
     session_id: str
     frame_bytes: int
     timeout_seconds: float
+    language: str | None
+    preset: str | None
+    max_speakers: int | None
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,9 @@ class PreparedPersistentStreamingCall:
     sample_rate: int
     channels: int
     sample_format: str
+    language: str | None
+    preset: str | None
+    max_speakers: int | None
 
     @property
     def timeout_seconds(self) -> float:
@@ -111,6 +118,15 @@ class MoatusAudioDiarizedStreamingDriver:
             session_id=session_id,
             frame_bytes=frame_bytes,
             timeout_seconds=_timeout_seconds(inputs.get("timeout_seconds"), deadline),
+            language=_optional_exact_string(
+                inputs.get("language"), expected="en", field="language"
+            ),
+            preset=_optional_exact_string(
+                inputs.get("preset"), expected="meeting", field="preset"
+            ),
+            max_speakers=_optional_bounded_int(
+                inputs.get("max_speakers"), minimum=1, maximum=4, field="max_speakers"
+            ),
         )
 
     async def prepare_stream(
@@ -152,6 +168,15 @@ class MoatusAudioDiarizedStreamingDriver:
             sample_rate=sample_rate,
             channels=channels,
             sample_format=sample_format,
+            language=_optional_exact_string(
+                inputs.get("language"), expected="en", field="language"
+            ),
+            preset=_optional_exact_string(
+                inputs.get("preset"), expected="meeting", field="preset"
+            ),
+            max_speakers=_optional_bounded_int(
+                inputs.get("max_speakers"), minimum=1, maximum=4, field="max_speakers"
+            ),
         )
 
     async def open_stream(
@@ -201,7 +226,14 @@ class MoatusAudioDiarizedStreamingDriver:
             from websockets.asyncio.client import connect
 
             connector = connect
-        uri = _session_uri(app_url, prepared.session_id)
+        uri = _session_uri(
+            app_url,
+            prepared.session_id,
+            language=prepared.language,
+            preset=prepared.preset,
+            max_speakers=prepared.max_speakers,
+            sample_rate=16_000,
+        )
         deadline = time.monotonic() + timeout_seconds
         events: list[dict[str, Any]] = []
         async with connector(uri, max_size=MAX_EVENT_BYTES) as websocket:
@@ -254,7 +286,14 @@ class MoatusAudioDiarizedStreamingDriver:
             from websockets.asyncio.client import connect
 
             connector = connect
-        uri = _session_uri(app_url, prepared.session_id)
+        uri = _session_uri(
+            app_url,
+            prepared.session_id,
+            language=prepared.language,
+            preset=prepared.preset,
+            max_speakers=prepared.max_speakers,
+            sample_rate=prepared.sample_rate,
+        )
         async with connector(uri, max_size=MAX_EVENT_BYTES) as websocket:
             snapshot = await _receive_event(
                 websocket,
@@ -620,6 +659,30 @@ def _exact_int(value: Any, *, expected: int, code: str, field: str) -> int:
     return value
 
 
+def _optional_exact_string(value: Any, *, expected: str, field: str) -> str | None:
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str) or value.strip() != expected:
+        raise MoatusAudioProtocolError(
+            f"audio_stream_{field}_invalid",
+            f"{field} must be {expected!r}",
+        )
+    return expected
+
+
+def _optional_bounded_int(
+    value: Any, *, minimum: int, maximum: int, field: str
+) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise MoatusAudioProtocolError(
+            f"audio_stream_{field}_invalid",
+            f"{field} must be an integer from {minimum} through {maximum}",
+        )
+    return value
+
+
 def _optional_session_id(value: Any) -> str:
     if value in (None, ""):
         return ""
@@ -684,7 +747,15 @@ def _queue_offer(queue_: asyncio.Queue[Any], item: Any) -> None:
         pass
 
 
-def _session_uri(app_url: str, session_id: str) -> str:
+def _session_uri(
+    app_url: str,
+    session_id: str,
+    *,
+    language: str | None = None,
+    preset: str | None = None,
+    max_speakers: int | None = None,
+    sample_rate: int | None = None,
+) -> str:
     parsed = urlsplit(app_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise MoatusAudioProtocolError(
@@ -694,10 +765,19 @@ def _session_uri(app_url: str, session_id: str) -> str:
     query = [
         item
         for item in parse_qsl(parsed.query, keep_blank_values=True)
-        if item[0] != "session_id"
+        if item[0]
+        not in {"session_id", "language", "preset", "max_speakers", "sample_rate"}
     ]
     if session_id:
         query.append(("session_id", session_id))
+    for name, value in (
+        ("language", language),
+        ("preset", preset),
+        ("max_speakers", max_speakers),
+        ("sample_rate", sample_rate),
+    ):
+        if value is not None:
+            query.append((name, str(value)))
     scheme = "wss" if parsed.scheme == "https" else "ws"
     path = parsed.path.rstrip("/") + "/v1/audio/transcriptions/stream"
     return urlunsplit(
@@ -856,6 +936,7 @@ __all__ = [
     "AUDIO_DIARIZED_STREAM_PROFILE",
     "MOATUS_AUDIO_DIARIZED_BATCH_APP",
     "MOATUS_AUDIO_DIARIZED_STREAM_APP",
+    "NEMO_AUDIO_DIARIZED_STREAM_APP",
     "MoatusDiarizedCapabilityStream",
     "MoatusAudioDiarizedMultipartDriver",
     "MoatusAudioDiarizedStreamingDriver",

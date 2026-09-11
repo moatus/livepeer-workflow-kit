@@ -21,6 +21,7 @@ from .drivers import (
     AUDIO_DIARIZED_STREAM_PROFILE,
     MOATUS_AUDIO_DIARIZED_BATCH_APP,
     MOATUS_AUDIO_DIARIZED_STREAM_APP,
+    NEMO_AUDIO_DIARIZED_STREAM_APP,
     MoatusAudioDiarizedMultipartDriver,
     MoatusAudioDiarizedStreamingDriver,
 )
@@ -36,6 +37,13 @@ def capability_bundles(*, websocket_connector: Any = None) -> tuple[CapabilityBu
         offering_id=MOATUS_AUDIO_DIARIZED_STREAM_APP,
         connection_type="persistent_websocket",
     )
+    nemo_stream_profile = InterfaceProfileDeclaration(
+        manifest="nemo-diarized-asr.interface-profile.json",
+        app=NEMO_AUDIO_DIARIZED_STREAM_APP,
+        api_profile_id=AUDIO_DIARIZED_STREAM_PROFILE,
+        offering_id=NEMO_AUDIO_DIARIZED_STREAM_APP,
+        connection_type="persistent_websocket",
+    )
     batch_profile = InterfaceProfileDeclaration(
         manifest="moatus-audio-diarized-transcription.interface-profile.json",
         app=MOATUS_AUDIO_DIARIZED_BATCH_APP,
@@ -48,8 +56,8 @@ def capability_bundles(*, websocket_connector: Any = None) -> tuple[CapabilityBu
             capability_id=AUDIO_DIARIZED_STREAM_CAPABILITY,
             driver_id=MoatusAudioDiarizedStreamingDriver.driver_id,
             block_type=AUDIO_DIARIZED_STREAM_BLOCK_TYPE,
-            providers=("gateway_sdk",),
-            profiles=(stream_profile,),
+            providers=("endpoint", "gateway_sdk"),
+            profiles=(stream_profile, nemo_stream_profile),
             default_profile_app=stream_profile.app,
             application_client_binding=GATEWAY_ADAPTER_APPLICATION_CLIENT,
             driver_factory=lambda profile: MoatusAudioDiarizedStreamingDriver(

@@ -15,12 +15,15 @@ from livepeer_roboflow.cli_contract import redact
 from livepeer_roboflow.ingest import (
     AudioFrame,
     AudioWindowPolicy,
+    MediaSelectionPolicy,
     MediaStatus,
     RoboflowVideoBinding,
     SourceContext,
+    SourceResolutionError,
     SourceAdapterRegistry,
     SyntheticAvAdapter,
     default_registry,
+    normalize_source_error_payload,
 )
 
 from .bounded_audio import (
@@ -34,6 +37,7 @@ from .streaming_audio import (
     StreamingAudioProfile,
     StreamingAudioRunResult,
     run_streaming_source_application,
+    source_resolution_error_event,
 )
 
 
@@ -117,6 +121,7 @@ class FakeCapabilityRuntime:
 
     def __init__(self) -> None:
         self.calls: list[Mapping[str, Any]] = []
+        self.stream_calls: list[Mapping[str, Any]] = []
         self.close_count = 0
 
     async def execute_capability(
@@ -157,6 +162,21 @@ class FakeCapabilityRuntime:
             "events": [],
             "provider_metadata": {"provider": "fake", "offline": True},
         }
+
+    async def open_stream(
+        self,
+        driver: Any,
+        inputs: Mapping[str, Any],
+    ) -> FakeStreamingAudioStream:
+        """Open a persistent fake stream without credentials or provider work."""
+
+        self.stream_calls.append(
+            {
+                "driver_id": str(getattr(driver, "driver_id", "")),
+                "inputs": deepcopy(dict(inputs)),
+            }
+        )
+        return FakeStreamingAudioStream()
 
     async def aclose(self) -> None:
         self.close_count += 1
@@ -318,6 +338,7 @@ async def run_windowed_source_application(
     runtime: Any,
     pipeline_factory: Any = None,
     video_binding: RoboflowVideoBinding | None = None,
+    on_event: Any = None,
 ) -> MeetingRunResult:
     validation = validate_meeting_flow(config)
     if not validation.ok:
@@ -333,19 +354,55 @@ async def run_windowed_source_application(
             "origin_utc": "2026-08-23T00:00:00Z",
         },
     )
-    session = registry.open_media_session(
-        config.source,
-        session_id=context.session_id,
-        session_dir=context.session_dir,
-        source_id=context.source_id,
-        timebase=context.timebase,
+    source_policy = MediaSelectionPolicy(
+        mode="auto",
+        require_video=True,
+        require_audio=True,
     )
     try:
+        session = registry.open_media_session(
+            config.source,
+            session_id=context.session_id,
+            session_dir=context.session_dir,
+            source_id=context.source_id,
+            timebase=context.timebase,
+            source_policy=source_policy,
+        )
+    except SourceResolutionError as exc:
+        if on_event is not None:
+            on_event(
+                source_resolution_error_event(
+                    config.run_id,
+                    context.source_id,
+                    context,
+                    exc,
+                )
+            )
+        raise LiveMediaApplicationError("source resolution failed") from None
+    try:
         if session.video is None or session.audio is None:
+            exc = SourceResolutionError(
+                "windowed meeting fixture requires one synchronized audio/video source",
+                code="source_no_compatible_rendition",
+            )
+            if on_event is not None:
+                on_event(
+                    source_resolution_error_event(
+                        config.run_id,
+                        context.source_id,
+                        context,
+                        exc,
+                    )
+                )
             raise LiveMediaApplicationError(
                 "windowed meeting fixture requires one synchronized audio/video source"
             )
-        statuses = await _collect_statuses(session.status)
+        statuses = await _collect_windowed_statuses(
+            session.status,
+            config=config,
+            context=context,
+            on_event=on_event,
+        )
         app = LiveMediaWindowedApplication(
             run_id=config.run_id,
             runtime=runtime,
@@ -469,7 +526,13 @@ def normalized_event_families(events: Sequence[TimelineEvent]) -> tuple[str, ...
             families.add("visual")
         elif event.event_type == "audio.window.completed":
             families.add("audio_window")
-        elif event.event_type in {"transcript.segment", "speaker.update"}:
+        elif event.event_type in {
+            "session.snapshot",
+            "audio.frame.received",
+            "transcript.segment",
+            "speaker.update",
+            "transcript.session.finished",
+        }:
             families.add("audio_semantics")
         elif event.event_type == "media.summary":
             families.add("summary")
@@ -649,11 +712,13 @@ def _status_event(run_id: str, status: MediaStatus, sequence: int) -> TimelineEv
         end_ns=status.end_ns,
         state="error" if status.event_type == "media.error" else "final",
         payload=redact(
-            {
-                "message": status.message,
-                "status_sequence": status.sequence,
-                **dict(status.metadata),
-            }
+            normalize_source_error_payload(
+                {
+                    "message": status.message,
+                    "status_sequence": status.sequence,
+                    **dict(status.metadata),
+                }
+            )
         ),
     )
 
@@ -679,8 +744,68 @@ def _visual_event(
     )
 
 
-async def _collect_statuses(statuses: Any) -> tuple[MediaStatus, ...]:
-    return tuple([status async for status in statuses])
+async def _collect_windowed_statuses(
+    statuses: Any,
+    *,
+    config: MeetingFlowConfig,
+    context: SourceContext,
+    on_event: Any = None,
+) -> tuple[MediaStatus, ...]:
+    collected: list[MediaStatus] = []
+    async for status in statuses:
+        if _status_is_unbounded_live_platform_source(status):
+            event = _windowed_unbounded_live_error_event(config, context, status)
+            if on_event is not None:
+                on_event(event)
+            raise LiveMediaApplicationError(
+                "windowed live-media requires a finite source; use --audio-mode stream "
+                "with the reviewed streaming profile for unbounded live platform sources"
+            ) from None
+        collected.append(status)
+    return tuple(collected)
+
+
+def _status_is_unbounded_live_platform_source(status: MediaStatus) -> bool:
+    resolution = status.metadata.get("platform_resolution")
+    if not isinstance(resolution, Mapping):
+        return False
+    return str(resolution.get("mode") or "") == "live"
+
+
+def _windowed_unbounded_live_error_event(
+    config: MeetingFlowConfig,
+    context: SourceContext,
+    status: MediaStatus,
+) -> TimelineEvent:
+    return TimelineEvent(
+        schema_version=SCHEMA_VERSION,
+        run_id=config.run_id,
+        source_id=context.source_id,
+        timeline_id=str(context.timebase.get("timeline_id") or config.run_id),
+        discontinuity_id=status.discontinuity_id,
+        event_sequence=0,
+        event_type="media.error",
+        start_ns=None,
+        end_ns=None,
+        state="error",
+        payload=redact(
+            normalize_source_error_payload(
+                {
+                    "message": (
+                        "windowed live-media requires a finite source; use stream mode "
+                        "for unbounded live platform sources"
+                    ),
+                    "status_sequence": status.sequence,
+                    "error_code": "source_resolution_failed",
+                    "suggested_fix": (
+                        "Use --audio-mode stream after installing the reviewed "
+                        "streaming profile, or use a finite/local source for "
+                        "windowed audio."
+                    ),
+                }
+            )
+        ),
+    )
 
 
 def _public_config(config: MeetingFlowConfig) -> Mapping[str, Any]:
@@ -889,8 +1014,11 @@ def _semantic_family(event_type: str) -> str:
         return "visual"
     if event_type in {
         "audio.window.completed",
+        "session.snapshot",
+        "audio.frame.received",
         "transcript.segment",
         "speaker.update",
+        "transcript.session.finished",
     }:
         return "audio"
     if event_type == "media.summary":

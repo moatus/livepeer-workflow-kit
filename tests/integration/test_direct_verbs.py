@@ -411,7 +411,7 @@ def test_direct_gateway_helpers_no_longer_require_max_price(
 
     assert transcribe_rc == analyze_rc == 1
     assert transcribe["error_code"] == "provider_credentials_missing"
-    assert analyze["error_code"] == "gateway_image_payload_unsupported"
+    assert analyze["error_code"] == "provider_credentials_missing"
 
 
 def test_transcribe_direct_failure_safe_code_matches_authored_workflow(

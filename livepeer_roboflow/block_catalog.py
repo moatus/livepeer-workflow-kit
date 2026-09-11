@@ -796,7 +796,8 @@ def gateway_doctor_mode(application: str) -> str:
     )
     return (
         "reserved_session"
-        if profile is not None and profile.connection_type == "persistent_websocket"
+        if profile is not None
+        and profile.connection_type in {"persistent_websocket", "trickle_session"}
         else "single_shot"
     )
 

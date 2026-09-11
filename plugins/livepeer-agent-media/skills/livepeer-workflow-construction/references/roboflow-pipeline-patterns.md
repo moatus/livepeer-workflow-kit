@@ -105,23 +105,34 @@ belong outside the graph, on the agent's copy of the source media.
 
 ## The Boundary: What Stays Outside
 
-Rolling broadcast pre/post-roll buffers, platform ingest and auth (Twitch,
-YouTube, RTMP publishers), and clip publication are deliberately outside both
-stock Roboflow and this kit. They are ordinary adjacent software — ffmpeg,
-streamlink, platform APIs — that the agent supplies. The graph consumes
-bounded inputs the agent provides and emits signals and artifacts the agent
-publishes.
+Public platform page acquisition is handled only by source routing:
+direct/native URLs go to core `stream`, finite platform pages can use
+`resolve-source --materialize`, and supported combined-rendition live pages
+use the optional live-media application. Twitch live is the supported manual
+V1 live target; YouTube live pages that expose only separate audio/video
+renditions are a documented V1 limitation. That routing is CLI/runtime
+context, not workflow JSON.
+
+Rolling broadcast pre/post-roll buffers, authenticated platform access,
+RTMP publishers, and clip publication are deliberately outside both stock
+Roboflow and portable workflow JSON. They are ordinary adjacent software that
+the agent supplies. The graph consumes bounded inputs the agent provides and
+emits signals and artifacts the agent publishes.
 
 ## Worked Pattern: Topic-Triggered Clips
 
-Agent-side, outside the graph: streamlink/ffmpeg pulls the stream into a
-rolling segment buffer on disk; a loop feeds bounded chunks to the workflow;
-a publisher receives webhook calls.
+Agent-side, outside the graph: `livepeer-roboflow-live-media` opens a
+supported combined-rendition live page, owns platform resolution and
+synchronized A/V ingest, and writes incremental JSONL events. Use Twitch live
+for the V1 manual path; YouTube live with separate audio/video renditions is a
+documented V1 limitation. Adjacent application code keeps any bounded local
+media buffer needed for clipping and receives webhook calls for publication.
 
-Workflow, per chunk:
+Workflow/application event handling:
 
 1. `roboflow_livepeer_blocks/livepeer_audio_transcribe@v1` — paid network
-   transcription of the newest audio chunk → `text` plus timed `chunks`.
+   transcription of bounded audio windows, or the live-media streaming
+   transcription capability, produces `text` plus timed `chunks`.
 2. `roboflow_livepeer_blocks/livepeer_text_completion@v1` — LLM topic
    trigger over the transcript (or `roboflow_core/clip_comparison@v2` on
    frames for a visual topic).
@@ -129,7 +140,8 @@ Workflow, per chunk:
 4. `roboflow_core/delta_filter@v1` + `roboflow_core/rate_limiter@v1` — fire
    once per topic change, at most every N seconds.
 5. `roboflow_livepeer_blocks/livepeer_local_media_trim@v1` — cut the local
-   buffered media around the matched transcript chunks → `clip_path`.
+   bounded media retained by the adjacent application around the matched
+   transcript chunks → `clip_path`.
 6. `roboflow_core/webhook_sink@v1` — notify the agent's publisher with
    `clip_path` and caption.
 

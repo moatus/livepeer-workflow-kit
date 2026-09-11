@@ -119,10 +119,36 @@ livepeer-roboflow stream --workflow workflow.json --source SOURCE --provider gat
 `stream --json` emits JSON Lines, not one terminal envelope. Each line is a
 `livepeer.cli.event.v1` object with `record_type: "prediction"`, `"summary"`,
 or `"error"`. Read the complete Roboflow output from each prediction record's
-`prediction` field and stop on the summary record. Stock gates or rate
+`prediction` field and stop on the summary record. Records are emitted as
+callbacks arrive; when a command writes JSONL to a file, file order is
+callback arrival order while returned summaries may normalize accumulated
+results. Stock gates or rate
 limiters can still emit prediction records for skipped frames; declared
 outputs from skipped branches may be `null` and should be treated as
 gated/skipped frames rather than terminal failures.
+
+Source preflight and platform materialization:
+
+```bash
+livepeer-roboflow resolve-source SOURCE --preflight-only --json
+livepeer-roboflow resolve-source "https://www.youtube.com/watch?v=VIDEO_ID" --materialize --max-download-bytes 500000000 --max-duration-seconds 600 --json
+```
+
+Use `resolve-source --materialize` only for finite platform pages, then pass
+`result.plan.video_uri` to `run` or `stream`. Direct HLS, file, RTSP, RTMP,
+and direct HTTP media sources do not require materialization. Supported
+combined-rendition live platform pages are consumed by the optional live-media
+command, which writes and flushes JSONL events as callbacks arrive. Twitch
+live is the supported manual V1 live target; YouTube live pages that expose
+only separate audio/video renditions are a documented V1 limitation:
+
+```bash
+livepeer-roboflow-live-media https://www.twitch.tv/CHANNEL video.workflow.json --audio-mode stream --audio-profile PROFILE --audio-capability CAPABILITY --jsonl-output events.jsonl
+```
+
+Source failures use stable `error_code` and `suggested_fix`; recognized
+platform pages without the extra report `source_resolver_unavailable` with
+`Install the platform extra: roboflow-livepeer-blocks[platform]`.
 
 ## Run Result
 

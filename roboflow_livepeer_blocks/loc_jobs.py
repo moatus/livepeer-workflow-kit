@@ -27,6 +27,9 @@ def json_or_text(response: Any) -> Any:
     try:
         return response.json()
     except Exception:
+        content = getattr(response, "content", None)
+        if isinstance(content, bytes):
+            return content
         return response.text
 
 
@@ -35,12 +38,26 @@ def response_snapshot(response: Any) -> Dict[str, Any]:
         str(key): value
         for key, value in dict(response.headers).items()
         if str(key).lower()
-        not in {"authorization", "livepeer-payment", "x-api-key"}
+        not in {
+            "authorization",
+            "livepeer-payment",
+            "livepeer-settlement",
+            "proxy-authenticate",
+            "set-cookie",
+            "www-authenticate",
+            "x-api-key",
+        }
     }
+    body = json_or_text(response)
+    if isinstance(body, bytes):
+        body = {
+            "binary_bytes": len(body),
+            "binary_sha256": hashlib.sha256(body).hexdigest(),
+        }
     return {
         "status_code": response.status_code,
         "headers": headers,
-        "body": json_or_text(response),
+        "body": body,
     }
 
 

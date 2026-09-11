@@ -232,11 +232,11 @@ def test_catalog_access_uses_typed_bindings_and_respects_configuration() -> None
     assert image["catalog_access"]["block_type"] == (
         "roboflow_livepeer_blocks/livepeer_image_screen_understanding@v1"
     )
-    assert image["catalog_access"]["executable"] is False
-    assert image["catalog_access"]["reason"] == "gateway_image_payload_unsupported"
+    assert image["catalog_access"]["executable"] is True
+    assert image["catalog_access"]["reason"] == "installed_typed_block"
 
 
-def test_catalog_access_preserves_real_image_payload_blocker(
+def test_catalog_access_preserves_unverified_image_profile_status(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     rc = cli.main(["capabilities", "--offline", "--json"])
@@ -252,10 +252,7 @@ def test_catalog_access_preserves_real_image_payload_blocker(
     for item in by_offering.values():
         assert item["catalog_access"]["status"] == "typed_block"
         assert item["catalog_access"]["executable"] is False
-        assert (
-            item["catalog_access"]["reason"]
-            == "gateway_image_payload_unsupported"
-        )
+        assert item["catalog_access"]["reason"] == "unverified_profile"
 
 
 def test_catalog_access_does_not_override_item_executable_false() -> None:

@@ -61,7 +61,9 @@ from .config import DEFAULT_OPEN_CLEARINGHOUSE_URL
 
 
 TRANSCRIBE_LONG_DESCRIPTION = """
-Transcribe a local audio file through the injected Livepeer runtime. The block
+Transcribe a local audio file through the injected Livepeer runtime.
+The Gateway application and its wire protocol come from the capability
+bundle's reviewed interface profile, not from this block's inputs. The block
 does not construct providers or clients; provider selection belongs to the
 `livepeer-roboflow run` command.
 """
@@ -76,7 +78,12 @@ class LivepeerAudioTranscribeManifest(WorkflowBlockManifest):
             "long_description": TRANSCRIBE_LONG_DESCRIPTION,
             "license": "Apache-2.0",
             "block_type": "model",
-            "search_keywords": ["livepeer", "audio", "transcription", "whisper"],
+            "search_keywords": [
+                "livepeer",
+                "audio",
+                "transcription",
+                "whisper",
+            ],
             "ui_manifest": {
                 "section": "model",
                 "icon": "fal fa-waveform-lines",
@@ -100,12 +107,20 @@ class LivepeerAudioTranscribeManifest(WorkflowBlockManifest):
     )
     offering: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default=DEFAULT_OFFERING,
-        description="Livepeer offering/model to request.",
+        description=(
+            "Offering/model label forwarded to the provider as request metadata. "
+            "This does NOT select the Gateway application: the application and its "
+            "wire protocol come from the capability bundle's reviewed interface "
+            "profile. Use describe-block to see the bound profile."
+        ),
         examples=[DEFAULT_OFFERING],
     )
     capability: Union[Selector(kind=[STRING_KIND]), str] = Field(
         default=DEFAULT_CAPABILITY,
-        description="Livepeer capability to request.",
+        description=(
+            "Capability label forwarded to the provider as request metadata. "
+            "This does NOT select the Gateway application; see `offering`."
+        ),
         examples=[DEFAULT_CAPABILITY],
     )
     response_format: Union[Selector(kind=[STRING_KIND]), str] = Field(
@@ -118,7 +133,6 @@ class LivepeerAudioTranscribeManifest(WorkflowBlockManifest):
         description="Optional max_total_units override for each opened chunk job.",
         examples=[20],
     )
-
     @classmethod
     def describe_outputs(cls) -> List[OutputDefinition]:
         return [

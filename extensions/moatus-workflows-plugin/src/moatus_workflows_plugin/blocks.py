@@ -103,6 +103,20 @@ class MoatusAudioDiarizedTranscriptionStreamManifest(WorkflowBlockManifest):
     timeout_seconds: Union[
         Selector(kind=[FLOAT_KIND, INTEGER_KIND]), float, int, None
     ] = Field(default=None, gt=0, description="Optional per-protocol timeout cap.")
+    language: Optional[str] = Field(
+        default=None,
+        description="Optional streaming language; the reviewed runner currently supports only 'en'.",
+    )
+    preset: Optional[str] = Field(
+        default=None,
+        description="Optional diarization preset; the reviewed runner currently supports only 'meeting'.",
+    )
+    max_speakers: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=4,
+        description="Optional streaming Sortformer speaker upper bound (1 through 4).",
+    )
 
     @classmethod
     def describe_outputs(cls) -> List[OutputDefinition]:
@@ -243,6 +257,9 @@ class MoatusAudioDiarizedTranscriptionStreamV1(_RuntimeCapabilityBlock):
         stream_key: str = "",
         frame_bytes: int = 2560,
         timeout_seconds: float | int | None = None,
+        language: str | None = None,
+        preset: str | None = None,
+        max_speakers: int | None = None,
     ) -> BlockResult:
         result = self._execute(
             AUDIO_DIARIZED_STREAM_CAPABILITY,
@@ -251,6 +268,9 @@ class MoatusAudioDiarizedTranscriptionStreamV1(_RuntimeCapabilityBlock):
                 "stream_key": stream_key,
                 "frame_bytes": frame_bytes,
                 "timeout_seconds": timeout_seconds,
+                "language": language,
+                "preset": preset,
+                "max_speakers": max_speakers,
             },
         )
         data = _completed_data(result, capability="streaming transcription")

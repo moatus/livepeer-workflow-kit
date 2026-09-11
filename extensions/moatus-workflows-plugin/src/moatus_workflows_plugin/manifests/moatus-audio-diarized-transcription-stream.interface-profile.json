@@ -18,7 +18,10 @@
           "description": "Binary WebSocket frames after base64 decoding: little-endian 16 kHz mono int16 PCM."
         },
         "stream_key": {"type": "string"},
-        "frame_bytes": {"type": "integer", "minimum": 2}
+        "frame_bytes": {"type": "integer", "minimum": 2},
+        "language": {"type": "string", "enum": ["en"]},
+        "preset": {"type": "string", "enum": ["meeting"]},
+        "max_speakers": {"type": "integer", "minimum": 1, "maximum": 4}
       }
     }
   },
@@ -44,7 +47,10 @@
       "payload": {
         "pcm16_base64": "AAAAAA==",
         "stream_key": "offline-example",
-        "frame_bytes": 2560
+        "frame_bytes": 2560,
+        "language": "en",
+        "preset": "meeting",
+        "max_speakers": 4
       }
     },
     "response": {
@@ -77,7 +83,14 @@
       "audioEncoding": "pcm_s16le",
       "sampleRate": 16000,
       "channels": 1,
-      "controlMessages": ["ping", "finish"]
+      "path": "/v1/audio/transcriptions/stream",
+      "controlMessages": ["ping", "finish"],
+      "queryParameters": {
+        "language": {"type": "string", "default": "en"},
+        "preset": {"type": "string", "default": "meeting"},
+        "max_speakers": {"type": "integer", "default": 4, "minimum": 1, "maximum": 4},
+        "sample_rate": {"type": "integer", "default": 16000}
+      }
     },
     "extra": {
       "advertisedBindingVerification": "unverified",

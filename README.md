@@ -33,7 +33,7 @@ python3 -m livepeer_roboflow build text-completion-single-block --output workflo
 python3 -m livepeer_roboflow validate workflow.json --json
 ```
 
-Run a finite workflow:
+Run a finite workflow through stock `ExecutionEngine`:
 
 ```bash
 python3 -m livepeer_roboflow run --workflow workflow.json \
@@ -132,6 +132,84 @@ livepeer-roboflow resolve-source SOURCE --preflight-only --json
 livepeer-roboflow stream --workflow workflow.json --source NORMALIZED --json
 ```
 
+Source routing is runtime and CLI policy, never workflow JSON:
+
+- Direct media stays direct. For local files, direct HTTP media, direct HLS,
+  RTSP, or RTMP URLs, pass the source to `run` or core `stream` as appropriate.
+  A direct HLS video source goes straight to stock `InferencePipeline`:
+
+  ```bash
+  livepeer-roboflow stream --workflow video.workflow.json \
+    --source https://media.example/live/index.m3u8 \
+    --json
+  ```
+
+- Finite platform pages, such as a public YouTube VOD page, use explicit
+  finite materialization before a stock host. Read `result.plan.video_uri`
+  from the JSON envelope and pass that local artifact to `run` or `stream`:
+
+  ```bash
+  livepeer-roboflow resolve-source "https://www.youtube.com/watch?v=VIDEO_ID" \
+    --materialize \
+    --max-download-bytes 500000000 \
+    --max-duration-seconds 600 \
+    --json
+  livepeer-roboflow stream --workflow video.workflow.json \
+    --source /path/from/result/plan/video_uri \
+    --json
+  ```
+
+- Supported live platform pages are consumed in one process by the optional
+  live-media application so signed playback URLs and headers remain private.
+  V1 requires one combined audio/video live rendition. Twitch live is the
+  supported manual live target; YouTube live pages that expose only separate
+  audio/video renditions are a documented V1 limitation:
+
+  ```bash
+  livepeer-roboflow-live-media https://www.twitch.tv/CHANNEL video.workflow.json \
+    --audio-mode stream \
+    --audio-profile PROFILE \
+    --audio-capability CAPABILITY \
+    --jsonl-output events.jsonl
+  ```
+
+  A caller-owned runner that implements a reviewed persistent WebSocket
+  profile can be selected directly, without Gateway discovery or payment. The
+  endpoint URL is launcher configuration and must stay outside workflow JSON:
+
+  ```bash
+  WORKFLOWS_PLUGINS=moatus_workflows_plugin \
+    livepeer-roboflow-live-media https://www.twitch.tv/CHANNEL video.workflow.json \
+    --audio-mode stream \
+    --provider endpoint \
+    --audio-capability audio.diarized_transcription.stream \
+    --audio-profile livepeer.audio-diarized-transcription.websocket@v1 \
+    --audio-application nemo-diarized-asr \
+    --audio-endpoint-url http://RUNNER_HOST:8080 \
+    --jsonl-output events.jsonl
+  ```
+
+  The installed capability driver still owns the WebSocket route, PCM framing,
+  finish control, and event contract. `--audio-endpoint-url` therefore tests
+  the same runner interface used after a Gateway reservation; it is not the
+  fake capability client. Use HTTPS or a trusted LAN because the launcher does
+  not add authentication or TLS to an HTTP runner. Protocol success does not
+  establish sustained realtime capacity: compare media seconds accepted with
+  wall time and watch for a growing acknowledgement/transcript backlog.
+
+For source diagnostics, use structured output:
+
+```bash
+livepeer-roboflow resolve-source SOURCE --preflight-only --json
+```
+
+Recover from `error_code` and `suggested_fix` fields. If a recognized platform
+page reports `source_resolver_unavailable`, install the exact action reported
+by `suggested_fix`, for example
+`Install the platform extra: roboflow-livepeer-blocks[platform]`. Do not put
+source policy, credentials, cookies, private headers, resolved URLs, provider
+or account selection, budgets, sessions, or evidence fields in workflow JSON.
+
 ## Optional Live Media
 
 Synchronized meeting media is an optional application above the two stock
@@ -154,6 +232,10 @@ livepeer-roboflow-live-media synthetic-av://aligned video.workflow.json \
   --fake-capability-client \
   --jsonl-output events.jsonl
 ```
+
+When `--jsonl-output` is used, each event is written and flushed as it arrives,
+so the file is readable before an unbounded source terminates. File order is
+callback arrival order; returned summaries may normalize accumulated results.
 
 `--audio-mode windowed` is the default. True streaming audio is explicit:
 `--audio-mode stream --audio-profile PROFILE --audio-capability CAPABILITY`.

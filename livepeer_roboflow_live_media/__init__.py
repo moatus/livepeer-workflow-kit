@@ -17,6 +17,10 @@ from .streaming_audio import (
     run_streaming_source_application,
     write_jsonl_events,
 )
+from .direct_endpoint import (
+    DirectEndpointApplicationClient,
+    DirectEndpointApplicationView,
+)
 from .meeting import (
     FakeCapabilityRuntime,
     FakeStreamingAudioStream,
@@ -37,6 +41,8 @@ from .meeting import (
 __all__ = [
     "BoundedAudioConsumerResult",
     "BoundedVisualResult",
+    "DirectEndpointApplicationClient",
+    "DirectEndpointApplicationView",
     "FakeCapabilityRuntime",
     "FakeStreamingAudioStream",
     "LiveMediaApplicationError",

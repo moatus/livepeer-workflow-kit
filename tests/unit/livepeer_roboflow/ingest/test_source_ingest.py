@@ -6,8 +6,9 @@ import json
 import os
 import threading
 import time
+import traceback
 import wave
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -26,12 +27,16 @@ from livepeer_roboflow.ingest import (
     HlsAdapter,
     HttpAdapter,
     AudioWindowPolicy,
+    MediaCandidate,
+    MediaSelectionPolicy,
     MediaTimeline,
     MediaMtxAdapter,
     MissingMediaTrackError,
     PreflightResult,
     MicrophoneAdapter,
     ObsAdapter,
+    PlatformResolutionOutcome,
+    PlatformUrlAdapter,
     ResolvedSource,
     RoboflowVideoBinding,
     RoboflowVideoBindingError,
@@ -52,6 +57,8 @@ from livepeer_roboflow.ingest import (
     open_media_session,
     validate_template_definition,
 )
+from livepeer_roboflow.ingest.adapters import MediaSourceError
+from livepeer_roboflow.ingest.platform.models import PrivatePlatformResolvedSource
 from roboflow_livepeer_blocks.image_blocks import (
     Batch,
     LivepeerImageScreenUnderstandingV1,
@@ -159,11 +166,13 @@ class FakeContainer:
         *,
         streams: list[FakeStream],
         fail_after_packets: int | None = None,
+        failure_exception: BaseException | None = None,
         wait_for_close: bool = False,
     ) -> None:
         self.streams = FakeStreams(streams)
         self.packets = packets
         self.fail_after_packets = fail_after_packets
+        self.failure_exception = failure_exception or OSError("fake source failure")
         self.wait_for_close = wait_for_close
         self.close_count = 0
         self.demux_calls = 0
@@ -174,7 +183,7 @@ class FakeContainer:
         self.demux_streams = tuple(streams)
         for index, packet in enumerate(self.packets):
             if self.fail_after_packets is not None and index >= self.fail_after_packets:
-                raise OSError("fake source failure")
+                raise self.failure_exception
             yield packet
         while self.wait_for_close and self.close_count == 0:
             time.sleep(0.01)
@@ -201,11 +210,13 @@ class FakeAvModule:
     def __init__(self, containers: dict[str, FakeContainer]) -> None:
         self.containers = containers
         self.open_calls: list[str] = []
+        self.open_kwargs: list[dict[str, Any]] = []
         self.resampler_calls: list[dict[str, Any]] = []
         self.resamplers: list[FakeResampler] = []
 
-    def open(self, uri: str) -> FakeContainer:
+    def open(self, uri: str, **kwargs: Any) -> FakeContainer:
         self.open_calls.append(uri)
+        self.open_kwargs.append(dict(kwargs))
         return self.containers[uri]
 
     def AudioResampler(self, **kwargs: Any) -> FakeResampler:
@@ -215,11 +226,167 @@ class FakeAvModule:
         return resampler
 
 
+class FakePlatformBackend:
+    available = True
+    version = "fake-1"
+
+    def __init__(
+        self,
+        *,
+        outcome: PlatformResolutionOutcome | None = None,
+        local_artifact_path: Path | None = None,
+        direct_media_uri: str | None = (
+            "https://cdn.example/video.mp4?token=backend-secret"
+        ),
+        request_headers: dict[str, str] | None = None,
+        media_session: FakePlatformMediaSession | None = None,
+        close_callback: Any = None,
+        failure: Exception | None = None,
+    ) -> None:
+        self.outcome = outcome
+        self.local_artifact_path = local_artifact_path
+        self.direct_media_uri = direct_media_uri
+        self.request_headers = (
+            {"Authorization": "Bearer backend-secret"}
+            if request_headers is None
+            else request_headers
+        )
+        self.media_session = media_session
+        self.close_callback = close_callback
+        self.failure = failure
+        self.calls: list[tuple[str, MediaSelectionPolicy, Path]] = []
+
+    @staticmethod
+    def _outcome(policy: MediaSelectionPolicy) -> PlatformResolutionOutcome:
+        return PlatformResolutionOutcome(
+            mode="finite",
+            platform="youtube",
+            requested_mode=policy.mode,
+            selected=MediaCandidate(
+                candidate_id="candidate-1",
+                protocol="https",
+                container="mp4",
+                width=1280,
+                height=720,
+                has_video=True,
+                has_audio=True,
+            ),
+            metadata={"title": "safe public title"},
+        )
+
+    def resolve(
+        self,
+        uri: str,
+        *,
+        policy: MediaSelectionPolicy,
+        session_dir: Path,
+    ) -> PrivatePlatformResolvedSource:
+        self.calls.append((uri, policy, session_dir))
+        if self.failure is not None:
+            raise self.failure
+        outcome = self.outcome or self._outcome(policy)
+        path = self.local_artifact_path
+        if path is None and outcome.mode == "finite":
+            path = session_dir / "resolved.mp4"
+        if path is not None:
+            path.write_bytes(b"fake media")
+        return PrivatePlatformResolvedSource(
+            outcome=outcome,
+            local_artifact_path=path,
+            direct_media_uri=self.direct_media_uri,
+            request_headers=dict(self.request_headers),
+            media_session=self.media_session,
+            close_callback=self.close_callback,
+        )
+
+
+class FakePlatformMediaSession:
+    def __init__(self, timeline: MediaTimeline) -> None:
+        self.timeline = timeline
+        self.video = None
+        self.audio = None
+        self.close_count = 0
+
+    @property
+    def status(self) -> Any:
+        async def statuses() -> Any:
+            if False:
+                yield None
+
+        return statuses()
+
+    async def aclose(self) -> None:
+        self.close_count += 1
+
+    async def __aenter__(self) -> "FakePlatformMediaSession":
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        await self.aclose()
+
+
+class SequencePlatformBackend:
+    available = True
+    version = "fake-1"
+
+    def __init__(self, results: list[Any]) -> None:
+        self.results = list(results)
+        self.calls: list[tuple[str, MediaSelectionPolicy, Path]] = []
+        self.close_calls: list[str] = []
+
+    def resolve(
+        self,
+        uri: str,
+        *,
+        policy: MediaSelectionPolicy,
+        session_dir: Path,
+    ) -> PrivatePlatformResolvedSource:
+        self.calls.append((uri, policy, session_dir))
+        if not self.results:
+            raise RuntimeError("unexpected extra resolution with token=backend-secret")
+        result = self.results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        direct_uri, candidate_id = result
+
+        def close_callback() -> None:
+            self.close_calls.append(candidate_id)
+
+        return PrivatePlatformResolvedSource(
+            outcome=PlatformResolutionOutcome(
+                mode="live",
+                platform="twitch",
+                requested_mode=policy.mode,
+                selected=MediaCandidate(
+                    candidate_id=candidate_id,
+                    protocol="m3u8_native",
+                    container="mp4",
+                    width=1280,
+                    height=720,
+                    has_video=True,
+                    has_audio=True,
+                ),
+                metadata={
+                    "title": f"safe title {candidate_id}",
+                    "webpage_url": "https://www.twitch.tv/channel?token=backend-secret",
+                    "http_headers": {"Authorization": "Bearer backend-secret"},
+                },
+            ),
+            direct_media_uri=direct_uri,
+            request_headers={
+                "Authorization": "Bearer backend-secret",
+                "X-Media-Token": "header-secret",
+            },
+            close_callback=close_callback,
+        )
+
+
 def _fake_av_fixture(
     *,
     video_count: int = 5,
     audio_count: int = 5,
     fail_after_packets: int | None = None,
+    failure_exception: BaseException | None = None,
     wait_for_close: bool = False,
 ) -> tuple[FakeAvModule, str, FakeContainer]:
     video_stream = FakeStream("video")
@@ -239,9 +406,21 @@ def _fake_av_fixture(
         packets,
         streams=[video_stream, audio_stream],
         fail_after_packets=fail_after_packets,
+        failure_exception=failure_exception,
         wait_for_close=wait_for_close,
     )
     return FakeAvModule({uri: container}), uri, container
+
+
+def _live_outcome_result(candidate_id: str) -> tuple[str, str]:
+    return (
+        f"https://cdn.example/live/{candidate_id}/index.m3u8?token=backend-secret",
+        candidate_id,
+    )
+
+
+async def _collect_async_items(iterator: Any) -> list[Any]:
+    return [item async for item in iterator]
 
 
 def _wav_frames(path: Path) -> int:
@@ -666,6 +845,1284 @@ def test_tier1_http_preflight_does_not_leak_uri_credentials(
         assert forbidden not in encoded
 
 
+def test_default_registry_places_platform_adapter_before_generic_http() -> None:
+    registry = default_registry(
+        binary_resolver=lambda _: None,
+        mediamtx_url_probe=lambda *_: False,
+    )
+    adapter_ids = [adapter.adapter_id for adapter in registry.adapters]
+
+    assert adapter_ids.index("platform-url") < adapter_ids.index("http")
+    assert adapter_ids[adapter_ids.index("http") - 1] == "platform-url"
+    for direct_id in ("device", "file", "rtsp", "rtmp-pull", "hls"):
+        assert adapter_ids.index(direct_id) < adapter_ids.index("platform-url")
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://www.youtube.com/watch?v=public-video&token=query-secret",
+        "https://www.twitch.tv/channel?token=query-secret",
+    ],
+)
+def test_platform_preflight_reports_missing_optional_backend_without_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+    uri: str,
+) -> None:
+    monkeypatch.setattr(
+        "livepeer_roboflow.ingest.platform.adapter._make_default_backend",
+        lambda *_args, **_kwargs: None,
+    )
+    adapter = PlatformUrlAdapter()
+    result = adapter.preflight(uri)
+    payload = result.as_dict()
+    encoded = json.dumps(payload, sort_keys=True)
+
+    assert result.ok is False
+    assert payload["adapter_id"] == "platform-url"
+    assert payload["error_code"] == "source_resolver_unavailable"
+    assert payload["suggested_fix"] == (
+        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+    )
+    assert result.actions == (
+        "Install the platform extra: roboflow-livepeer-blocks[platform]",
+    )
+    assert "query-secret" not in encoded
+    assert "token=" not in encoded
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://www.youtube.com/watch?v=public-video&token=query-secret",
+        "https://www.twitch.tv/channel?token=query-secret",
+    ],
+)
+def test_default_registry_platform_pages_do_not_fall_through_to_http(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    context: SourceContext,
+    uri: str,
+) -> None:
+    monkeypatch.setattr(
+        "livepeer_roboflow.ingest.platform.adapter._make_default_backend",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "livepeer_roboflow.ingest.adapters._http_probe", lambda *_args, **_kwargs: True
+    )
+    registry = default_registry(
+        binary_resolver=lambda _: None,
+        mediamtx_url_probe=lambda *_: False,
+    )
+
+    assert [adapter.adapter_id for adapter in registry.matching(uri)] == ["platform-url"]
+    preflight = registry.preflight(uri)
+    doctor = registry.doctor(uri).as_dict()
+
+    assert len(preflight) == 1
+    assert preflight[0]["adapter_id"] == "platform-url"
+    assert preflight[0]["ok"] is False
+    assert preflight[0]["error_code"] == "source_resolver_unavailable"
+    assert preflight[0]["suggested_fix"] == (
+        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+    )
+    assert doctor["ok"] is False
+    assert [row["adapter_id"] for row in doctor["adapters"]] == ["platform-url"]
+
+    with pytest.raises(SourceResolutionError) as exc_info:
+        registry.resolve_source(
+            uri,
+            session_id=context.session_id,
+            session_dir=tmp_path,
+            timebase=context.timebase,
+        )
+
+    assert exc_info.value.code == "source_resolver_unavailable"
+
+
+def test_platform_start_without_backend_fails_closed_with_code(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    registry = SourceAdapterRegistry([PlatformUrlAdapter(None)])
+
+    with pytest.raises(SourceResolutionError) as exc_info:
+        registry.resolve_source(
+            "https://www.twitch.tv/channel",
+            session_id=context.session_id,
+            session_dir=tmp_path,
+            timebase=context.timebase,
+        )
+
+    assert exc_info.value.code == "source_resolver_unavailable"
+
+
+def test_platform_preflight_reports_missing_support_binaries() -> None:
+    class BackendWithMissingBinaries(FakePlatformBackend):
+        available = False
+
+        def support_checks(self) -> tuple[dict[str, Any], ...]:
+            return (
+                {"check": "binary", "binary": "ffmpeg", "path": None, "ok": False},
+                {"check": "binary", "binary": "ffprobe", "path": None, "ok": False},
+            )
+
+    adapter = PlatformUrlAdapter(BackendWithMissingBinaries())
+    result = adapter.preflight("https://www.youtube.com/watch?v=public-video")
+    payload = result.as_dict()
+
+    assert payload["ok"] is False
+    assert payload["error_code"] == "source_resolver_unavailable"
+    assert payload["error"] == "platform resolver support dependencies are unavailable"
+    assert payload["suggested_fix"] == "Install ffmpeg and ensure it is on PATH"
+    assert payload["actions"] == [
+        "Install ffmpeg and ensure it is on PATH",
+        "Install ffprobe and ensure it is on PATH",
+    ]
+    assert payload["checks"][2:] == [
+        {"check": "binary", "binary": "ffmpeg", "path": None, "ok": False},
+        {"check": "binary", "binary": "ffprobe", "path": None, "ok": False},
+    ]
+
+
+def test_platform_adapter_recognizes_only_documented_public_targets() -> None:
+    adapter = PlatformUrlAdapter()
+
+    assert adapter.matches("https://youtu.be/public-id")
+    assert adapter.matches("https://www.youtube.com/watch?v=public-id")
+    assert adapter.matches("https://www.twitch.tv/channel")
+    assert adapter.matches("https://www.twitch.tv/videos/123456")
+    assert adapter.matches("https://www.twitch.tv/channel/clip/Public-Clip_1")
+    assert adapter.matches("https://clips.twitch.tv/public-clip")
+    assert not adapter.matches("https://example.com/watch?v=public-id")
+    assert not adapter.matches("https://www.twitch.tv/directory")
+    assert not adapter.matches("https://www.twitch.tv/login")
+    assert not adapter.matches("https://www.twitch.tv/about")
+    assert not adapter.matches("https://www.twitch.tv/friends")
+    assert not adapter.matches("https://www.twitch.tv/store")
+    assert not adapter.matches("https://www.twitch.tv/team/example")
+    assert not adapter.matches("https://www.twitch.tv/videos")
+    assert not adapter.matches("https://www.twitch.tv/channel/videos")
+    assert not adapter.matches("https://clips.twitch.tv/public/clip")
+
+
+def test_direct_scheme_sources_win_before_platform_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    monkeypatch.setattr(
+        "livepeer_roboflow.ingest.adapters._http_probe", lambda *_args, **_kwargs: True
+    )
+    backend = FakePlatformBackend()
+    registry = SourceAdapterRegistry([HlsAdapter(), PlatformUrlAdapter(backend)])
+
+    resolved = registry.resolve_source(
+        "https://www.youtube.com/live/index.m3u8",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+    )
+
+    assert resolved.plan.adapter_id == "hls"
+    assert backend.calls == []
+    resolved.stop()
+
+
+def test_unclaimed_https_sources_remain_generic_http() -> None:
+    registry = default_registry(
+        binary_resolver=lambda _: None,
+        mediamtx_url_probe=lambda *_: False,
+    )
+    matching = [
+        adapter.adapter_id for adapter in registry.matching("https://media.test/video.mp4")
+    ]
+
+    assert "platform-url" not in matching
+    assert "http" in matching
+
+
+def test_platform_source_policy_is_carried_on_source_context(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    backend = FakePlatformBackend()
+    policy = MediaSelectionPolicy(
+        mode="finite",
+        require_video=True,
+        require_audio=True,
+        max_height=720,
+        allow_download=True,
+        max_download_bytes=10_000_000,
+        max_duration_seconds=300,
+    )
+    registry = SourceAdapterRegistry([PlatformUrlAdapter(backend)])
+
+    resolved = registry.resolve_source(
+        "https://www.youtube.com/watch?v=public-video",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    assert backend.calls == [
+        ("https://www.youtube.com/watch?v=public-video", policy, tmp_path)
+    ]
+    assert resolved.plan.adapter_id == "platform-url"
+    assert resolved.plan.metadata["platform_resolution"]["requested_mode"] == "finite"
+    resolved.stop()
+
+
+def test_platform_open_media_session_carries_policy_and_closes_once(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    close_calls = 0
+
+    def close_resolved() -> None:
+        nonlocal close_calls
+        close_calls += 1
+
+    media_session = FakePlatformMediaSession(context.media_timeline())
+    backend = FakePlatformBackend(
+        media_session=media_session,
+        close_callback=close_resolved,
+    )
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+    registry = SourceAdapterRegistry([PlatformUrlAdapter(backend)])
+    session = registry.open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> None:
+        await session.aclose()
+        await session.aclose()
+
+    asyncio.run(scenario())
+
+    assert backend.calls == [("https://www.twitch.tv/channel", policy, tmp_path)]
+    assert media_session.close_count == 1
+    assert close_calls == 1
+
+
+def test_platform_media_session_close_does_not_cross_close_siblings(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    sessions: list[FakePlatformMediaSession] = []
+
+    class MultiSessionBackend(FakePlatformBackend):
+        def resolve(
+            self,
+            uri: str,
+            *,
+            policy: MediaSelectionPolicy,
+            session_dir: Path,
+        ) -> PrivatePlatformResolvedSource:
+            self.calls.append((uri, policy, session_dir))
+            media_session = FakePlatformMediaSession(context.media_timeline())
+            sessions.append(media_session)
+            return PrivatePlatformResolvedSource(
+                outcome=PlatformResolutionOutcome(
+                    mode="live",
+                    platform="twitch",
+                    requested_mode=policy.mode,
+                    selected=MediaCandidate(
+                        candidate_id=f"candidate-{len(sessions)}",
+                        protocol="m3u8_native",
+                        container="mp4",
+                        width=1280,
+                        height=720,
+                        has_video=True,
+                        has_audio=True,
+                    ),
+                ),
+                media_session=media_session,
+            )
+
+    backend = MultiSessionBackend()
+    adapter = PlatformUrlAdapter(backend)
+    registry = SourceAdapterRegistry([adapter])
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+    session_one = registry.open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+    session_two = registry.open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> None:
+        await session_one.aclose()
+        assert sessions[0].close_count == 1
+        assert sessions[1].close_count == 0
+        adapter.stop()
+        assert sessions[1].close_count == 1
+        await session_two.aclose()
+
+    asyncio.run(scenario())
+
+    assert [session.close_count for session in sessions] == [1, 1]
+
+
+def test_platform_live_open_uses_one_combined_private_header_demux_session(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    av_module, direct_uri, container = _fake_av_fixture(video_count=3, audio_count=3)
+    direct_uri = "https://cdn.example/live/sig/backend-secret/index.m3u8"
+    av_module.containers[direct_uri] = container
+    outcome = PlatformResolutionOutcome(
+        mode="live",
+        platform="twitch",
+        requested_mode="live",
+        selected=MediaCandidate(
+            candidate_id="candidate-1",
+            protocol="m3u8_native",
+            container="mp4",
+            width=1280,
+            height=720,
+            has_video=True,
+            has_audio=True,
+        ),
+        metadata={
+            "title": "safe live title",
+            "http_headers": {"Authorization": "Bearer backend-secret"},
+            "webpage_url": "https://www.twitch.tv/channel?token=backend-secret",
+        },
+    )
+    backend = FakePlatformBackend(
+        outcome=outcome,
+        direct_media_uri=direct_uri,
+        request_headers={
+            "Authorization": "Bearer backend-secret",
+            "User-Agent": "livepeer-test",
+        },
+    )
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+    registry = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    )
+    session = registry.open_media_session(
+        "https://www.twitch.tv/channel?token=caller-secret",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> tuple[list[Any], list[Any], list[Any]]:
+        assert session.video is not None
+        assert session.audio is not None
+        video = [frame async for frame in session.video.frames()]
+        audio = [frame async for frame in session.audio.frames()]
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        return video, audio, statuses
+
+    video, audio, statuses = asyncio.run(scenario())
+    encoded_statuses = json.dumps(
+        [status.as_dict() for status in statuses],
+        sort_keys=True,
+    )
+
+    assert backend.calls == [
+        ("https://www.twitch.tv/channel?token=caller-secret", policy, tmp_path)
+    ]
+    assert av_module.open_calls == [direct_uri]
+    assert "Authorization: Bearer backend-secret\r\n" in av_module.open_kwargs[0][
+        "options"
+    ]["headers"]
+    assert "User-Agent: livepeer-test\r\n" in av_module.open_kwargs[0]["options"][
+        "headers"
+    ]
+    assert container.demux_calls == 1
+    assert [frame.sequence for frame in video] == [0, 1, 2]
+    assert [frame.sequence for frame in audio] == [0, 1, 2]
+    assert statuses[0].metadata["upstream"] == "https://www.twitch.tv/channel"
+    for forbidden in (
+        "Authorization",
+        "Bearer",
+        "backend-secret",
+        "caller-secret",
+        "sig/",
+        "token=",
+        "http_headers",
+        "webpage_url",
+    ):
+        assert forbidden not in encoded_statuses
+
+
+def test_platform_live_source_error_reresolves_once_and_emits_discontinuity(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    first_uri, first_candidate = _live_outcome_result("candidate-1")
+    second_uri, second_candidate = _live_outcome_result("candidate-2")
+    first_av, _fixture_uri, first_container = _fake_av_fixture(
+        video_count=3,
+        audio_count=3,
+        fail_after_packets=2,
+        failure_exception=OSError(
+            f"expired {first_uri} with Authorization Bearer backend-secret"
+        ),
+    )
+    second_av, _fixture_uri, second_container = _fake_av_fixture(
+        video_count=2,
+        audio_count=2,
+    )
+    av_module = FakeAvModule(
+        {
+            first_uri: first_container,
+            second_uri: second_container,
+        }
+    )
+    backend = SequencePlatformBackend(
+        [(first_uri, first_candidate), (second_uri, second_candidate)]
+    )
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    policy = MediaSelectionPolicy(
+        mode="live",
+        require_audio=True,
+        allow_download=False,
+        max_height=720,
+    )
+    registry = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    )
+    session = registry.open_media_session(
+        "https://www.twitch.tv/channel?token=caller-secret",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> tuple[list[Any], list[Any], list[Any]]:
+        assert session.video is not None
+        assert session.audio is not None
+        video_task = asyncio.create_task(
+            _collect_async_items(session.video.frames())
+        )
+        audio_task = asyncio.create_task(
+            _collect_async_items(session.audio.frames())
+        )
+        video = await video_task
+        audio = await audio_task
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        return video, audio, statuses
+
+    video, audio, statuses = asyncio.run(scenario())
+    encoded_statuses = json.dumps(
+        [status.as_dict() for status in statuses],
+        sort_keys=True,
+    )
+    discontinuities = [
+        status for status in statuses if status.event_type == "media.discontinuity"
+    ]
+    refreshed_started = [
+        status
+        for status in statuses
+        if status.event_type == "media.started" and status.discontinuity_id == 1
+    ]
+
+    assert first_av.open_calls == []
+    assert second_av.open_calls == []
+    assert backend.calls == [
+        ("https://www.twitch.tv/channel?token=caller-secret", policy, tmp_path),
+        ("https://www.twitch.tv/channel?token=caller-secret", policy, tmp_path),
+    ]
+    assert all(call[1] is policy for call in backend.calls)
+    assert av_module.open_calls == [first_uri, second_uri]
+    assert first_container.close_count == 1
+    assert second_container.close_count == 1
+    assert backend.close_calls == ["candidate-1", "candidate-2"]
+    assert [frame.sequence for frame in video] == [0, 1, 2]
+    assert [frame.discontinuity_id for frame in video] == [0, 1, 1]
+    assert [frame.sequence for frame in audio] == [0, 1, 2]
+    assert [frame.discontinuity_id for frame in audio] == [0, 1, 1]
+    assert len(discontinuities) == 1
+    assert discontinuities[0].discontinuity_id == 1
+    assert discontinuities[0].metadata["previous_discontinuity_id"] == 0
+    assert discontinuities[0].metadata["new_discontinuity_id"] == 1
+    assert (
+        discontinuities[0].metadata["platform_resolution"]["selected"]["candidate_id"]
+        == "candidate-2"
+    )
+    assert refreshed_started
+    assert statuses.index(discontinuities[0]) < statuses.index(refreshed_started[0])
+    assert refreshed_started[0].metadata["platform_resolution"]["selected"][
+        "candidate_id"
+    ] == "candidate-2"
+    assert any(
+        status.event_type == "media.error"
+        and status.metadata["reason"] == "source_error"
+        and status.metadata["error"] == "details redacted"
+        for status in statuses
+    )
+    for forbidden in (
+        "Authorization",
+        "Bearer",
+        "backend-secret",
+        "header-secret",
+        "caller-secret",
+        "token=",
+        "webpage_url",
+        "http_headers",
+    ):
+        assert forbidden not in encoded_statuses
+
+
+def test_platform_live_refresh_preserves_inactive_old_audio_before_new_media(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    first_uri, first_candidate = _live_outcome_result("candidate-1")
+    second_uri, second_candidate = _live_outcome_result("candidate-2")
+    _first_av, _fixture_uri, first_container = _fake_av_fixture(
+        video_count=3,
+        audio_count=3,
+        fail_after_packets=4,
+    )
+    _second_av, _fixture_uri, second_container = _fake_av_fixture(
+        video_count=2,
+        audio_count=2,
+    )
+    av_module = FakeAvModule(
+        {
+            first_uri: first_container,
+            second_uri: second_container,
+        }
+    )
+    backend = SequencePlatformBackend(
+        [(first_uri, first_candidate), (second_uri, second_candidate)]
+    )
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+    session = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    ).open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> tuple[list[Any], list[Any], list[Any]]:
+        assert session.video is not None
+        assert session.audio is not None
+        video = [frame async for frame in session.video.frames()]
+        audio = [frame async for frame in session.audio.frames()]
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        return video, audio, statuses
+
+    video, audio, statuses = asyncio.run(scenario())
+    event_types = [status.event_type for status in statuses]
+    discontinuity = next(
+        status for status in statuses if status.event_type == "media.discontinuity"
+    )
+    refreshed_started = next(
+        status
+        for status in statuses
+        if status.event_type == "media.started" and status.discontinuity_id == 1
+    )
+
+    assert [frame.discontinuity_id for frame in video] == [0, 0, 1, 1]
+    assert [frame.discontinuity_id for frame in audio] == [0, 0, 1, 1]
+    assert [frame.sequence for frame in audio] == [0, 1, 2, 3]
+    assert event_types.count("media.discontinuity") == 1
+    assert statuses.index(discontinuity) < statuses.index(refreshed_started)
+    assert not [
+        status
+        for status in statuses[: statuses.index(discontinuity)]
+        if status.event_type == "media.ended"
+    ]
+
+
+def test_platform_live_refresh_failure_emits_source_refresh_failed_and_terminates(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    first_uri, first_candidate = _live_outcome_result("candidate-1")
+    _av, _fixture_uri, first_container = _fake_av_fixture(
+        video_count=3,
+        audio_count=3,
+        fail_after_packets=2,
+        failure_exception=OSError(
+            f"expired {first_uri} with Authorization Bearer backend-secret"
+        ),
+    )
+    av_module = FakeAvModule({first_uri: first_container})
+    backend = SequencePlatformBackend(
+        [
+            (first_uri, first_candidate),
+            RuntimeError(
+                "yt-dlp refresh leaked https://cdn.example/live?token=backend-secret"
+            ),
+        ]
+    )
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+    session = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    ).open_media_session(
+        "https://www.twitch.tv/channel?token=caller-secret",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> tuple[list[Any], BaseException, list[Any]]:
+        assert session.video is not None
+        frames: list[Any] = []
+        caught: BaseException | None = None
+        try:
+            async for frame in session.video.frames():
+                frames.append(frame)
+        except BaseException as exc:
+            caught = exc
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        assert caught is not None
+        return frames, caught, statuses
+
+    frames, caught, statuses = asyncio.run(scenario())
+    encoded_statuses = json.dumps(
+        [status.as_dict() for status in statuses],
+        sort_keys=True,
+    )
+    refresh_errors = [
+        status
+        for status in statuses
+        if status.event_type == "media.error"
+        and status.metadata.get("code") == "source_refresh_failed"
+    ]
+
+    assert isinstance(caught, MediaSourceError)
+    assert "backend-secret" not in str(caught)
+    assert [frame.sequence for frame in frames] == [0]
+    assert len(backend.calls) == 2
+    assert all(call[1] is policy for call in backend.calls)
+    assert av_module.open_calls == [first_uri]
+    assert first_container.close_count == 1
+    assert backend.close_calls == ["candidate-1"]
+    assert len(refresh_errors) == 1
+    assert refresh_errors[0].metadata["reason"] == "source_refresh_failed"
+    assert not [
+        status for status in statuses if status.event_type == "media.discontinuity"
+    ]
+    for forbidden in (
+        "Authorization",
+        "Bearer",
+        "backend-secret",
+        "header-secret",
+        "caller-secret",
+        "token=",
+    ):
+        assert forbidden not in encoded_statuses
+
+
+def test_platform_live_refresh_failure_reports_error_when_old_close_raises(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    first_uri, first_candidate = _live_outcome_result("candidate-1")
+    _av, _fixture_uri, first_container = _fake_av_fixture(
+        video_count=3,
+        audio_count=3,
+        fail_after_packets=2,
+    )
+    av_module = FakeAvModule({first_uri: first_container})
+
+    class CloseFailingBackend(SequencePlatformBackend):
+        def resolve(
+            self,
+            uri: str,
+            *,
+            policy: MediaSelectionPolicy,
+            session_dir: Path,
+        ) -> PrivatePlatformResolvedSource:
+            resolved = super().resolve(uri, policy=policy, session_dir=session_dir)
+            if len(self.calls) == 1:
+                candidate_id = resolved.outcome.selected.candidate_id
+
+                def close_callback() -> None:
+                    self.close_calls.append(candidate_id)
+                    raise RuntimeError("close leaked token=backend-secret")
+
+                resolved.close_callback = close_callback
+            return resolved
+
+    backend = CloseFailingBackend(
+        [(first_uri, first_candidate), RuntimeError("refresh failed")]
+    )
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    session = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    ).open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=MediaSelectionPolicy(
+            mode="live",
+            require_audio=True,
+            allow_download=False,
+        ),
+    )
+
+    async def scenario() -> tuple[BaseException, list[Any]]:
+        assert session.video is not None
+        caught: BaseException | None = None
+        try:
+            [frame async for frame in session.video.frames()]
+        except BaseException as exc:
+            caught = exc
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        assert caught is not None
+        return caught, statuses
+
+    caught, statuses = asyncio.run(scenario())
+    refresh_error = next(
+        status
+        for status in statuses
+        if status.event_type == "media.error"
+        and status.metadata.get("code") == "source_refresh_failed"
+    )
+    encoded = json.dumps([status.as_dict() for status in statuses], sort_keys=True)
+
+    assert isinstance(caught, MediaSourceError)
+    assert backend.close_calls == ["candidate-1"]
+    assert refresh_error.metadata["cleanup_error_type"] == "RuntimeError"
+    assert refresh_error.metadata["cleanup_error"] == "details redacted"
+    assert "backend-secret" not in encoded
+    assert "token=" not in encoded
+
+
+def test_platform_live_refresh_is_not_retried_after_reopened_source_fails(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    first_uri, first_candidate = _live_outcome_result("candidate-1")
+    second_uri, second_candidate = _live_outcome_result("candidate-2")
+    _first_av, _fixture_uri, first_container = _fake_av_fixture(
+        video_count=3,
+        audio_count=3,
+        fail_after_packets=2,
+    )
+    _second_av, _fixture_uri, second_container = _fake_av_fixture(
+        video_count=3,
+        audio_count=3,
+        fail_after_packets=2,
+    )
+    av_module = FakeAvModule(
+        {
+            first_uri: first_container,
+            second_uri: second_container,
+        }
+    )
+    backend = SequencePlatformBackend(
+        [(first_uri, first_candidate), (second_uri, second_candidate)]
+    )
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+    session = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    ).open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> tuple[list[Any], BaseException, list[Any]]:
+        assert session.video is not None
+        frames: list[Any] = []
+        caught: BaseException | None = None
+        try:
+            async for frame in session.video.frames():
+                frames.append(frame)
+        except BaseException as exc:
+            caught = exc
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        assert caught is not None
+        return frames, caught, statuses
+
+    frames, caught, statuses = asyncio.run(scenario())
+
+    assert isinstance(caught, MediaSourceError)
+    assert len(backend.calls) == 2
+    assert av_module.open_calls == [first_uri, second_uri]
+    assert first_container.close_count == 1
+    assert second_container.close_count == 1
+    assert [frame.discontinuity_id for frame in frames] == [0, 1]
+    assert len(
+        [status for status in statuses if status.event_type == "media.discontinuity"]
+    ) == 1
+
+
+def test_platform_live_aclose_during_inflight_refresh_does_not_resurrect_source(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    first_uri, first_candidate = _live_outcome_result("candidate-1")
+    second_uri, second_candidate = _live_outcome_result("candidate-2")
+    _first_av, _fixture_uri, first_container = _fake_av_fixture(
+        video_count=3,
+        audio_count=3,
+        fail_after_packets=2,
+    )
+    _second_av, _fixture_uri, second_container = _fake_av_fixture(
+        video_count=2,
+        audio_count=2,
+    )
+    av_module = FakeAvModule(
+        {
+            first_uri: first_container,
+            second_uri: second_container,
+        }
+    )
+
+    class BlockingRefreshBackend(SequencePlatformBackend):
+        def __init__(self) -> None:
+            super().__init__(
+                [(first_uri, first_candidate), (second_uri, second_candidate)]
+            )
+            self.second_call_entered = threading.Event()
+            self.release_second_call = threading.Event()
+
+        def resolve(
+            self,
+            uri: str,
+            *,
+            policy: MediaSelectionPolicy,
+            session_dir: Path,
+        ) -> PrivatePlatformResolvedSource:
+            is_refresh = bool(self.calls)
+            if is_refresh:
+                self.second_call_entered.set()
+                assert self.release_second_call.wait(timeout=2)
+            return super().resolve(uri, policy=policy, session_dir=session_dir)
+
+    backend = BlockingRefreshBackend()
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+    session = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    ).open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=policy,
+    )
+
+    async def scenario() -> tuple[list[Any], BaseException, list[Any]]:
+        assert session.video is not None
+        frames: list[Any] = []
+        caught: BaseException | None = None
+
+        async def collect_video() -> None:
+            nonlocal caught
+            try:
+                async for frame in session.video.frames():
+                    frames.append(frame)
+            except BaseException as exc:
+                caught = exc
+
+        video_task = asyncio.create_task(collect_video())
+        assert await asyncio.to_thread(backend.second_call_entered.wait, 2)
+        close_task = asyncio.create_task(session.aclose())
+        await asyncio.sleep(0.05)
+        backend.release_second_call.set()
+        await video_task
+        await close_task
+        statuses = [status async for status in session.status]
+        assert caught is not None
+        return frames, caught, statuses
+
+    frames, caught, statuses = asyncio.run(scenario())
+
+    assert isinstance(caught, MediaSourceError)
+    assert [frame.discontinuity_id for frame in frames] == [0]
+    assert len(backend.calls) == 2
+    assert av_module.open_calls == [first_uri, second_uri]
+    assert first_container.close_count == 1
+    assert second_container.close_count == 1
+    assert backend.close_calls == ["candidate-1", "candidate-2"]
+    assert not [
+        status for status in statuses if status.event_type == "media.discontinuity"
+    ]
+    assert not [
+        status
+        for status in statuses
+        if status.event_type == "media.started" and status.discontinuity_id == 1
+    ]
+
+
+def test_platform_live_initial_open_failure_does_not_refresh(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    first_uri, first_candidate = _live_outcome_result("candidate-1")
+    backend = SequencePlatformBackend([(first_uri, first_candidate)])
+    av_module = FakeAvModule({})
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    policy = MediaSelectionPolicy(mode="live", require_audio=True, allow_download=False)
+
+    with pytest.raises(SourceResolutionError) as exc_info:
+        SourceAdapterRegistry(
+            [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+        ).open_media_session(
+            "https://www.twitch.tv/channel",
+            session_id=context.session_id,
+            session_dir=tmp_path,
+            timebase=context.timebase,
+            source_policy=policy,
+        )
+
+    assert exc_info.value.code == "source_open_failed"
+    assert len(backend.calls) == 1
+    assert av_module.open_calls == [first_uri]
+    assert backend.close_calls == ["candidate-1"]
+
+
+def test_platform_live_video_source_properties_preserve_child_reconnectable(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    direct_uri, candidate = _live_outcome_result("candidate-1")
+    _av, _fixture_uri, container = _fake_av_fixture(video_count=1, audio_count=1)
+    av_module = FakeAvModule({direct_uri: container})
+    backend = SequencePlatformBackend([(direct_uri, candidate)])
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    session = SourceAdapterRegistry(
+        [PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)]
+    ).open_media_session(
+        "https://www.twitch.tv/channel",
+        session_id=context.session_id,
+        session_dir=tmp_path,
+        timebase=context.timebase,
+        source_policy=MediaSelectionPolicy(mode="live", allow_download=False),
+    )
+
+    async def scenario() -> dict[str, Any]:
+        assert session.video is not None
+        properties = dict(session.video.source_properties)
+        await session.aclose()
+        return properties
+
+    properties = asyncio.run(scenario())
+
+    assert properties["is_reconnectable"] is False
+
+
+def test_platform_finite_open_uses_materialized_file_media_session(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    artifact = tmp_path / "resolved.mp4"
+    av_module, _fixture_uri, container = _fake_av_fixture(video_count=2, audio_count=2)
+    av_module = FakeAvModule({str(artifact): container})
+    backend = FakePlatformBackend(
+        local_artifact_path=artifact,
+        direct_media_uri=None,
+        request_headers={},
+        close_callback=lambda: artifact.unlink(missing_ok=True),
+    )
+
+    def media_adapter_factory(policy: MediaSelectionPolicy) -> FfmpegFanoutAdapter:
+        return FfmpegFanoutAdapter(
+            av_module=av_module,
+            require_audio=policy.require_audio,
+            require_video=policy.require_video,
+        )
+
+    adapter = PlatformUrlAdapter(backend, media_adapter_factory=media_adapter_factory)
+    session = adapter.open(
+        "https://www.youtube.com/watch?v=public-video&token=caller-secret",
+        replace(context, source_policy=MediaSelectionPolicy(mode="finite")),
+    )
+
+    async def scenario() -> tuple[list[Any], list[Any], list[Any]]:
+        assert session.video is not None
+        assert session.audio is not None
+        video = [frame async for frame in session.video.frames()]
+        audio = [frame async for frame in session.audio.frames()]
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        return video, audio, statuses
+
+    video, audio, statuses = asyncio.run(scenario())
+    encoded_statuses = json.dumps([status.as_dict() for status in statuses])
+
+    assert av_module.open_calls == [str(artifact)]
+    assert av_module.open_kwargs == [{}]
+    assert [frame.sequence for frame in video] == [0, 1]
+    assert [frame.sequence for frame in audio] == [0, 1]
+    assert statuses[0].metadata["upstream"] == "https://www.youtube.com/watch"
+    assert not artifact.exists()
+    assert "caller-secret" not in encoded_statuses
+    assert "token=" not in encoded_statuses
+
+
+def test_platform_stop_synchronously_closes_owned_live_media_session_once(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    media_session = FakePlatformMediaSession(context.media_timeline())
+    backend = FakePlatformBackend(media_session=media_session)
+    adapter = PlatformUrlAdapter(backend)
+
+    adapter.open("https://www.twitch.tv/channel", context)
+    adapter.stop()
+    adapter.stop()
+
+    assert media_session.close_count == 1
+
+
+def test_platform_preflight_does_not_default_unknown_backend_id_to_fake() -> None:
+    backend = FakePlatformBackend()
+    adapter = PlatformUrlAdapter(backend)
+
+    result = adapter.preflight("https://www.youtube.com/watch?v=public-video")
+
+    resolver_check = result.as_dict()["checks"][1]
+    assert result.ok is True
+    assert resolver_check["backend"] is None
+
+
+def test_platform_public_projections_exclude_resolution_secrets(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    uri = (
+        "https://alice:hunter2@www.youtube.com/watch"
+        "?v=public-video&token=query-secret#frag-secret"
+    )
+    backend = FakePlatformBackend()
+    adapter = PlatformUrlAdapter(backend)
+    preflight = adapter.preflight(uri)
+    plan = adapter.start(uri, context)
+
+    encoded = json.dumps(
+        {"preflight": preflight.as_dict(), "plan": plan.as_dict()},
+        sort_keys=True,
+    )
+    for forbidden in (
+        "alice",
+        "hunter2",
+        "token=query-secret",
+        "frag-secret",
+        "backend-secret",
+        "Authorization",
+        "Bearer",
+        "yt_dlp",
+        "extractor",
+    ):
+        assert forbidden not in encoded
+    assert plan.source_uri == "https://www.youtube.com/watch"
+    assert plan.metadata["platform_resolution"]["selected"]["candidate_id"] == "candidate-1"
+    adapter.stop()
+
+
+def test_private_platform_resolved_source_is_not_dataclass_serializable(
+    tmp_path: Path,
+) -> None:
+    resolved = PrivatePlatformResolvedSource(
+        outcome=PlatformResolutionOutcome(
+            mode="live",
+            platform="twitch",
+            requested_mode="live",
+            selected=MediaCandidate(
+                candidate_id="candidate-1",
+                protocol="m3u8_native",
+                container="mp4",
+                width=1280,
+                height=720,
+                has_video=True,
+                has_audio=True,
+            ),
+        ),
+        local_artifact_path=tmp_path / "secret-artifact.mp4",
+        direct_media_uri="https://cdn.example/live/sig/backend-secret/index.m3u8",
+        request_headers={"Authorization": "Bearer backend-secret"},
+    )
+
+    assert not is_dataclass(resolved)
+    with pytest.raises(TypeError):
+        asdict(resolved)  # type: ignore[arg-type]
+    encoded_repr = repr(resolved)
+    assert "backend-secret" not in encoded_repr
+    assert "Authorization" not in encoded_repr
+
+
+def test_platform_outcome_metadata_uses_public_allowlist(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    outcome = PlatformResolutionOutcome(
+        mode="finite",
+        platform="youtube",
+        requested_mode="finite",
+        selected=MediaCandidate(
+            candidate_id="candidate-1",
+            protocol="https",
+            container="mp4",
+            width=1280,
+            height=720,
+            has_video=True,
+            has_audio=True,
+        ),
+        metadata={
+            "title": "safe public design insight signal",
+            "channel": "safe_channel",
+            "raw": {"url": "https://cdn.example/video.mp4?token=query-secret"},
+            "webpage_url": "https://www.youtube.com/watch?v=id&token=query-secret",
+            "http_headers": {"Authorization": "Bearer backend-secret"},
+            "token": "query-secret",
+            "uploader": "Bearer backend-secret",
+        },
+    )
+    adapter = PlatformUrlAdapter(FakePlatformBackend(outcome=outcome))
+
+    plan = adapter.start("https://www.youtube.com/watch?v=public-video", context)
+
+    projection = plan.metadata["platform_resolution"]
+    encoded = json.dumps(projection, sort_keys=True)
+    assert projection["metadata"] == {
+        "channel": "safe_channel",
+        "title": "safe public design insight signal",
+    }
+    for forbidden in (
+        "Authorization",
+        "Bearer",
+        "backend-secret",
+        "query-secret",
+        "token",
+        "webpage_url",
+        "http_headers",
+        "raw",
+    ):
+        assert forbidden not in encoded
+    adapter.stop()
+
+
+def test_platform_resolution_error_is_coded_and_sanitized(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    backend = FakePlatformBackend(
+        failure=RuntimeError(
+            "yt-dlp extractor leaked Authorization Bearer backend-secret token=query-secret"
+        )
+    )
+    registry = SourceAdapterRegistry([PlatformUrlAdapter(backend)])
+
+    with pytest.raises(SourceResolutionError) as exc_info:
+        registry.resolve_source(
+            "https://www.youtube.com/watch?v=public-video&token=query-secret",
+            session_id=context.session_id,
+            session_dir=tmp_path,
+            timebase=context.timebase,
+        )
+
+    assert exc_info.value.code == "source_resolution_failed"
+    message = str(exc_info.value)
+    for forbidden in (
+        "Authorization",
+        "Bearer",
+        "backend-secret",
+        "token=query-secret",
+        "yt-dlp extractor leaked",
+    ):
+        assert forbidden not in message
+
+
 @pytest.mark.parametrize(
     ("adapter_type", "uri"),
     [
@@ -923,6 +2380,8 @@ def test_ingest_public_surface_is_source_preflight_only() -> None:
         "MediaPtsTracker",
         "TimestampedPcmReader",
         "AudioPtsSpan",
+        "PlatformResolverBackend",
+        "PrivatePlatformResolvedSource",
     ):
         assert not hasattr(ingest, obsolete)
     assert not (repo_root(__file__) / "livepeer_roboflow/ingest/pts.py").exists()
@@ -1052,6 +2511,127 @@ def test_ffmpeg_media_status_and_preflight_do_not_leak_upstream_uri_credentials(
         assert forbidden not in encoded
     for forbidden in ("token=query-secret", "sig=hidden", "passphrase=hidden", "frag"):
         assert forbidden not in encoded
+
+
+def test_ffmpeg_demux_http_request_headers_are_private_pyav_options(
+    context: SourceContext,
+) -> None:
+    upstream = "https://media.example/live/index.m3u8?token=query-secret"
+    av_module, _fixture_uri, container = _fake_av_fixture(video_count=1, audio_count=1)
+    av_module = FakeAvModule({upstream: container})
+    adapter = FfmpegFanoutAdapter(av_module=av_module)
+    session = adapter.open(
+        upstream,
+        context,
+        request_headers={
+            "Authorization": "Bearer backend-secret",
+            "X-Media-Token": "header-secret",
+        },
+    )
+
+    async def collect() -> list[Any]:
+        status = await anext(session.status)
+        await session.aclose()
+        return [status, *[item async for item in session.status]]
+
+    statuses = asyncio.run(collect())
+    encoded_statuses = json.dumps(
+        [status.as_dict() for status in statuses],
+        sort_keys=True,
+    )
+
+    assert av_module.open_calls == [upstream]
+    headers = av_module.open_kwargs[0]["options"]["headers"]
+    assert "Authorization: Bearer backend-secret\r\n" in headers
+    assert "X-Media-Token: header-secret\r\n" in headers
+    assert statuses[0].metadata["upstream"] == "https://media.example/live/index.m3u8"
+    for forbidden in (
+        "Authorization",
+        "Bearer",
+        "backend-secret",
+        "header-secret",
+        "query-secret",
+        "token=",
+    ):
+        assert forbidden not in encoded_statuses
+
+
+def test_ffmpeg_private_demux_port_errors_do_not_leak_signed_uri_or_headers(
+    context: SourceContext,
+) -> None:
+    upstream = "https://media.example/live/sig/backend-secret/index.m3u8"
+    failure = OSError(
+        f"failed to open {upstream} with Authorization Bearer backend-secret"
+    )
+    av_module, _fixture_uri, container = _fake_av_fixture(
+        video_count=1,
+        audio_count=1,
+        fail_after_packets=0,
+        failure_exception=failure,
+    )
+    av_module = FakeAvModule({upstream: container})
+    session = FfmpegFanoutAdapter(av_module=av_module).open(
+        upstream,
+        context,
+        request_headers={"Authorization": "Bearer backend-secret"},
+        public_uri="https://www.twitch.tv/channel?token=caller-secret",
+    )
+
+    async def collect() -> tuple[BaseException, str, list[Any]]:
+        assert session.video is not None
+        caught: BaseException | None = None
+        try:
+            [frame async for frame in session.video.frames()]
+        except BaseException as exc:
+            caught = exc
+            formatted = "".join(
+                traceback.format_exception(type(exc), exc, exc.__traceback__)
+            )
+        else:
+            raise AssertionError("expected private demux failure")
+        await session.aclose()
+        statuses = [status async for status in session.status]
+        assert caught is not None
+        return caught, formatted, statuses
+
+    exc, formatted, statuses = asyncio.run(collect())
+    encoded = json.dumps([status.as_dict() for status in statuses], sort_keys=True)
+
+    assert isinstance(exc, MediaSourceError)
+    assert statuses[0].metadata["upstream"] == "https://www.twitch.tv/channel"
+    assert any(
+        status.event_type == "media.error"
+        and status.metadata["error"] == "details redacted"
+        for status in statuses
+    )
+    for forbidden in (
+        "backend-secret",
+        "Authorization",
+        "Bearer",
+        "caller-secret",
+        "sig/",
+        "token=",
+    ):
+        assert forbidden not in str(exc)
+        assert forbidden not in formatted
+        assert forbidden not in encoded
+
+
+def test_ffmpeg_demux_rejects_private_headers_for_non_http_media(
+    tmp_path: Path,
+    context: SourceContext,
+) -> None:
+    media = tmp_path / "fixture.mkv"
+    media.write_bytes(b"fixture")
+    container = _fake_av_fixture()[2]
+    adapter = FfmpegFanoutAdapter(av_module=FakeAvModule({str(media): container}))
+
+    with pytest.raises(ValueError, match="HTTP\\(S\\)"):
+        adapter.open(
+            str(media),
+            context,
+            request_headers={"Authorization": "Bearer backend-secret"},
+        )
 
 
 def test_ffmpeg_demux_file_and_local_stream_open_once_and_emit_both_ports(
@@ -1924,6 +3504,11 @@ def test_ffmpeg_demux_cleanup_on_success_source_failure_consumer_failure_and_can
     assert any(
         status.event_type == "media.error"
         and status.metadata["reason"] == "source_error"
+        for status in source_statuses
+    )
+    assert any(
+        status.event_type == "media.error"
+        and status.metadata["error"] == "fake source failure"
         for status in source_statuses
     )
     assert not consumer_spool.exists()

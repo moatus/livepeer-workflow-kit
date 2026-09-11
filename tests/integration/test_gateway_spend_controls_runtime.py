@@ -232,7 +232,9 @@ def test_detection_on_session_closes_once_after_metered_refusal(
         lambda _path: b"\0\0" * 1600,
     )
 
-    async def refuse_after_reservation(_session: Any, _pcm: bytes) -> Any:
+    async def refuse_after_reservation(
+        _session: Any, _pcm: bytes, **_kwargs: Any
+    ) -> Any:
         raise sdk.PaymentNotAuthorized("metered tick refused")
 
     monkeypatch.setattr(

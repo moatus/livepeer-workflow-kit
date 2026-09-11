@@ -1,0 +1,153 @@
+{
+  "schemaVersion": "livepeer.interface_profile.v1",
+  "recordType": "profile",
+  "app": "livepeer-example/realtime-transcription",
+  "mode": "persistent",
+  "apiProfileId": "livepeer.realtime-transcription.websocket.v1",
+  "offeringId": "livepeer-example/realtime-transcription",
+  "tasks": [
+    "transcribe",
+    "transcription",
+    "audio.transcription"
+  ],
+  "features": [
+    "audio-transcription",
+    "persistent-session",
+    "realtime",
+    "pcm16-mono-16khz",
+    "websocket",
+    "segment-timestamps"
+  ],
+  "request": {
+    "contentType": "application/octet-stream",
+    "path": "/transcribe",
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Client sends little-endian 16 kHz mono int16 PCM binary WebSocket frames, then the literal text message 'eos'.",
+      "required": [
+        "audio_frames",
+        "terminal"
+      ],
+      "properties": {
+        "audio_frames": {
+          "type": "string",
+          "description": "Binary WebSocket frames: pcm_s16le mono 16000 Hz."
+        },
+        "terminal": {
+          "type": "string",
+          "enum": [
+            "eos"
+          ]
+        }
+      }
+    }
+  },
+  "response": {
+    "contentType": "application/json",
+    "schema": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "One cumulative JSON transcript frame per utterance update.",
+      "required": [
+        "text",
+        "final",
+        "start",
+        "end"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "final": {
+          "type": "boolean"
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0
+        },
+        "language": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "workedExample": {
+    "request": {
+      "contentType": "application/octet-stream",
+      "path": "/transcribe",
+      "payload": {
+        "audio_frames": "<pcm_s16le mono 16000 Hz binary frames>",
+        "terminal": "eos"
+      }
+    },
+    "response": {
+      "contentType": "application/json",
+      "payload": {
+        "text": "I can feel it bubbling up inside of me.",
+        "final": true,
+        "start": 0.4,
+        "end": 3.4,
+        "language": "en"
+      }
+    }
+  },
+  "networkBinding": {
+    "apiProfileId": "livepeer.realtime-transcription.websocket.v1",
+    "capabilityId": "audio.transcription",
+    "offeringId": "livepeer-example/realtime-transcription",
+    "interactionMode": "persistent",
+    "connectionType": "persistent_websocket",
+    "workUnit": {
+      "name": "seconds",
+      "description": "Audio seconds streamed through the persistent session."
+    },
+    "pricingStatus": "unpriced_offering_requires_explicit_override",
+    "constraints": {
+      "mode": "persistent",
+      "requestContentType": "application/octet-stream",
+      "applicationContract": {
+        "method": "GET",
+        "path": "/transcribe",
+        "clientAudio": {
+          "encoding": "pcm_s16le",
+          "sampleRateHz": 16000,
+          "channels": 1,
+          "chunkMs": 100
+        },
+        "clientTerminal": {
+          "kind": "text",
+          "text": "eos"
+        },
+        "serverEventSchema": "flat_transcript_v1",
+        "partialSemantics": "cumulative_per_utterance"
+      }
+    },
+    "extra": {
+      "typedBlock": "roboflow_livepeer_blocks/livepeer_audio_transcribe@v1"
+    }
+  },
+  "provenance": [
+    {
+      "method": "source",
+      "sourcePath": "livepeer_roboflow/capabilities/audio_transcription.py",
+      "summary": "The installed driver documents and implements this contract: reserve a persistent SDK session, open /transcribe on the proxied application URL, send paced 16 kHz mono PCM16 binary frames followed by 'eos', and consume cumulative JSON transcript frames with text/final/start/end."
+    },
+    {
+      "method": "probe",
+      "summary": "Observed serving live transcription on 2026-08-31 through livepeer_audio_transcribe@v1 with provider gateway_sdk: four bounded audio files returned non-empty final transcripts with start/end timed chunks. Contract fields were not independently reviewed, so this record stays unverified."
+    }
+  ],
+  "verification": {
+    "status": "unverified"
+  },
+  "sweep": {
+    "date": "2026-08-19",
+    "source": "live sweep 2026-08-19T18:15Z: Foundation /v1/discovery/capabilities; Foundation /v1/discovery/raw; raw-selected orchestrator /discovery documents from http://154.61.61.108:8787 and https://ai-orch.transcode.ninja:48936",
+    "networkUsed": true
+  }
+}

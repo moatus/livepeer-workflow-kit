@@ -10,6 +10,7 @@ import json
 import os
 import pickle
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -21,6 +22,7 @@ from typing import (
     Any,
     AsyncIterator,
     Callable,
+    Mapping,
     Optional,
     Protocol,
     Sequence,
@@ -725,7 +727,14 @@ class FfmpegFanoutAdapter(ManagedProcessAdapter):
             },
         )
 
-    def open(self, uri: str, context: SourceContext) -> MediaSession:
+    def open(
+        self,
+        uri: str,
+        context: SourceContext,
+        *,
+        request_headers: Mapping[str, str] | None = None,
+        public_uri: str | None = None,
+    ) -> MediaSession:
         ready = self.preflight(uri, context)
         if not ready.ok:
             raise ValueError(ready.error)
@@ -733,7 +742,13 @@ class FfmpegFanoutAdapter(ManagedProcessAdapter):
         if av_module is None:
             raise RuntimeError("PyAV is required for synchronized FFmpeg demux")
         upstream = self.upstream(uri)
-        container = av_module.open(upstream)
+        public_upstream = _public_source_uri(public_uri or upstream)
+        private_source = public_uri is not None or bool(request_headers)
+        container = _open_pyav_container(
+            av_module,
+            upstream,
+            request_headers=request_headers,
+        )
         self.open_count += 1
         try:
             audio_stream = _first_stream(container, "audio")
@@ -757,6 +772,8 @@ class FfmpegFanoutAdapter(ManagedProcessAdapter):
             av_module=av_module,
             container=container,
             upstream=upstream,
+            public_uri=public_upstream,
+            private_source=private_source,
             timeline=context.media_timeline(),
             source_id=context.source_id,
             audio_stream=audio_stream,
@@ -789,6 +806,10 @@ class FfmpegFanoutAdapter(ManagedProcessAdapter):
 
 class MissingMediaTrackError(RuntimeError):
     """Raised when an explicit synchronized media request lacks a required track."""
+
+
+class MediaSourceError(RuntimeError):
+    """Safe source failure raised through public media ports."""
 
 
 _QUEUE_END = object()
@@ -1139,6 +1160,8 @@ class _PyAvMediaSession:
         av_module: Any,
         container: Any,
         upstream: str,
+        public_uri: str,
+        private_source: bool,
         timeline: MediaTimeline,
         source_id: str,
         audio_stream: Any,
@@ -1160,6 +1183,9 @@ class _PyAvMediaSession:
         self._av_module = av_module
         self._container = container
         self._upstream = upstream
+        self._public_uri = public_uri
+        self._private_source = private_source
+        self._source_exception: BaseException | None = None
         self._source_id = source_id
         self._audio_stream = audio_stream
         self._video_stream = video_stream
@@ -1229,7 +1255,7 @@ class _PyAvMediaSession:
             message="synchronized media session opened",
             metadata={
                 "adapter_id": adapter_id,
-                "upstream": _public_source_uri(upstream),
+                "upstream": public_uri,
                 "open_count": open_count,
                 "audio": audio_stream is not None,
                 "video": video_stream is not None,
@@ -1332,17 +1358,26 @@ class _PyAvMediaSession:
             if self._stop_event.is_set():
                 self._finish("cancelled")
                 return
+            self._source_exception = exc
+            port_error: BaseException = (
+                MediaSourceError("media source failed: details redacted")
+                if self._private_source
+                else exc
+            )
             self._append_status(
                 "media.error",
                 message="media source failed",
                 metadata={
                     "reason": "source_error",
                     "error_type": type(exc).__name__,
-                    "error": str(exc),
+                    "error": _safe_exception_message(
+                        exc,
+                        private=self._private_source,
+                    ),
                 },
             )
-            self._spool.set_error(exc)
-            _queue_put_best_effort(self._video_queue, exc)
+            self._spool.set_error(port_error)
+            _queue_put_best_effort(self._video_queue, port_error)
             self._finish("source_error")
 
     def _finish(self, reason: str) -> None:
@@ -1372,7 +1407,10 @@ class _PyAvMediaSession:
             metadata={
                 "reason": "consumer_failure",
                 "error_type": type(exc).__name__,
-                "error": str(exc),
+                "error": _safe_exception_message(
+                    exc,
+                    private=self._private_source,
+                ),
             },
         )
 
@@ -1475,9 +1513,80 @@ def _close_container(container: Any) -> None:
         close()
 
 
+def _open_pyav_container(
+    av_module: Any,
+    upstream: str,
+    *,
+    request_headers: Mapping[str, str] | None,
+) -> Any:
+    options = _pyav_http_options(upstream, request_headers)
+    if options:
+        return av_module.open(upstream, options=options)
+    return av_module.open(upstream)
+
+
+def _pyav_http_options(
+    upstream: str,
+    request_headers: Mapping[str, str] | None,
+) -> dict[str, str]:
+    if not request_headers:
+        return {}
+    parsed = urlparse(upstream)
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError("private request headers are supported only for HTTP(S) media")
+    lines: list[str] = []
+    for name, value in request_headers.items():
+        header_name = str(name).strip()
+        header_value = str(value)
+        if (
+            not header_name
+            or ":" in header_name
+            or "\r" in header_name
+            or "\n" in header_name
+            or "\r" in header_value
+            or "\n" in header_value
+        ):
+            raise ValueError("private request headers contain an invalid header field")
+        lines.append(f"{header_name}: {header_value}")
+    if not lines:
+        return {}
+    return {"headers": "\r\n".join(lines) + "\r\n"}
+
+
 def _is_file_uri(uri: str) -> bool:
     parsed = urlparse(uri)
     return parsed.scheme in {"", "file"}
+
+
+_URL_RE = re.compile(r"(?P<url>[a-z][a-z0-9+.-]*://[^\s'\"<>]+)", re.IGNORECASE)
+_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]+", re.IGNORECASE)
+_SENSITIVE_ASSIGNMENT_RE = re.compile(
+    r"\b(auth|authorization|cookie|credential|secret|sig|signature|token)"
+    r"\s*[:=]\s*[^,\s;]+",
+    re.IGNORECASE,
+)
+
+
+def _safe_exception_message(exc: BaseException, *, private: bool = False) -> str:
+    if private:
+        return "details redacted"
+    message = str(exc)
+    if not message:
+        return type(exc).__name__
+    return _sanitize_exception_text(message)
+
+
+def _sanitize_exception_text(message: str) -> str:
+    sanitized = _URL_RE.sub(
+        lambda match: _public_source_uri(match.group("url")),
+        message,
+    )
+    sanitized = _BEARER_RE.sub("Bearer [redacted]", sanitized)
+    sanitized = _SENSITIVE_ASSIGNMENT_RE.sub(
+        lambda match: f"{match.group(1)}=[redacted]",
+        sanitized,
+    )
+    return sanitized
 
 
 def _queue_put_until_done(

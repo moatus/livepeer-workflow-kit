@@ -22,17 +22,47 @@ AUDIO_STEM_SEPARATION_CAPABILITY = "audio.stem_separation"
 
 AUDIO_ASR_APPLICATION = "whisper-large-v3-asr"
 AUDIO_TTS_APPLICATION = "livepeer/parler-tts-mini"
+AUDIO_TTS_KOKORO_APPLICATION = "kokoro"
 AUDIO_STEM_SEPARATION_APPLICATION = "demucs-stem-split"
 
 AUDIO_ASR_PROFILE = "livepeer.audio-asr.single-shot-json@v1"
 AUDIO_TTS_PROFILE = "livepeer.audio-tts.single-shot-json@v1"
+AUDIO_TTS_KOKORO_PROFILE = "livepeer.audio-tts.openai-speech-json-binary@v1"
 AUDIO_STEM_SEPARATION_PROFILE = "livepeer.audio-stem-separation.single-shot-json@v1"
 
 JSON_CONTENT_TYPE = "application/json"
 AUDIO_JSON_MAX_MEDIA_BYTES = 10_000_000
 AUDIO_JSON_MAX_TEXT_UTF8_BYTES = 20_000
+AUDIO_TTS_MAX_RESPONSE_BYTES = 25_000_000
 DEFAULT_ASR_RESPONSE_FORMAT = "verbose_json"
 DEFAULT_AUDIO_OUTPUT_FORMAT = "wav"
+AUDIO_TTS_KOKORO_DEFAULT_VOICE = "af_bella"
+AUDIO_TTS_KOKORO_OUTPUT_FORMATS = frozenset(
+    {"aac", "flac", "mp3", "opus", "pcm", "wav"}
+)
+AUDIO_TTS_KOKORO_VOICES = frozenset(
+    {
+        "af_bella",
+        "af_sarah",
+        "alloy",
+        "am_adam",
+        "am_michael",
+        "ash",
+        "ballad",
+        "bf_emma",
+        "bf_isabella",
+        "bm_george",
+        "bm_lewis",
+        "coral",
+        "echo",
+        "fable",
+        "nova",
+        "onyx",
+        "sage",
+        "shimmer",
+        "verse",
+    }
+)
 DEFAULT_STEMS = ("vocals", "drums", "bass", "other")
 
 
@@ -222,10 +252,6 @@ class TextToSpeechDriver:
             code="audio_tts_output_format_invalid",
             max_length=16,
         ).lstrip(".").lower()
-        payload: dict[str, Any] = {
-            "text": text,
-            "format": output_format,
-        }
         voice = _optional_string(
             inputs.get("voice"),
             field="voice",
@@ -237,10 +263,35 @@ class TextToSpeechDriver:
             field="sample_rate",
             code="audio_tts_sample_rate_invalid",
         )
-        if voice:
-            payload["voice"] = voice
-        if sample_rate is not None:
-            payload["sample_rate"] = sample_rate
+        if self.profile == AUDIO_TTS_KOKORO_PROFILE:
+            if output_format not in AUDIO_TTS_KOKORO_OUTPUT_FORMATS:
+                raise AudioPromotionProtocolError(
+                    "audio_tts_output_format_invalid",
+                    "Kokoro output_format must be a catalog-advertised audio format",
+                )
+            selected_voice = voice or AUDIO_TTS_KOKORO_DEFAULT_VOICE
+            if selected_voice not in AUDIO_TTS_KOKORO_VOICES:
+                raise AudioPromotionProtocolError(
+                    "audio_tts_voice_invalid",
+                    "Kokoro voice must be a catalog-advertised native voice or alias",
+                )
+            if sample_rate is not None:
+                raise AudioPromotionProtocolError(
+                    "audio_tts_sample_rate_unsupported",
+                    "the reviewed OpenAI Kokoro profile does not accept sample_rate",
+                )
+            payload: dict[str, Any] = {
+                "model": AUDIO_TTS_KOKORO_APPLICATION,
+                "input": text,
+                "voice": selected_voice,
+                "response_format": output_format,
+            }
+        else:
+            payload = {"text": text, "format": output_format}
+            if voice:
+                payload["voice"] = voice
+            if sample_rate is not None:
+                payload["sample_rate"] = sample_rate
         timeout_seconds = _timeout_seconds(
             inputs.get("timeout_seconds"),
             deadline,
@@ -251,8 +302,9 @@ class TextToSpeechDriver:
             payload=payload,
             timeout_seconds=timeout_seconds,
             request_bounds={
+                "characters": len(text),
                 "text_utf8_bytes": text_bytes,
-                "voice": bool(voice),
+                "voice": str(payload.get("voice") or ""),
                 "output_format": output_format,
                 "sample_rate": sample_rate,
                 "payload_bytes": len(_canonical_json_bytes(payload)),
@@ -309,6 +361,11 @@ class TextToSpeechDriver:
         )
         content = raw.get("content")
         if isinstance(content, bytes):
+            if len(content) > AUDIO_TTS_MAX_RESPONSE_BYTES:
+                raise AudioPromotionProtocolError(
+                    "audio_tts_response_too_large",
+                    "TTS audio exceeds the response safety bound",
+                )
             audio_base64 = audio_base64 or base64.b64encode(content).decode("ascii")
         elif isinstance(content, str) and content:
             if _looks_like_url(content) and not audio_url:
@@ -323,6 +380,7 @@ class TextToSpeechDriver:
                     content,
                     code="audio_tts_response_malformed",
                     summary="TTS audio content base64 must be valid",
+                    max_bytes=AUDIO_TTS_MAX_RESPONSE_BYTES,
                 )
         if not audio_url and not audio_base64:
             raise AudioPromotionProtocolError(
@@ -334,12 +392,33 @@ class TextToSpeechDriver:
                 audio_base64,
                 code="audio_tts_response_malformed",
                 summary="TTS audio content base64 must be valid",
+                max_bytes=AUDIO_TTS_MAX_RESPONSE_BYTES,
             )
+        output_format = str(
+            prepared.payload.get("response_format")
+            or prepared.payload.get("format")
+            or DEFAULT_AUDIO_OUTPUT_FORMAT
+        )
         content_type = _response_media_type(
             raw,
             body,
-            default=f"audio/{prepared.payload['format']}",
+            default=("audio/mpeg" if output_format == "mp3" else f"audio/{output_format}"),
         )
+        artifact: dict[str, Any]
+        if audio_base64:
+            audio_bytes = _decode_base64(audio_base64)
+            artifact = {
+                "kind": "inline_base64",
+                "content_type": content_type,
+                "bytes": len(audio_bytes),
+                "sha256": hashlib.sha256(audio_bytes).hexdigest(),
+            }
+        else:
+            artifact = {
+                "kind": "remote_url",
+                "content_type": content_type,
+                "url": audio_url,
+            }
         return _completed_result(
             driver_id=self.driver_id,
             app=prepared.app,
@@ -347,13 +426,16 @@ class TextToSpeechDriver:
             raw=raw,
             request_bounds=prepared.request_bounds,
             data={
-                "text": str(prepared.payload["text"]),
+                "text": str(
+                    prepared.payload.get("input") or prepared.payload.get("text") or ""
+                ),
                 "audio_url": audio_url,
                 "audio_base64": audio_base64,
                 "content_type": content_type,
                 "duration_seconds": _optional_number_from(
                     body, ("duration", "duration_seconds")
                 ),
+                "artifact": artifact,
             },
             response_content_type=content_type,
             malformed_code="audio_tts_response_malformed",
@@ -733,10 +815,20 @@ def _completed_result(
     }
     if content_encoding is not None:
         provider_metadata["content_encoding"] = content_encoding
+    transport_metadata = _safe_tts_transport_metadata(raw.get("provider_metadata"))
+    actual_units = transport_metadata.get("actual_units")
+    if isinstance(actual_units, int) and actual_units >= 0:
+        provider_metadata["actual_units"] = actual_units
+    job_id = transport_metadata.get("job_id")
+    if isinstance(job_id, str) and job_id:
+        provider_metadata["job_ids"] = [job_id]
+    work_id = transport_metadata.get("work_id")
+    if isinstance(work_id, str) and work_id:
+        provider_metadata["work_ids"] = [work_id]
     return {
         "status": "completed",
         "data": dict(data),
-        "usage": {},
+        "usage": _safe_audio_usage(raw.get("usage")),
         "events": [],
         "provider_metadata": provider_metadata,
     }
@@ -985,7 +1077,13 @@ def _decode_base64(value: str) -> bytes:
     return base64.b64decode(_compact_base64(value), validate=True)
 
 
-def _validated_base64_output(value: str, *, code: str, summary: str) -> str:
+def _validated_base64_output(
+    value: str,
+    *,
+    code: str,
+    summary: str,
+    max_bytes: int | None = None,
+) -> str:
     compact = _compact_base64(value)
     try:
         decoded = _decode_base64(compact)
@@ -999,7 +1097,39 @@ def _validated_base64_output(value: str, *, code: str, summary: str) -> str:
             code,
             summary,
         )
+    if max_bytes is not None and len(decoded) > max_bytes:
+        raise AudioPromotionProtocolError(
+            "audio_tts_response_too_large",
+            "TTS audio exceeds the response safety bound",
+        )
     return compact
+
+
+def _safe_audio_usage(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    allowed = {"characters", "work_units", "work_unit"}
+    return {str(key): nested for key, nested in value.items() if key in allowed}
+
+
+def _safe_tts_transport_metadata(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        return {}
+    allowed = {
+        "actual_units",
+        "capability",
+        "catalog_verified",
+        "endpoint_protocol",
+        "estimated_units",
+        "interaction_mode",
+        "job_id",
+        "lifecycle_response_sha256",
+        "offering",
+        "price_per_work_unit_wei",
+        "work_id",
+        "work_unit",
+    }
+    return {str(key): nested for key, nested in value.items() if key in allowed}
 
 
 __all__ = [
@@ -1011,6 +1141,12 @@ __all__ = [
     "AUDIO_STEM_SEPARATION_PROFILE",
     "AUDIO_TTS_APPLICATION",
     "AUDIO_TTS_CAPABILITY",
+    "AUDIO_TTS_KOKORO_APPLICATION",
+    "AUDIO_TTS_KOKORO_DEFAULT_VOICE",
+    "AUDIO_TTS_KOKORO_OUTPUT_FORMATS",
+    "AUDIO_TTS_KOKORO_PROFILE",
+    "AUDIO_TTS_KOKORO_VOICES",
+    "AUDIO_TTS_MAX_RESPONSE_BYTES",
     "AUDIO_TTS_PROFILE",
     "AudioJSONApplicationClient",
     "AudioPromotionProtocolError",

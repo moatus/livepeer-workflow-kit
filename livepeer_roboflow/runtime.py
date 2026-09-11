@@ -16,7 +16,7 @@ import threading
 import time
 import weakref
 import wave
-from typing import Any, Callable, Literal, Mapping, Protocol, Sequence
+from typing import Any, AsyncIterator, Callable, Literal, Mapping, Protocol, Sequence
 from urllib.parse import urlsplit, urlunsplit
 
 from .finite_workflow import FiniteWorkflowError, unknown_run_cost
@@ -27,6 +27,10 @@ from .capabilities.audio_transcription import (
     AudioTranscriptionApplicationClient,
     AudioTranscriptionDriver,
     GATEWAY_AUDIO_APPLICATION,
+)
+from .capabilities.audio_promotions import (
+    AUDIO_TTS_CAPABILITY,
+    TextToSpeechDriver,
 )
 from .capabilities.bundles import (
     CapabilityApplicationBinding,
@@ -48,8 +52,18 @@ from .capabilities.gateway_sdk import (
     load_gateway_sdk,
 )
 from .capabilities.image_analysis import (
+    IMAGE_ANALYSIS_TASK,
     ImageAnalysisApplicationClient,
     ImageAnalysisDriver,
+)
+from .capabilities.image_promotions import (
+    IMAGE_TEXT_TO_IMAGE_APPLICATION,
+    TextToImageDriver,
+)
+from .capabilities.loc_tts import EndpointKokoroTTSApplicationClient
+from .endpoint_paid_json import (
+    EndpointPaidJSONApplicationClient,
+    UnconfiguredEndpointPaidJSONClient,
 )
 from .capabilities.gateway_call import (
     GenericGatewayCallDriver,
@@ -65,6 +79,8 @@ from .capabilities.gateway_session_adapters import (
     GatewaySessionAdapterError,
     GatewaySessionConfig,
     ReservedWebSocketAdapter,
+    TrickleSessionAdapter,
+    TrickleSessionDescriptor,
 )
 from .capabilities.registry import GATEWAY_CONNECTION_TYPES
 from .capabilities.streaming import (
@@ -279,12 +295,6 @@ _GATEWAY_SPEND_CONTROLS_MESSAGE = (
     "requested --max-price-wei requires installed livepeer_gateway call_runner, "
     "reserve_session, and start_scope max_price/payment_authorizer spend controls"
 )
-_GATEWAY_IMAGE_PAYLOAD_MESSAGE = (
-    "gateway_sdk image analysis is not executable until a remote-safe image "
-    "bytes or URL payload contract is available"
-)
-
-
 class TextCompletionApplicationClient(Protocol):
     application: str
     request_model: str
@@ -495,25 +505,46 @@ def resolve_streaming_capability_profile(
         )
     )
     provider_executable = provider_status.get("executable") is not False
-    connector_available = (
-        selected_provider == GATEWAY_SDK_PROVIDER
-        and connection_type == "persistent_websocket"
-        and bundle.application_client_binding == GATEWAY_ADAPTER_APPLICATION_CLIENT
-        and bundle.driver_factory is not None
-    )
     controls = (
         detect_gateway_sdk_spend_controls(sdk)
         if selected_provider == GATEWAY_SDK_PROVIDER
         else GatewaySDKSpendControls(sdk=None, available=True)
     )
+    adapter_declared = (
+        bundle.application_client_binding == GATEWAY_ADAPTER_APPLICATION_CLIENT
+        and bundle.driver_factory is not None
+    )
+    if connection_type == "persistent_websocket":
+        connector_available = (
+            selected_provider in {ENDPOINT_PROVIDER, GATEWAY_SDK_PROVIDER}
+            and adapter_declared
+        )
+    elif connection_type == "trickle_session":
+        loaded_sdk = controls.sdk
+        connector_available = (
+            selected_provider == GATEWAY_SDK_PROVIDER
+            and adapter_declared
+            and loaded_sdk is not None
+            and callable(getattr(loaded_sdk, "reserve_session", None))
+            and callable(getattr(loaded_sdk, "TricklePublisher", None))
+        )
+    else:
+        connector_available = False
+    reserve_controls = _gateway_surface_has_spend_controls(
+        getattr(controls.sdk, "reserve_session", None)
+    )
     spend_controls_available = (
         selected_provider != GATEWAY_SDK_PROVIDER
         or requested_max_price_wei is None
-        or controls.available
+        or reserve_controls
     )
-    reason = "reviewed persistent WebSocket profile is executable"
-    if connection_type != "persistent_websocket":
-        reason = "streaming transcription v1 requires persistent_websocket"
+    supported_stream_connection = connection_type in {
+        "persistent_websocket",
+        "trickle_session",
+    }
+    reason = f"reviewed {connection_type} profile is executable"
+    if not supported_stream_connection:
+        reason = "selected connection is not an executable audio stream family"
     elif not connector_available:
         reason = "application protocol connector is unavailable"
     elif not spend_controls_available:
@@ -521,7 +552,7 @@ def resolve_streaming_capability_profile(
     elif not provider_executable:
         reason = str(provider_status.get("reason") or "provider binding unavailable")
     executable = (
-        connection_type == "persistent_websocket"
+        supported_stream_connection
         and connector_available
         and spend_controls_available
         and provider_executable
@@ -785,6 +816,24 @@ class _UnconfiguredEndpointTextClient:
         raise FiniteWorkflowError(
             "provider_credentials_missing",
             "endpoint text completion requires an injected application client",
+        )
+
+
+class _UnconfiguredEndpointTTSClient:
+    application = "endpoint/kokoro-tts"
+
+    async def call_json(
+        self,
+        *,
+        app: str,
+        payload: Mapping[str, Any],
+        content_type: str,
+        timeout_seconds: float,
+    ) -> Mapping[str, Any]:
+        del app, payload, content_type, timeout_seconds
+        raise FiniteWorkflowError(
+            "provider_credentials_missing",
+            f"endpoint text-to-speech requires {OPEN_CLEARINGHOUSE_API_KEY_ENV}",
         )
 
 
@@ -1189,7 +1238,12 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
         sdk: Any | None = None,
         spend_controls: GatewaySDKSpendControls | None = None,
         payment_authorizer: Callable[[Any], Any] | None = None,
+        application: str | None = None,
     ) -> None:
+        # The reserved application must be the one whose protocol the driver
+        # speaks; both come from the same selected interface profile.
+        if application and str(application).strip():
+            self.application = str(application).strip()
         self._limits = limits
         self._environ = dict(os.environ if environ is None else environ)
         self._spend_controls = (
@@ -1274,72 +1328,6 @@ class _GatewaySDKUnavailableAudioTranscriptionClient:
             self._sessions,
             self._closed_session_ids,
         )
-
-
-class _GatewaySDKUnavailableImageAnalysisClient:
-    application = "livepeer/vision"
-
-    def __init__(
-        self,
-        *,
-        limits: RunLimits | None = None,
-        environ: Mapping[str, str] | None = None,
-        sdk: Any | None = None,
-        spend_controls: GatewaySDKSpendControls | None = None,
-        payment_authorizer: Callable[[Any], Any] | None = None,
-    ) -> None:
-        self._limits = limits
-        self._environ = dict(os.environ if environ is None else environ)
-        self._spend_controls = (
-            spend_controls
-            if spend_controls is not None
-            else detect_gateway_sdk_spend_controls(sdk)
-        )
-        self._sdk = self._spend_controls.sdk if sdk is None else sdk
-        self._payment_authorizer = (
-            payment_authorizer
-            or _gateway_payment_authorizer(
-                limits
-                if limits is not None
-                else RunLimits(
-                    deadline=time.monotonic(),
-                    cancellation=CancellationState(),
-                )
-            )
-        )
-
-    async def analyze_image(
-        self,
-        *,
-        image_path: str,
-        meeting_context_prompt: str = "",
-        tasks: tuple[str, ...] = ("<CAPTION>",),
-        timeout_seconds: float,
-        capability: str = "",
-        offering: str = "",
-        max_total_units: int | None = None,
-    ) -> Mapping[str, Any]:
-        del (
-            image_path,
-            meeting_context_prompt,
-            tasks,
-            timeout_seconds,
-            capability,
-            offering,
-            max_total_units,
-        )
-        raise FiniteWorkflowError(
-            "gateway_image_payload_unsupported",
-            _GATEWAY_IMAGE_PAYLOAD_MESSAGE,
-        )
-
-    def _require_limits(self) -> RunLimits:
-        if self._limits is None:
-            raise FiniteWorkflowError(
-                "native_budget_missing",
-                "gateway authorization requires shared run limits",
-            )
-        return self._limits
 
 
 class _GatewaySDKGatewayCallClient:
@@ -1862,7 +1850,26 @@ class GatewaySDKAdapterFacade:
                 payment_controls=False,
                 feature_detected=bool(http["multipart_http"]),
             )
-        if connection in {"trickle_session", "live_media_session", "byoc_request", "async_job"}:
+        if connection == "trickle_session":
+            reserve_session = getattr(self._sdk, "reserve_session", None)
+            publisher = getattr(self._sdk, "TricklePublisher", None)
+            available = callable(reserve_session) and callable(publisher)
+            controls = _gateway_surface_has_spend_controls(reserve_session)
+            executable = available and (not capped or controls)
+            return _gateway_connection_status(
+                connection,
+                executable=executable,
+                state=(
+                    "supported_with_application_protocol"
+                    if executable
+                    else "spend_controls_unavailable"
+                    if available and capped
+                    else "sdk_surface_unavailable"
+                ),
+                payment_controls=controls,
+                feature_detected=available,
+            )
+        if connection in {"live_media_session", "byoc_request", "async_job"}:
             return _gateway_connection_status(
                 connection,
                 executable=False,
@@ -1978,6 +1985,36 @@ class GatewaySDKAdapterFacade:
         except GatewaySessionAdapterError as exc:
             raise FiniteWorkflowError(exc.code, exc.summary) from exc
 
+    async def open_trickle_session(
+        self,
+        binding: CapabilityApplicationBinding,
+        *,
+        descriptor: TrickleSessionDescriptor,
+        operation_timeout_seconds: float,
+    ) -> Any:
+        connection = _gateway_connection_type(binding.connection_type)
+        status = self.status(connection)
+        if not status.get("executable"):
+            state = str(status["state"])
+            raise FiniteWorkflowError(
+                "gateway_connection_unavailable",
+                f"gateway connection {connection} is unavailable: {state}",
+            )
+        if connection != "trickle_session":
+            raise FiniteWorkflowError(
+                "gateway_connection_unavailable",
+                f"gateway connection {connection} cannot open a Trickle session",
+            )
+        try:
+            return await TrickleSessionAdapter(sdk=self._sdk).open_persistent(
+                application=binding.app,
+                config=self._session_config(),
+                descriptor=descriptor,
+                operation_timeout_seconds=operation_timeout_seconds,
+            )
+        except GatewaySessionAdapterError as exc:
+            raise FiniteWorkflowError(exc.code, exc.summary) from exc
+
     async def _execute_runner_http(
         self,
         *,
@@ -2083,6 +2120,9 @@ class GatewaySDKCapabilityApplicationClient:
 
     async def open_persistent_websocket(self, **kwargs: Any) -> Mapping[str, Any]:
         return await self._facade.open_persistent_websocket(self.binding, **kwargs)
+
+    async def open_trickle_session(self, **kwargs: Any) -> Any:
+        return await self._facade.open_trickle_session(self.binding, **kwargs)
 
 
 class _RunLimitsCancellationAdapter:
@@ -2225,6 +2265,9 @@ class LivepeerRuntime:
                 gateway_spend_controls=gateway_spend_controls,
                 gateway_payment_authorizer=gateway_payment_authorizer,
                 environ=self._environ,
+                application=_selected_audio_transcription_application(
+                    self._capability_bundles
+                ),
             )
         image_binding = image_analysis_client
         if image_binding is None:
@@ -2238,6 +2281,7 @@ class LivepeerRuntime:
         self._application_clients: dict[str, Any] = {
             OpenAITextCompletionDriver.driver_id: text_binding,
         }
+        self._profile_application_clients: dict[tuple[str, str], Any] = {}
         if audio_binding is not None:
             self._application_clients[AudioTranscriptionDriver.driver_id] = (
                 audio_binding
@@ -2245,6 +2289,7 @@ class LivepeerRuntime:
         if image_binding is not None:
             self._application_clients[ImageAnalysisDriver.driver_id] = image_binding
         self._application_clients.update(dict(application_clients or {}))
+        explicitly_bound_driver_ids = set((application_clients or {}).keys())
         if (
             provider == GATEWAY_SDK_PROVIDER
             and gateway_spend_controls is not None
@@ -2262,10 +2307,26 @@ class LivepeerRuntime:
                     payment_authorizer=gateway_payment_authorizer,
                 )
                 for binding in adapter_bindings:
-                    self._application_clients.setdefault(
-                        binding.driver_id,
-                        adapter_facade.application_client(binding),
-                    )
+                    if binding.driver_id in explicitly_bound_driver_ids:
+                        continue
+                    bundle = self._capability_bundles.get(binding.capability_id)
+                    default_profile = bundle.default_profile() if bundle else None
+                    if (
+                        binding.driver_id == AudioTranscriptionDriver.driver_id
+                        and default_profile is not None
+                        and binding.app == default_profile.app
+                        and callable(getattr(audio_binding, "transcribe_pcm", None))
+                    ):
+                        # Preserve an injected/default PCM client for the legacy
+                        # profile. Non-default retained profiles still receive
+                        # their exact profile-selected session adapter.
+                        continue
+                    client = adapter_facade.application_client(binding)
+                    self._profile_application_clients[
+                        (binding.driver_id, binding.app)
+                    ] = client
+                    if default_profile is not None and binding.app == default_profile.app:
+                        self._application_clients.setdefault(binding.driver_id, client)
         self._close_lock = threading.Lock()
         self._loop_lock = threading.Lock()
         self._failure_lock = threading.Lock()
@@ -2307,7 +2368,23 @@ class LivepeerRuntime:
                 "Livepeer runtime block has no loaded capability bundle. "
                 "Install or enable the plugin capability hook.",
             )
-        driver = bundle.create_driver()
+        requested_offering = str(inputs.get("offering") or "").strip()
+        try:
+            profile = bundle.profile_for_provider(
+                self.provider,
+                application_or_offering=requested_offering,
+            )
+        except ValueError as exc:
+            raise FiniteWorkflowError(
+                "capability_profile_provider_mismatch",
+                "selected capability profile is not compatible with the runtime provider",
+            ) from exc
+        if bundle.profiles and profile is None:
+            raise FiniteWorkflowError(
+                "capability_profile_missing",
+                "selected provider has no reviewed profile for this capability",
+            )
+        driver = bundle.create_driver(profile)
         return await self.execute(driver, inputs)
 
     async def execute(
@@ -2336,9 +2413,11 @@ class LivepeerRuntime:
         try:
             self._raise_if_closed()
             if self._should_use_runtime_loop():
-                return await self._run_on_runtime_loop(
+                loop = self._ensure_runtime_loop()
+                stream = await self._run_on_runtime_loop(
                     self._open_stream_inline(driver, inputs)
                 )
+                return _RuntimeLoopCapabilityStream(stream, loop)
             return await self._open_stream_inline(driver, inputs)
         except FiniteWorkflowError as exc:
             self._record_safe_error(exc)
@@ -2397,7 +2476,7 @@ class LivepeerRuntime:
         deadline_token = _ACTIVE_OPERATION_DEADLINES.set(active_deadlines)
         try:
             self.limits.raise_if_inactive()
-            application = self._application_clients.get(driver.driver_id)
+            application = self._application_client_for_driver(driver)
             if application is None:
                 raise FiniteWorkflowError(
                     "driver_unsupported",
@@ -2440,7 +2519,7 @@ class LivepeerRuntime:
         except Exception as exc:
             raise _driver_error(exc) from exc
         self.limits.raise_if_inactive()
-        application = self._application_clients.get(driver.driver_id)
+        application = self._application_client_for_driver(driver)
         if application is None:
             raise FiniteWorkflowError(
                 "driver_unsupported", f"driver {driver.driver_id!r} is not bound"
@@ -2483,6 +2562,31 @@ class LivepeerRuntime:
         )
         paid_call_memo_put(memo_key, result)
         return result
+
+    def _application_client_for_driver(self, driver: Any) -> Any:
+        """Resolve a selected driver profile to the same reviewed app binding."""
+
+        app = str(getattr(driver, "app", "") or "").strip()
+        bundle = next(
+            (
+                candidate
+                for candidate in self._capability_bundles.values()
+                if candidate.driver_id == getattr(driver, "driver_id", "")
+            ),
+            None,
+        )
+        if bundle is not None and app:
+            profile = next(
+                (candidate for candidate in bundle.profiles if candidate.app == app),
+                None,
+            )
+            if profile is not None and not profile.supports_provider(self.provider):
+                return None
+        if app:
+            selected = self._profile_application_clients.get((driver.driver_id, app))
+            if selected is not None:
+                return selected
+        return self._application_clients.get(driver.driver_id)
 
     def _operation_deadline(self) -> float:
         if self.execution_mode == "pipeline":
@@ -2610,6 +2714,62 @@ class LivepeerRuntime:
             )
 
 
+class _RuntimeLoopCapabilityStream:
+    """Marshal retained stream operations onto the loop that owns the stream.
+
+    Pipeline runtimes keep provider objects on one long-lived event loop.  A
+    retained stream returned to the live-media coordinator must not expose its
+    loop-bound queues and tasks directly to the coordinator's event loop.
+    """
+
+    def __init__(self, stream: CapabilityStream, loop: asyncio.AbstractEventLoop) -> None:
+        self._stream = stream
+        self._loop = loop
+        self._events_iterator: Any = None
+
+    async def _submit(self, awaitable: Any) -> Any:
+        future = asyncio.run_coroutine_threadsafe(awaitable, self._loop)
+        return await asyncio.wrap_future(future)
+
+    async def send(self, item: Any) -> None:
+        await self._submit(self._stream.send(item))
+
+    def events(self) -> AsyncIterator[Mapping[str, Any]]:
+        async def iterate() -> AsyncIterator[Mapping[str, Any]]:
+            if self._events_iterator is None:
+                self._events_iterator = await self._submit(
+                    _capability_stream_events_iterator(self._stream)
+                )
+            while True:
+                done, item = await self._submit(
+                    _next_capability_stream_event(self._events_iterator)
+                )
+                if done:
+                    return
+                yield item
+
+        return iterate()
+
+    async def finish(self) -> None:
+        await self._submit(self._stream.finish())
+
+    async def aclose(self) -> None:
+        await self._submit(self._stream.aclose())
+
+
+async def _capability_stream_events_iterator(stream: CapabilityStream) -> Any:
+    return stream.events().__aiter__()
+
+
+async def _next_capability_stream_event(
+    iterator: Any,
+) -> tuple[bool, Mapping[str, Any]]:
+    try:
+        return False, await iterator.__anext__()
+    except StopAsyncIteration:
+        return True, {}
+
+
 def _default_text_client(
     *,
     provider: Literal["endpoint", "gateway_sdk"],
@@ -2633,6 +2793,17 @@ def _default_text_client(
     return _endpoint_text_client_from_env(environ=environ)
 
 
+def _selected_audio_transcription_application(bundle_index: Any) -> str | None:
+    """Return the app of the audio.transcription bundle's selected profile."""
+
+    try:
+        bundle = (bundle_index or {}).get("audio.transcription")
+        profile = bundle.default_profile() if bundle is not None else None
+    except (AttributeError, ValueError):
+        return None
+    return getattr(profile, "app", None) or None
+
+
 def _default_audio_transcription_client(
     *,
     provider: Literal["endpoint", "gateway_sdk"],
@@ -2640,6 +2811,7 @@ def _default_audio_transcription_client(
     gateway_spend_controls: GatewaySDKSpendControls | None = None,
     gateway_payment_authorizer: Callable[[Any], Any] | None = None,
     environ: Mapping[str, str] | None = None,
+    application: str | None = None,
 ) -> AudioTranscriptionApplicationClient:
     if provider == GATEWAY_SDK_PROVIDER:
         return _GatewaySDKUnavailableAudioTranscriptionClient(
@@ -2647,6 +2819,7 @@ def _default_audio_transcription_client(
             environ=environ,
             spend_controls=gateway_spend_controls,
             payment_authorizer=gateway_payment_authorizer,
+            application=application,
         )
     if not _callable_accepts_explicit_parameters(
         _endpoint_audio_transcription_client_from_env,
@@ -2663,14 +2836,9 @@ def _default_image_analysis_client(
     gateway_spend_controls: GatewaySDKSpendControls | None = None,
     gateway_payment_authorizer: Callable[[Any], Any] | None = None,
     environ: Mapping[str, str] | None = None,
-) -> ImageAnalysisApplicationClient:
+) -> ImageAnalysisApplicationClient | None:
     if provider == GATEWAY_SDK_PROVIDER:
-        return _GatewaySDKUnavailableImageAnalysisClient(
-            limits=limits,
-            environ=environ,
-            spend_controls=gateway_spend_controls,
-            payment_authorizer=gateway_payment_authorizer,
-        )
+        return None
     if not _callable_accepts_explicit_parameters(
         _endpoint_image_analysis_client_from_env,
         "environ",
@@ -2711,6 +2879,22 @@ def _endpoint_audio_transcription_client_from_env(
     )
 
 
+def _endpoint_kokoro_tts_client_from_env(
+    environ: Mapping[str, str] | None = None,
+    *,
+    http_client: Any = None,
+) -> Any:
+    env = os.environ if environ is None else environ
+    api_key = str(env.get(OPEN_CLEARINGHOUSE_API_KEY_ENV) or "")
+    if not api_key:
+        return _UnconfiguredEndpointTTSClient()
+    return EndpointKokoroTTSApplicationClient(
+        api_key=api_key,
+        base_url=str(env.get(OPEN_CLEARINGHOUSE_URL_ENV) or DEFAULT_OPEN_CLEARINGHOUSE_URL),
+        http_client=http_client,
+    )
+
+
 def _endpoint_image_analysis_client_from_env(
     environ: Mapping[str, str] | None = None,
     *,
@@ -2726,6 +2910,26 @@ def _endpoint_image_analysis_client_from_env(
         base_url=str(env.get(OPEN_CLEARINGHOUSE_URL_ENV) or DEFAULT_OPEN_CLEARINGHOUSE_URL),
         client=client,
         modules_provider=modules_provider,
+    )
+
+
+def _endpoint_image_generation_client_from_env(
+    environ: Mapping[str, str] | None = None,
+    *,
+    http_client: Any = None,
+) -> EndpointPaidJSONApplicationClient | UnconfiguredEndpointPaidJSONClient:
+    env = os.environ if environ is None else environ
+    api_key = str(env.get(OPEN_CLEARINGHOUSE_API_KEY_ENV) or "")
+    if not api_key:
+        return UnconfiguredEndpointPaidJSONClient()
+    client = http_client if http_client is not None else _httpx_client()
+    return EndpointPaidJSONApplicationClient(
+        api_key=api_key,
+        base_url=str(env.get(OPEN_CLEARINGHOUSE_URL_ENV) or DEFAULT_OPEN_CLEARINGHOUSE_URL),
+        capability="openai:images-generations",
+        offering=IMAGE_TEXT_TO_IMAGE_APPLICATION,
+        http_client=client,
+        owns_client=http_client is None,
     )
 
 
@@ -2797,6 +3001,20 @@ def create_livepeer_runtime(
         allow_unpriced_gateway_spend=allow_unpriced_gateway_spend,
     )
     bound_application_clients = dict(application_clients or {})
+    if (
+        selected == ENDPOINT_PROVIDER
+        and TextToSpeechDriver.driver_id not in bound_application_clients
+    ):
+        bound_application_clients[TextToSpeechDriver.driver_id] = (
+            _endpoint_kokoro_tts_client_from_env(runtime_environ)
+        )
+    if (
+        selected == ENDPOINT_PROVIDER
+        and TextToImageDriver.driver_id not in bound_application_clients
+    ):
+        bound_application_clients[TextToImageDriver.driver_id] = (
+            _endpoint_image_generation_client_from_env(runtime_environ)
+        )
     if selected == GATEWAY_SDK_PROVIDER:
         gateway_json_client = bound_application_clients.get(
             GenericGatewayCallDriver.driver_id

@@ -29,6 +29,7 @@ from livepeer_roboflow.ingest import (
     MediaStatus,
     RoboflowVideoBinding,
     RoboflowVideoFrameProducer,
+    SourceResolutionError,
     SourceAdapterRegistry,
     SourceContext,
     SyntheticAvAdapter,
@@ -36,7 +37,9 @@ from livepeer_roboflow.ingest import (
     VideoFrameTiming,
 )
 import livepeer_roboflow_live_media.streaming_audio as streaming_audio
+import livepeer_roboflow_live_media.meeting as meeting_module
 from livepeer_roboflow_live_media import (
+    DirectEndpointApplicationClient,
     LiveMediaApplicationError,
     LiveMediaStreamingApplication,
     StreamingAudioProfile,
@@ -692,6 +695,13 @@ def test_gateway_persistent_runtime_cancel_releases_session(monkeypatch: pytest.
         )
         events = stream.events()
         await asyncio.wait_for(events.__anext__(), timeout=1)
+        for _ in range(3):
+            await stream.send(SimpleNamespace(pcm=b"\x01\x00" * 640))
+        emitted = {
+            (await asyncio.wait_for(events.__anext__(), timeout=1))["event_type"],
+            (await asyncio.wait_for(events.__anext__(), timeout=1))["event_type"],
+        }
+        assert emitted == {"transcript.segment", "speaker.update"}
         runtime.cancel()
         await runtime.aclose()
         await asyncio.sleep(0.1)
@@ -702,6 +712,52 @@ def test_gateway_persistent_runtime_cancel_releases_session(monkeypatch: pytest.
     assert len(fake_sdk.sessions) == 1
     assert fake_sdk.sessions[0].close_count == 1
     assert websocket.close_count == 1
+
+
+def test_direct_endpoint_application_client_exposes_only_validated_base_url() -> None:
+    async def scenario() -> tuple[Mapping[str, Any], DirectEndpointApplicationClient]:
+        client = DirectEndpointApplicationClient(
+            application="nemo-diarized-asr",
+            base_url="http://192.168.4.147:8080/",
+            operation_timeout_seconds=5,
+        )
+
+        async def protocol(view: Any, remaining: float) -> Mapping[str, Any]:
+            return {"app_url": view.app_url, "remaining": remaining}
+
+        result = await client.open_persistent_websocket(
+            protocol=protocol,
+            operation_timeout_seconds=3,
+        )
+        await client.aclose()
+        await client.aclose()
+        return result, client
+
+    result, client = asyncio.run(scenario())
+
+    assert result == {
+        "app_url": "http://192.168.4.147:8080",
+        "remaining": 3.0,
+    }
+    assert client.status()["state"] == "direct_endpoint_configured"
+    assert client.close_count == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    (
+        "ws://192.168.4.147:8080",
+        "http://user:password@192.168.4.147:8080",
+        "http://192.168.4.147:8080?token=not-allowed",
+    ),
+)
+def test_direct_endpoint_application_client_rejects_unsafe_base_url(value: str) -> None:
+    with pytest.raises(LiveMediaApplicationError):
+        DirectEndpointApplicationClient(
+            application="nemo-diarized-asr",
+            base_url=value,
+            operation_timeout_seconds=5,
+        )
 
 
 def test_true_streaming_emits_visual_transcript_and_speaker_before_finish(
@@ -737,6 +793,97 @@ def test_true_streaming_emits_visual_transcript_and_speaker_before_finish(
     assert abs(speaker[0].start_ns - visual[0].start_ns) <= 40_000_000
     assert session.close_count == 0
     assert runtime.close_count == 1
+
+
+def test_runner_stream_projection_preserves_lifecycle_finality_and_rich_payload() -> None:
+    anchor_ns = 5_000_000_000
+    source_id = "vid1"
+    raw_events = (
+        {
+            "event_type": "session.snapshot",
+            "session_id": "stream-1",
+            "duration_seconds": 0.0,
+            "models": {"streaming_asr": "nemo"},
+        },
+        {
+            "event_type": "audio.frame.received",
+            "start": 0.0,
+            "end": 0.08,
+            "audio_bytes": 2560,
+            "is_provisional": True,
+            "is_final": False,
+        },
+        {
+            "event_type": "speaker.update",
+            "start": 0.0,
+            "end": 0.08,
+            "speaker": "speaker_0",
+            "speaker_confidence": 0.98,
+            "speaker_probabilities": [0.98, 0.02],
+            "is_provisional": True,
+            "is_final": False,
+        },
+        {
+            "event_type": "transcript.segment",
+            "start": 0.0,
+            "end": 0.08,
+            "speaker": "speaker_0",
+            "text": "hello",
+            "authority": "nemo_cache_aware_streaming_asr",
+            "is_provisional": False,
+            "is_final": True,
+        },
+        {
+            "event_type": "transcript.session.finished",
+            "session_id": "stream-1",
+            "duration_seconds": 0.08,
+            "is_provisional": False,
+            "is_final": True,
+        },
+    )
+
+    projected = [
+        streaming_audio._project_stream_event(
+            event,
+            source_id=source_id,
+            discontinuity_id=0,
+            anchor_ns=anchor_ns,
+        )
+        for event in raw_events
+    ]
+
+    assert [event["event_type"] for event in projected] == [
+        "session.snapshot",
+        "audio.frame.received",
+        "speaker.update",
+        "transcript.segment",
+        "transcript.session.finished",
+    ]
+    assert [event["state"] for event in projected] == [
+        "provisional",
+        "provisional",
+        "provisional",
+        "final",
+        "final",
+    ]
+    assert projected[2]["payload"]["speaker_confidence"] == 0.98
+    assert projected[2]["payload"]["speaker_probabilities"] == [0.98, 0.02]
+    assert projected[3]["payload"]["authority"] == (
+        "nemo_cache_aware_streaming_asr"
+    )
+    assert projected[4]["end_ns"] == anchor_ns + 80_000_000
+
+
+def test_runner_stream_projection_uses_non_transcript_fallback_for_missing_type() -> None:
+    projected = streaming_audio._project_stream_event(
+        {"payload": {"opaque": True}},
+        source_id="vid1",
+        discontinuity_id=0,
+        anchor_ns=0,
+    )
+
+    assert projected["event_type"] == "audio.stream.event"
+    assert projected["state"] == "provisional"
 
 
 def test_streaming_lifecycle_uses_one_source_pipeline_runtime_and_interval_sessions(
@@ -1257,7 +1404,10 @@ def test_live_media_cli_writes_jsonl_output_when_execution_is_reached(
     )
     monkeypatch.setattr(live_media_cli, "create_livepeer_runtime", lambda **_kwargs: object())
 
-    async def fake_run(**_kwargs: Any) -> Any:
+    async def fake_run(**kwargs: Any) -> Any:
+        kwargs["on_event"](event)
+        rows = [json.loads(line) for line in output.read_text().splitlines()]
+        assert rows[0]["event_type"] == "transcript.segment"
         return SimpleNamespace(events=(event,))
 
     monkeypatch.setattr(live_media_cli, "run_streaming_source_application", fake_run)
@@ -1276,7 +1426,273 @@ def test_live_media_cli_writes_jsonl_output_when_execution_is_reached(
     assert rc == 0
     assert __import__("json").loads(capsys.readouterr().out)["ok"] is True
     rows = [__import__("json").loads(line) for line in output.read_text().splitlines()]
-    assert rows[0]["event_type"] == "transcript.segment"
+    assert [row["event_type"] for row in rows] == ["transcript.segment"]
+
+
+def test_run_streaming_source_application_projects_source_error_jsonl(
+    tmp_path: Path,
+) -> None:
+    class FakeRegistry:
+        def open_media_session(self, source: str, **kwargs: Any) -> None:
+            assert kwargs["source_policy"].require_audio is True
+            assert "token=query-secret" in source
+            raise SourceResolutionError(
+                "backend details redacted",
+                code="source_resolver_unavailable",
+            )
+
+    class RuntimeWithStreamEntrypoint(_Runtime):
+        async def open_stream(self, *_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("stream must not open after source resolution failure")
+
+    emitted: list[TimelineEvent] = []
+
+    with pytest.raises(LiveMediaApplicationError):
+        asyncio.run(
+            run_streaming_source_application(
+                run_id="source-error",
+                source="https://www.youtube.com/watch?v=public-video&token=query-secret",
+                video_workflow=_native_video_workflow(),
+                runtime=RuntimeWithStreamEntrypoint(),
+                streaming_profile=StreamingAudioProfile(),
+                session_dir=tmp_path,
+                registry=FakeRegistry(),
+                on_event=emitted.append,
+                extra_bundles=(_stream_bundle(),),
+            )
+        )
+
+    assert len(emitted) == 1
+    event = emitted[0]
+    row = json.loads(event_to_jsonl(event))
+    encoded = json.dumps(row, sort_keys=True)
+    assert row["event_type"] == "media.error"
+    assert row["state"] == "error"
+    assert row["payload"]["error_code"] == "source_resolver_unavailable"
+    assert row["payload"]["suggested_fix"] == (
+        "Install the platform extra: roboflow-livepeer-blocks[platform]"
+    )
+    assert "token=query-secret" not in encoded
+
+
+def test_live_media_cli_windowed_projects_source_error_jsonl_without_traceback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workflow = tmp_path / "workflow.json"
+    workflow.write_text(json.dumps(_native_video_workflow()), encoding="utf-8")
+    audio_workflow = tmp_path / "audio-workflow.json"
+    audio_workflow.write_text(json.dumps({"version": "1.0"}), encoding="utf-8")
+    output = tmp_path / "events.jsonl"
+    policies: list[Any] = []
+
+    class FakeRegistry:
+        def open_media_session(self, source: str, **kwargs: Any) -> None:
+            policies.append(kwargs["source_policy"])
+            assert "token=query-secret" in source
+            raise SourceResolutionError(
+                "backend details with Authorization Bearer backend-secret",
+                code="source_no_compatible_rendition",
+            )
+
+    monkeypatch.setattr(meeting_module, "default_registry", lambda: FakeRegistry())
+
+    with pytest.raises(SystemExit) as exc_info:
+        live_media_cli.main(
+            [
+                "https://www.twitch.tv/channel?token=query-secret",
+                str(workflow),
+                "--audio-workflow",
+                str(audio_workflow),
+                "--fake-capability-client",
+                "--jsonl-output",
+                str(output),
+            ]
+        )
+
+    captured = capsys.readouterr()
+    rows = [json.loads(line) for line in output.read_text().splitlines()]
+    encoded = json.dumps(rows, sort_keys=True)
+    assert exc_info.value.code == 2
+    assert len(policies) == 1
+    assert policies[0].mode == "auto"
+    assert policies[0].require_video is True
+    assert policies[0].require_audio is True
+    assert rows[0]["event_type"] == "media.error"
+    assert rows[0]["payload"]["error_code"] == "source_no_compatible_rendition"
+    assert "suggested_fix" in rows[0]["payload"]
+    assert "Traceback" not in captured.err
+    for forbidden in ("token=query-secret", "Authorization", "Bearer", "backend-secret"):
+        assert forbidden not in encoded
+
+
+def test_windowed_live_platform_source_fails_closed_without_draining_status(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NeverEndingLivePlatformSession:
+        def __init__(self, context: SourceContext) -> None:
+            self.timeline = context.media_timeline()
+            self.video = object()
+            self.audio = object()
+            self.close_count = 0
+
+        @property
+        def status(self) -> AsyncIterator[MediaStatus]:
+            async def _iter() -> AsyncIterator[MediaStatus]:
+                yield MediaStatus(
+                    event_type="media.started",
+                    source_id="source",
+                    timeline_id=self.timeline.timeline_id,
+                    sequence=0,
+                    message="platform live media session opened",
+                    metadata={
+                        "platform_resolution": {
+                            "mode": "live",
+                            "platform": "twitch",
+                        }
+                    },
+                )
+                await asyncio.Event().wait()
+
+            return _iter()
+
+        async def aclose(self) -> None:
+            self.close_count += 1
+
+    class FakeRegistry:
+        def __init__(self) -> None:
+            self.session: NeverEndingLivePlatformSession | None = None
+
+        def open_media_session(self, _source: str, **kwargs: Any) -> Any:
+            policy = kwargs["source_policy"]
+            assert policy.mode == "auto"
+            assert policy.require_video is True
+            assert policy.require_audio is True
+            context = SourceContext(
+                session_id=kwargs["session_id"],
+                session_dir=kwargs["session_dir"],
+                source_id=kwargs["source_id"],
+                timebase=kwargs["timebase"],
+                source_policy=policy,
+            )
+            self.session = NeverEndingLivePlatformSession(context)
+            return self.session
+
+    registry = FakeRegistry()
+    monkeypatch.setattr(meeting_module, "default_registry", lambda: registry)
+    emitted: list[TimelineEvent] = []
+
+    async def scenario() -> None:
+        with pytest.raises(LiveMediaApplicationError, match="windowed live-media"):
+            await asyncio.wait_for(
+                meeting_module.run_windowed_source_application(
+                    config=meeting_module.MeetingFlowConfig(
+                        source="https://www.twitch.tv/channel?token=query-secret",
+                        video_workflow_path=tmp_path / "video.workflow.json",
+                        audio_workflow_path=tmp_path / "audio.workflow.json",
+                        fake_capability_client=True,
+                        session_dir=tmp_path / "session",
+                    ),
+                    video_workflow=_native_video_workflow(),
+                    audio_workflow={"version": "1.0"},
+                    runtime=_Runtime(),
+                    pipeline_factory=lambda **_kwargs: (_ for _ in ()).throw(
+                        AssertionError("pipeline must not start for unbounded live")
+                    ),
+                    on_event=emitted.append,
+                ),
+                timeout=1,
+            )
+
+    asyncio.run(scenario())
+
+    assert registry.session is not None
+    assert registry.session.close_count == 1
+    assert len(emitted) == 1
+    row = json.loads(event_to_jsonl(emitted[0]))
+    encoded = json.dumps(row, sort_keys=True)
+    assert row["event_type"] == "media.error"
+    assert row["payload"]["error_code"] == "source_resolution_failed"
+    assert "--audio-mode stream" in row["payload"]["suggested_fix"]
+    for forbidden in ("token=query-secret", "Authorization", "Bearer", "backend-secret"):
+        assert forbidden not in encoded
+
+
+def test_jsonl_projection_normalizes_media_status_code_to_error_code() -> None:
+    event = TimelineEvent(
+        schema_version="livepeer.live_media.event.v1",
+        run_id="phase5",
+        source_id="source-a",
+        timeline_id="timeline",
+        discontinuity_id=1,
+        event_sequence=3,
+        event_type="media.error",
+        start_ns=None,
+        end_ns=None,
+        state="error",
+        payload={
+            "message": "refresh failed",
+            "status_sequence": 7,
+            "reason": "source_refresh_failed",
+            "code": "source_refresh_failed",
+        },
+    )
+
+    row = json.loads(event_to_jsonl(event))
+
+    assert row["payload"]["error_code"] == "source_refresh_failed"
+    assert "suggested_fix" in row["payload"]
+    assert "code" not in row["payload"]
+
+
+def test_live_media_cli_help_describes_incremental_jsonl(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    parser = live_media_cli.build_parser()
+
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(["--help"])
+
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert exc_info.value.code == 0
+    assert "writes incrementally" in help_text
+    assert "--allow-unpriced-gateway-spend" in help_text
+    assert "--audio-endpoint-url" in help_text
+    assert "account allowance and timeouts remain the safeguards" in help_text
+    assert "--env-file" in help_text
+
+
+def test_live_media_cli_loads_explicit_dotenv_without_overriding_process_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workflow = tmp_path / "video.workflow.json"
+    env_file = tmp_path / "live.env"
+    workflow.write_text(json.dumps(_native_video_workflow()), encoding="utf-8")
+    env_file.write_text(
+        "LIVEPEER_TEST_LIVE_MEDIA_ENV=from-dotenv\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LIVEPEER_TEST_LIVE_MEDIA_ENV", "from-process")
+
+    rc = live_media_cli.main(
+        [
+            "--env-file",
+            str(env_file),
+            "synthetic-av://aligned",
+            str(workflow),
+            "--audio-mode",
+            "off",
+            "--validate-only",
+        ]
+    )
+
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    assert __import__("os").environ["LIVEPEER_TEST_LIVE_MEDIA_ENV"] == "from-process"
 
 
 def test_core_stream_help_exposes_no_audio_or_coordinator_options(
